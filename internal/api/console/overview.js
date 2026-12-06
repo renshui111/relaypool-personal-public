@@ -29,6 +29,29 @@
         c.models=models.size;return c;
       },
       get summary(){return this.stats?.summary || {};},
+      get accountActivity(){
+        const stats = this.stats?.accounts;
+        if (!Array.isArray(stats)) return [];
+        const accounts = new Map(this.accounts.map(account => [account.id, account]));
+        const rows = stats.map(stat => {
+          const account = accounts.get(stat.account_id);
+          accounts.delete(stat.account_id);
+          return {...stat, account, name: account?.name || stat.account_id || "未记录账号"};
+        });
+        for (const account of accounts.values()) {
+          rows.push({account, account_id:account.id, name:account.name || account.id, requests:0, successes:0, failures:0, cached_tokens:0, sample_input_tokens:0, cache_samples:0});
+        }
+        return rows;
+      },
+      get cacheTotals(){
+        const rows = this.stats?.accounts || [];
+        return rows.reduce((total, row) => ({
+          read:total.read + row.cached_tokens, input:total.input + row.sample_input_tokens, samples:total.samples + row.cache_samples
+        }), {read:0, input:0, samples:0});
+      },
+      requestAccount(r){
+        return this.accounts.find(a=>a.id===r.account_id)?.name || r.account_id || "未记录账号";
+      },
       get retentionNote(){
         const days=this.stats?.retention_days;
         let note=Number.isInteger(days)?days>0?'日志保留 '+days+' 天，较早记录会清理。':'自动清理已关闭，仍只统计现有日志。':'保留策略尚未读取，统计仅来自现有日志。';

@@ -34,6 +34,7 @@ type requestLogEntry struct {
 	ttfbMs *int
 	// 保留流式上游实际报告的用量和型号，不能仅依赖非流式结果。
 	streamUsage          *provider.Usage
+	cacheSample          *provider.InputCache
 	streamTokensReported bool
 	streamModel          string
 
@@ -120,6 +121,7 @@ func (s *Server) finishRequest(entry *requestLogEntry, result *executor.Result, 
 			if result.Chat.Model != "" {
 				update.MappedModel = result.Chat.Model
 			}
+			entry.cacheSample = result.Chat.Usage.Cache
 			update.PromptTokens = intPtrOrNil(result.Chat.Usage.PromptTokens)
 			update.CompletionTokens = intPtrOrNil(result.Chat.Usage.CompletionTokens)
 			update.TotalTokens = intPtrOrNil(result.Chat.Usage.TotalTokens)
@@ -171,6 +173,12 @@ func (s *Server) finishRequest(entry *requestLogEntry, result *executor.Result, 
 		}
 	}
 
+	if entry.upstreamUsage != nil && entry.upstreamUsage.Cache != nil {
+		entry.cacheSample = entry.upstreamUsage.Cache
+	}
+	if sample := entry.cacheSample; sample != nil {
+		update.CachedInputTokens, update.CacheSampleInputTokens = &sample.Read, &sample.Input
+	}
 	if n := len(entry.attempts); n > 0 {
 		last := &entry.attempts[n-1]
 		update.AttemptCount = n

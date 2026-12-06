@@ -145,7 +145,7 @@ func choicesOf(parsed map[string]any) []any {
 
 // parseUsage reads a usage object, accepting the several naming styles.
 func parseUsage(usage map[string]any) provider.Usage {
-	out := provider.Usage{}
+	out := provider.Usage{Cache: provider.ReportedCache(usage)}
 	out.PromptTokens = intFromMap(usage, "prompt_tokens", "promptTokens", "input_tokens")
 	out.CompletionTokens = intFromMap(usage, "completion_tokens", "completionTokens", "output_tokens")
 	out.TotalTokens = intFromMap(usage, "total_tokens", "totalTokens")

@@ -278,4 +278,8 @@ DROP TABLE retired_personal_keys;
 DELETE FROM app_secrets WHERE name LIKE 'commerce_payment_%' OR name LIKE '%tunnel%';
 DELETE FROM settings WHERE key LIKE 'commerce_%' OR key LIKE 'payment_%' OR key LIKE 'portal_%' OR key LIKE '%tunnel%' OR key='network_profile_v1';
 `},
+	{filename: "015_input_cache_usage.sql", sql: `
+ALTER TABLE request_logs ADD COLUMN cached_input_tokens INTEGER;
+ALTER TABLE request_logs ADD COLUMN cache_sample_input_tokens INTEGER;
+`},
 }

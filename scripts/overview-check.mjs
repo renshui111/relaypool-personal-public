@@ -27,6 +27,21 @@ vm.stats={summary:{requests:3,successes:1,failures:1,in_flight:1,tokens_reported
 check('成功率分母排除正在生成',()=>assert.equal(vm.completed,2));
 check('成功率与结果占比使用各自正确分母',()=>{assert.equal(vm.successRate,50);assert.ok(Math.abs(vm.requestSegments[0].share-100/3)<0.001);});
 check('零用量构成不会出现无效百分比',()=>assert.ok(vm.tokenParts.every(p=>p.share===0)));
+const perAccount=create();
+perAccount.accounts=[{id:'a',name:'账号 A'},{id:'idle',name:'闲置'}];
+perAccount.stats={accounts:[
+  {account_id:'a',requests:3,cached_tokens:90,sample_input_tokens:100,cache_samples:1},
+  {account_id:'deleted',requests:1,cached_tokens:0,sample_input_tokens:900,cache_samples:1},
+  {account_id:'',requests:1,cached_tokens:0,sample_input_tokens:0,cache_samples:0}
+]};
+check('账号汇总保留闲置、已移除和未分配记录',()=>{
+  assert.deepEqual(Array.from(perAccount.accountActivity,r=>r.name),['账号 A','deleted','未记录账号','闲置']);
+  assert.equal(perAccount.accountActivity[3].requests,0);
+});
+check('缓存命中率按有上报的输入量加权',()=>{
+  const t=perAccount.cacheTotals;
+  assert.equal(t.samples,2); assert.equal(100*t.read/t.input,9);
+});
 const empty=create();
 check('未读取数据不显示成功率或健康状态',()=>{assert.equal(empty.successRate,null);assert.equal(empty.serviceTone,'unknown');});
 empty.stats={summary:{requests:2,in_flight:2}};

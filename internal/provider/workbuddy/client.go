@@ -706,7 +706,7 @@ func chatResultFromAggregate(aggregated map[string]any) (*provider.ChatResult, e
 
 // usageFrom reads the upstream usage object, accepting both naming styles.
 func usageFrom(usage map[string]any) provider.Usage {
-	out := provider.Usage{}
+	out := provider.Usage{Cache: provider.ReportedCache(usage)}
 	out.PromptTokens = intField(usage, "prompt_tokens", "promptTokens", "input_tokens")
 	out.CompletionTokens = intField(usage, "completion_tokens", "completionTokens", "output_tokens")
 	out.TotalTokens = intField(usage, "total_tokens", "totalTokens")

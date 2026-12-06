@@ -114,6 +114,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"series":       stats.Series,
 		"models":       stats.Models,
 		"providers":    stats.Provider,
+		"accounts":     stats.Accounts,
 		"errors":       stats.Errors,
 		// 请求日志是可清理的记录，不是永久用量账本。
 		"retention_days":  s.cfg.Logging.RetentionDays,

@@ -120,6 +120,17 @@ type ErrorStat struct {
 	SampleDetail string  `json:"sample_detail"`
 }
 
+// AccountStat attributes each request once, to the final recorded account.
+type AccountStat struct {
+	AccountID         string `json:"account_id"`
+	Requests          int64  `json:"requests"`
+	Successes         int64  `json:"successes"`
+	Failures          int64  `json:"failures"`
+	CachedTokens      int64  `json:"cached_tokens"`
+	SampleInputTokens int64  `json:"sample_input_tokens"`
+	CacheSamples      int64  `json:"cache_samples"`
+}
+
 // Stats is the whole overview payload.
 type Stats struct {
 	Window   string         `json:"window"`
@@ -130,6 +141,7 @@ type Stats struct {
 	Series   []Bucket       `json:"series"`
 	Models   []ModelStat    `json:"models"`
 	Provider []ProviderStat `json:"providers"`
+	Accounts []AccountStat  `json:"accounts"`
 	Errors   []ErrorStat    `json:"errors"`
 }
 
@@ -174,6 +186,10 @@ func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int,
 		return nil, err
 	}
 	stats.Provider = providers
+	stats.Accounts, err = s.accountStats(ctx, since)
+	if err != nil {
+		return nil, err
+	}
 
 	errs, err := s.errorStats(ctx, since)
 	if err != nil {
@@ -182,6 +198,27 @@ func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int,
 	stats.Errors = errs
 
 	return stats, nil
+}
+
+func (s *Store) accountStats(ctx context.Context, since time.Time) ([]AccountStat, error) {
+	where, args := windowClause(since)
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(account_id,''), COUNT(*),
+		SUM(status='ok'), SUM(status='error'), COALESCE(SUM(cached_input_tokens),0),
+		COALESCE(SUM(cache_sample_input_tokens),0), COUNT(cached_input_tokens)
+		FROM request_logs`+where+` GROUP BY COALESCE(account_id,'') ORDER BY COUNT(*) DESC, account_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AccountStat{}
+	for rows.Next() {
+		var a AccountStat
+		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Successes, &a.Failures, &a.CachedTokens, &a.SampleInputTokens, &a.CacheSamples); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // windowClause builds the optional lower-bound predicate.

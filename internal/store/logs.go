@@ -36,10 +36,11 @@ type RequestLog struct {
 	Stream bool
 	Status string
 
-	PromptTokens     *int
-	CompletionTokens *int
-	TotalTokens      *int
-	Credits          *float64
+	CachedInputTokens, CacheSampleInputTokens *int64
+	PromptTokens                              *int
+	CompletionTokens                          *int
+	TotalTokens                               *int
+	Credits                                   *float64
 
 	LatencyMs *int
 	TTFBMs    *int
@@ -160,11 +161,11 @@ func finishRequest(ctx context.Context, db logExecer, r RequestLog) error {
 UPDATE request_logs SET
   finished_at = ?, status = ?, stream = ?, mapped_model = ?, account_id = ?, provider = ?,
   routing = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, credits = ?,
-  latency_ms = ?, ttfb_ms = ?, error_kind = ?, error_code = ?, error_message = ?, attempt_count = ?, armor_preset = ?
+  latency_ms = ?, ttfb_ms = ?, error_kind = ?, error_code = ?, error_message = ?, attempt_count = ?, armor_preset = ?, cached_input_tokens = ?, cache_sample_input_tokens = ?
 WHERE id = ?`,
 		formatTime(finished), status, boolToInt(r.Stream), r.MappedModel, r.AccountID, r.Provider,
 		r.Routing, r.PromptTokens, r.CompletionTokens, r.TotalTokens, r.Credits,
-		r.LatencyMs, r.TTFBMs, r.ErrorKind, r.ErrorCode, r.ErrorMessage, r.AttemptCount, r.ArmorPreset, r.ID)
+		r.LatencyMs, r.TTFBMs, r.ErrorKind, r.ErrorCode, r.ErrorMessage, r.AttemptCount, r.ArmorPreset, r.CachedInputTokens, r.CacheSampleInputTokens, r.ID)
 	if err != nil {
 		return fmt.Errorf("store: finish request %s: %w", r.ID, err)
 	}

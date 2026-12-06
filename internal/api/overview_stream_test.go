@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type overviewStreamProvider struct {
@@ -27,7 +28,7 @@ func TestOverviewLogsActualStreamMetadata(t *testing.T) {
 		status       string
 		total        int
 	}{
-		{"正常用量", `data: {"model":"fixture-native","choices":[{"delta":{"content":"完成"}}]}` + "\n\n" + `data: {"usage":{"prompt_tokens":30,"completion_tokens":10,"total_tokens":40},"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n", true, store.StatusOK, 40},
+		{"正常用量", `data: {"model":"fixture-native","choices":[{"delta":{"content":"完成"}}]}` + "\n\n" + `data: {"usage":{"prompt_tokens":30,"prompt_tokens_details":{"cached_tokens":12},"completion_tokens":10,"total_tokens":40},"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n", true, store.StatusOK, 40},
 		{"明确零用量", `data: {"usage":{"total_tokens":0},"choices":[{"delta":{"content":"完成"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n", true, store.StatusOK, 0},
 		{"未报告用量", `data: {"usage":{},"choices":[{"delta":{"content":"完成"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n", false, store.StatusOK, 0},
 		{"后续空帧不抹掉计数", `data: {"usage":{"total_tokens":5},"choices":[{"delta":{"content":"完成"}}]}` + "\n\n" + `data: {"usage":{},"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n", true, store.StatusOK, 5},
@@ -51,6 +52,21 @@ func TestOverviewLogsActualStreamMetadata(t *testing.T) {
 			}
 			if len(rows) != 1 {
 				t.Fatalf("缺少流式调用记录：%d", len(rows))
+			}
+			stats, err := server.store.OverviewStats(t.Context(), time.Now().Add(-time.Hour), 1, time.Hour)
+			if err != nil || len(stats.Accounts) != 1 {
+				t.Fatalf("account stats: %+v, %v", stats, err)
+			}
+			acc := stats.Accounts[0]
+			if acc.AccountID != "acc_test" || acc.Requests != 1 {
+				t.Fatal(acc)
+			}
+			if tt.total == 40 {
+				if acc.CachedTokens != 12 || acc.SampleInputTokens != 30 || acc.CacheSamples != 1 {
+					t.Fatal(acc)
+				}
+			} else if acc.CacheSamples != 0 {
+				t.Fatal(acc)
 			}
 			row := rows[0]
 			attempts, err := server.store.ListAttempts(t.Context(), row.ID)

@@ -102,6 +102,9 @@ func (s *subscriptionStream) traeIntlEvent(event string, data []byte) ([]byte, e
 		if usage["total_tokens"] == 0 {
 			usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
 		}
+		if sample := provider.ReportedCache(value); sample != nil {
+			usage["prompt_cache_hit_tokens"] = sample.Read
+		}
 		s.usage = usage
 	case "plan_item":
 		id, text := lookup(value, "id"), ""

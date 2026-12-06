@@ -20,7 +20,7 @@ func array(value any) []any { out, _ := value.([]any); return out }
 func number(value any) int  { v, _ := value.(float64); return int(v) }
 func usage(family string, value any) provider.Usage {
 	m := object(value)
-	var u provider.Usage
+	u := provider.Usage{Cache: provider.ReportedCache(m)}
 	switch family {
 	case "claude":
 		u.PromptTokens = number(m["input_tokens"]) + number(m["cache_creation_input_tokens"]) + number(m["cache_read_input_tokens"])

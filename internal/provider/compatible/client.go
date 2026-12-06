@@ -343,16 +343,23 @@ func (c *Client) ChatNonStream(ctx context.Context, cred provider.Credential, re
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
-			Prompt     int `json:"prompt_tokens"`
-			Completion int `json:"completion_tokens"`
-			Total      int `json:"total_tokens"`
+			Prompt     *int           `json:"prompt_tokens"`
+			Completion int            `json:"completion_tokens"`
+			Total      int            `json:"total_tokens"`
+			Details    map[string]any `json:"prompt_tokens_details"`
+			Hit        any            `json:"prompt_cache_hit_tokens"`
 		} `json:"usage"`
 	}
 	if json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&result) != nil || len(result.Choices) == 0 {
 		return nil, &provider.Failure{Status: 502, Message: "API 上游返回了无效的完成响应"}
 	}
 	choice := result.Choices[0]
-	return &provider.ChatResult{ID: result.ID, Model: result.Model, Created: result.Created, FinishReason: choice.FinishReason, Message: provider.Message{Role: choice.Message.Role, Content: choice.Message.Content, ToolCalls: choice.Message.ToolCalls, ReasoningContent: choice.Message.ReasoningContent}, Usage: provider.Usage{PromptTokens: result.Usage.Prompt, CompletionTokens: result.Usage.Completion, TotalTokens: result.Usage.Total}}, nil
+	usage := provider.Usage{CompletionTokens: result.Usage.Completion, TotalTokens: result.Usage.Total}
+	if result.Usage.Prompt != nil {
+		usage.PromptTokens = *result.Usage.Prompt
+		usage.Cache = provider.ReportedCache(map[string]any{"prompt_tokens": usage.PromptTokens, "prompt_tokens_details": result.Usage.Details, "prompt_cache_hit_tokens": result.Usage.Hit})
+	}
+	return &provider.ChatResult{ID: result.ID, Model: result.Model, Created: result.Created, FinishReason: choice.FinishReason, Message: provider.Message{Role: choice.Message.Role, Content: choice.Message.Content, ToolCalls: choice.Message.ToolCalls, ReasoningContent: choice.Message.ReasoningContent}, Usage: usage}, nil
 }
 
 func (c *Client) ChatStream(ctx context.Context, cred provider.Credential, req *provider.ChatRequest) (*provider.Stream, error) {

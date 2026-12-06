@@ -149,6 +149,7 @@ type ModelInfo struct {
 
 // Usage reports token accounting for one completion.
 type Usage struct {
+	Cache            *InputCache `json:"-"`
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int

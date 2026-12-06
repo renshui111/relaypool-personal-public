@@ -39,6 +39,14 @@ func TestRequestLogTracksRoutedAttempts(t *testing.T) {
 				t.Fatalf("logs=%+v err=%v", rows, err)
 			}
 			row := rows[0]
+			stats, err := s.store.OverviewStats(t.Context(), time.Now().Add(-time.Hour), 1, time.Hour)
+			if err != nil || len(stats.Accounts) != 1 {
+				t.Fatalf("per-account overview: %+v, %v", stats, err)
+			}
+			group := stats.Accounts[0]
+			if group.AccountID != row.AccountID || group.Requests != 1 || group.CacheSamples != 0 {
+				t.Fatalf("request counted under wrong account or cache sample: %+v", group)
+			}
 			detail, err := s.store.ListAttempts(t.Context(), row.ID)
 			if err != nil || len(detail) != tc.count || row.AttemptCount != tc.count {
 				t.Fatalf("row=%+v detail=%+v err=%v", row, detail, err)

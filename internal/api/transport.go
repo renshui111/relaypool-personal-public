@@ -488,6 +488,9 @@ func (s *Server) pipeStream(ctx context.Context, w io.Writer, flusher httpFlushe
 			state.Usage = *frame.Usage
 			if logEntry != nil {
 				usage := *frame.Usage
+				if usage.Cache != nil {
+					logEntry.cacheSample = usage.Cache
+				}
 				if hasReportedTokenUsage(frame.Parsed) {
 					logEntry.streamUsage = &usage
 					logEntry.streamTokensReported = true

@@ -114,7 +114,11 @@ func (s *translatedStream) chunk(delta map[string]any, reason string, withUsage 
 	}
 	payload["choices"] = []any{choice}
 	if withUsage {
-		payload["usage"] = map[string]any{"prompt_tokens": s.usage.PromptTokens, "completion_tokens": s.usage.CompletionTokens, "total_tokens": s.usage.TotalTokens}
+		counts := map[string]any{"prompt_tokens": s.usage.PromptTokens, "completion_tokens": s.usage.CompletionTokens, "total_tokens": s.usage.TotalTokens}
+		if s.usage.Cache != nil {
+			counts["prompt_tokens_details"] = map[string]any{"cached_tokens": s.usage.Cache.Read}
+		}
+		payload["usage"] = counts
 	}
 	return append(append([]byte("data: "), marshal(payload)...), []byte("\n\n")...)
 }
@@ -334,7 +338,7 @@ func collectStream(body io.Reader, model string) (*provider.ChatResult, error) {
 		}
 		if u, ok := frame["usage"]; ok {
 			m := object(u)
-			result.Usage = provider.Usage{PromptTokens: number(m["prompt_tokens"]), CompletionTokens: number(m["completion_tokens"]), TotalTokens: number(m["total_tokens"])}
+			result.Usage = provider.Usage{Cache: provider.ReportedCache(m), PromptTokens: number(m["prompt_tokens"]), CompletionTokens: number(m["completion_tokens"]), TotalTokens: number(m["total_tokens"])}
 		}
 		for _, value := range array(frame["choices"]) {
 			choice := object(value)
