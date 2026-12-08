@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
@@ -151,7 +152,13 @@ type Stats struct {
 // them together, and letting them drift apart across separate requests would
 // show a summary that disagrees with its own chart.
 func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int, bucketDur time.Duration) (*Stats, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	until := time.Now().UTC()
+	reader := overviewReader{tx: tx, since: since, until: until}
 
 	stats := &Stats{
 		Since:    since,
@@ -163,46 +170,49 @@ func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int,
 		Errors:   []ErrorStat{},
 	}
 
-	summary, err := s.summaryTotals(ctx, since)
+	summary, err := reader.summaryTotals(ctx)
 	if err != nil {
 		return nil, err
 	}
 	stats.Summary = *summary
 
-	series, err := s.seriesBuckets(ctx, since, buckets, bucketDur)
+	series, err := reader.seriesBuckets(ctx, buckets, bucketDur, summary.Requests)
 	if err != nil {
 		return nil, err
 	}
 	stats.Series = series
 
-	models, err := s.modelStats(ctx, since)
+	models, err := reader.modelStats(ctx)
 	if err != nil {
 		return nil, err
 	}
 	stats.Models = models
 
-	providers, err := s.providerStats(ctx, since)
+	providers, err := reader.providerStats(ctx)
 	if err != nil {
 		return nil, err
 	}
 	stats.Provider = providers
-	stats.Accounts, err = s.accountStats(ctx, since)
+	stats.Accounts, err = reader.accountStats(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	errs, err := s.errorStats(ctx, since)
+	errs, err := reader.errorStats(ctx)
 	if err != nil {
 		return nil, err
 	}
 	stats.Errors = errs
 
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return stats, nil
 }
 
-func (s *Store) accountStats(ctx context.Context, since time.Time) ([]AccountStat, error) {
-	where, args := windowClause(since)
-	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(account_id,''), COUNT(*),
+func (r overviewReader) accountStats(ctx context.Context) ([]AccountStat, error) {
+	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
+	rows, err := r.tx.QueryContext(ctx, `SELECT COALESCE(account_id,''), COUNT(*),
 		SUM(status='ok'), SUM(status='error'), COALESCE(SUM(cached_input_tokens),0),
 		COALESCE(SUM(cache_sample_input_tokens),0), COUNT(cached_input_tokens)
 		FROM request_logs`+where+` GROUP BY COALESCE(account_id,'') ORDER BY COUNT(*) DESC, account_id`, args...)
@@ -221,26 +231,31 @@ func (s *Store) accountStats(ctx context.Context, since time.Time) ([]AccountSta
 	return out, rows.Err()
 }
 
-// windowClause builds the optional lower-bound predicate.
-//
-// An open-ended window is expressed by passing a zero time, which becomes an
-// empty predicate rather than a comparison against year 1.
-func windowClause(since time.Time, extra ...string) (string, []any) {
-	clauses := make([]string, 0, len(extra)+1)
-	var args []any
-	if !since.IsZero() {
-		clauses = append(clauses, "created_at >= ?")
-		args = append(args, formatTime(since))
-	}
-	clauses = append(clauses, extra...)
-	if len(clauses) == 0 {
-		return "", nil
-	}
-	return " WHERE " + strings.Join(clauses, " AND "), args
+type overviewReader struct {
+	tx           *sql.Tx
+	since, until time.Time
 }
 
-func (s *Store) summaryTotals(ctx context.Context, since time.Time) (*SummaryTotals, error) {
-	where, args := windowClause(since)
+// Log timestamps are UTC RFC3339Nano with variable fractional precision. The
+// index narrows the search to whole seconds. Within the two boundary seconds
+// compare the fractional digits without the trailing Z (e.g. .1 precedes .11).
+func windowClause(start, end time.Time, extra ...string) (string, []any) {
+	const second = "2006-01-02T15:04:05"
+	var conditions []string
+	var args []any
+	if !start.IsZero() {
+		start = start.UTC()
+		conditions = append(conditions, "created_at >= ? AND (created_at >= ? OR rtrim(created_at,'Z') >= ?)")
+		args = append(args, start.Format(second), start.Add(time.Second).Format(second), strings.TrimSuffix(formatTime(start), "Z"))
+	}
+	end = end.UTC()
+	conditions = append(conditions, "created_at < ? AND (created_at < ? OR rtrim(created_at,'Z') < ?)")
+	args = append(args, end.Add(time.Second).Format(second), end.Format(second), strings.TrimSuffix(formatTime(end), "Z"))
+	return " WHERE " + strings.Join(append(conditions, extra...), " AND "), args
+}
+
+func (r overviewReader) summaryTotals(ctx context.Context) (*SummaryTotals, error) {
+	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
 
 	var (
 		out                                          SummaryTotals
@@ -249,8 +264,7 @@ func (s *Store) summaryTotals(ctx context.Context, since time.Time) (*SummaryTot
 		credits                                      sqlNullFloat
 	)
 
-	// Percentiles are computed with a window function over the same scan, so the
-	// p50/p95 and the counts can never disagree with each other.
+	// Reuse the latency sample count when selecting percentile ranks in this snapshot.
 	query := `
 WITH rows_in_window AS (
   SELECT status, latency_ms, ttfb_ms, total_tokens, prompt_tokens, completion_tokens, credits, created_at
@@ -267,13 +281,13 @@ SELECT
   SUM(prompt_tokens),
   SUM(completion_tokens),
   SUM(CASE WHEN total_tokens IS NOT NULL THEN 1 ELSE 0 END),
-  SUM(credits), COALESCE(MIN(created_at),''), COALESCE(MAX(created_at),'')
+  SUM(credits), COALESCE(MIN(rtrim(created_at,'Z')) || 'Z',''), COALESCE(MAX(rtrim(created_at,'Z')) || 'Z','')
 FROM rows_in_window`
 
 	var (
 		requests, successes, failures, inFlight sqlNullInt
 	)
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(
+	if err := r.tx.QueryRowContext(ctx, query, args...).Scan(
 		&requests, &successes, &failures, &inFlight,
 		&avgLat, &avgTTFB, &out.LatencySamples, &out.TTFBSamples, &totalTok, &promptTok, &compTok, &tokensReported, &credits,
 		&out.OldestRequestAt, &out.NewestRequestAt,
@@ -299,7 +313,7 @@ FROM rows_in_window`
 
 	// Percentiles need a second pass with an ordering, so they are fetched only
 	// when there is something to order.
-	p50, p95, err := s.latencyPercentiles(ctx, since)
+	p50, p95, err := r.latencyPercentiles(ctx, out.LatencySamples)
 	if err != nil {
 		return nil, err
 	}
@@ -309,31 +323,15 @@ FROM rows_in_window`
 	return &out, nil
 }
 
-// latencyP95 exposes just the 95th percentile.
-//
-// It exists for tests, and specifically because p95 is the ONLY percentile that
-// can pin the nearest-rank convention: p50 selects the same index under both the
-// correct formula and the off-by-one one for every sample count, so an assertion
-// about the median cannot detect a wrong offset at all.
-func (s *Store) latencyP95(ctx context.Context, since time.Time) (float64, error) {
-	_, p95, err := s.latencyPercentiles(ctx, since)
-	return p95, err
-}
-
 // latencyPercentiles computes p50/p95 with nearest-rank selection.
 //
 // The offset trick avoids a window function so it also works on the oldest
 // SQLite the pure-Go driver might be paired with. NULL latencies are excluded:
 // a streaming row still in flight has no latency yet, and counting it as zero
 // would drag the percentile down misleadingly.
-func (s *Store) latencyPercentiles(ctx context.Context, since time.Time) (p50, p95 float64, err error) {
-	where, args := windowClause(since, "latency_ms IS NOT NULL")
+func (r overviewReader) latencyPercentiles(ctx context.Context, total int64) (p50, p95 float64, err error) {
+	where, args := windowClause(r.since, r.until.Add(time.Nanosecond), "latency_ms IS NOT NULL")
 
-	var total int64
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM request_logs`+where, args...).Scan(&total); err != nil {
-		return 0, 0, fmt.Errorf("store: count latencies: %w", err)
-	}
 	if total == 0 {
 		return 0, 0, nil
 	}
@@ -357,7 +355,7 @@ func (s *Store) latencyPercentiles(ctx context.Context, since time.Time) (p50, p
 		q := `SELECT latency_ms FROM request_logs` + where +
 			` ORDER BY latency_ms LIMIT 1 OFFSET ?`
 		var v sqlNullFloat
-		if err := s.db.QueryRowContext(ctx, q, append(args, offset)...).Scan(&v); err != nil {
+		if err := r.tx.QueryRowContext(ctx, q, append(args, offset)...).Scan(&v); err != nil {
 			return 0, fmt.Errorf("store: latency percentile: %w", err)
 		}
 		return v.Float64, nil
@@ -372,103 +370,49 @@ func (s *Store) latencyPercentiles(ctx context.Context, since time.Time) (p50, p
 	return p50, p95, nil
 }
 
-// seriesBuckets groups requests into fixed-width time buckets.
-//
-// Bucketing happens in Go rather than SQL so the bucket boundaries are the
-// caller's clock and every bucket in the range is present in the output -- an
-// empty bucket must render as a zero, not vanish and make the chart lie about
-// the shape of the traffic.
-func (s *Store) seriesBuckets(ctx context.Context, since time.Time, buckets int, bucketDur time.Duration) ([]Bucket, error) {
+// Aggregate directly over indexed intervals so only one result per occupied
+// or empty bucket crosses the SQL driver, regardless of the number of requests.
+func (r overviewReader) seriesBuckets(ctx context.Context, buckets int, width time.Duration, requests int64) ([]Bucket, error) {
 	if buckets <= 0 {
 		buckets = 24
 	}
-	if bucketDur <= 0 {
-		bucketDur = time.Hour
+	if width <= 0 {
+		width = time.Hour
 	}
-
-	now := time.Now().UTC()
-	// 使用与摘要相同的起点，避免丢失滚动窗口最早的部分时间。
-	start := since
+	start := r.since
 	if start.IsZero() {
-		start = now.Add(-time.Duration(buckets) * bucketDur)
+		start = r.until.Add(-time.Duration(buckets) * width)
 	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT created_at, status, latency_ms, total_tokens, prompt_tokens, completion_tokens
-FROM request_logs WHERE created_at >= ?`, formatTime(start))
-	if err != nil {
-		return nil, fmt.Errorf("store: series rows: %w", err)
-	}
-	defer rows.Close()
-
 	out := make([]Bucket, buckets)
-	for i := 0; i < buckets; i++ {
-		b := &out[i]
-		b.Start = start.Add(time.Duration(i) * bucketDur)
-		b.Label = bucketLabel(b.Start, bucketDur)
-	}
-
-	type acc struct {
-		latencySum   float64
-		latencyCount int64
-	}
-	accs := make(map[int64]*acc, buckets)
-
-	for rows.Next() {
-		var (
-			createdRaw                         string
-			status                             string
-			latency, total, prompt, completion sqlNullInt
-		)
-		if err := rows.Scan(&createdRaw, &status, &latency, &total, &prompt, &completion); err != nil {
-			return nil, fmt.Errorf("store: scan series row: %w", err)
-		}
-		ts := parseTime(createdRaw)
-		if ts.IsZero() {
-			continue
-		}
-		if ts.Before(start) || ts.After(now) {
-			continue
-		}
-		position := int(ts.Sub(start) / bucketDur)
-		// 调用期间新写入的末尾请求仍归入最后一段，不因毫秒偏差丢失。
-		if position >= buckets {
-			position = buckets - 1
-		}
-		b := &out[position]
-		key := b.Start.Unix()
-		b.Requests++
-		switch status {
-		case StatusError:
-			b.Failures++
-		case StatusOK:
-			b.Successes++
-		case StatusStreaming:
-			b.InFlight++
-		}
-		if total.Valid {
-			b.TokensReported++
-		}
-		b.TotalTokens += total.Int64
-		b.PromptTokens += prompt.Int64
-		b.CompletionTokens += completion.Int64
-		if latency.Valid {
-			b.LatencySamples++
-			a := accs[key]
-			if a == nil {
-				a = &acc{}
-				accs[key] = a
-			}
-			a.latencySum += float64(latency.Int64)
-			a.latencyCount++
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: iterate series rows: %w", err)
-	}
-
+	stop := r.until.Add(time.Nanosecond)
+	var stmt *sql.Stmt
 	for i := range out {
-		if a := accs[out[i].Start.Unix()]; a != nil && a.latencyCount > 0 {
-			out[i].AvgLatencyMs = a.latencySum / float64(a.latencyCount)
+		b := &out[i]
+		b.Start = start.Add(time.Duration(i) * width)
+		b.Label = bucketLabel(b.Start, width)
+		if requests == 0 || !b.Start.Before(stop) {
+			continue
+		}
+		end := b.Start.Add(width)
+		if i == buckets-1 || end.After(stop) {
+			end = stop
+		}
+		where, args := windowClause(b.Start, end)
+		if stmt == nil {
+			var err error
+			stmt, err = r.tx.PrepareContext(ctx, `SELECT COUNT(*),
+				COALESCE(SUM(status='ok'),0), COALESCE(SUM(status='error'),0), COALESCE(SUM(status='streaming'),0),
+				COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(total_tokens),0),
+				COUNT(total_tokens), COUNT(latency_ms), COALESCE(AVG(latency_ms),0)
+				FROM request_logs`+where)
+			if err != nil {
+				return nil, err
+			}
+			defer stmt.Close()
+		}
+		if err := stmt.QueryRowContext(ctx, args...).Scan(&b.Requests, &b.Successes, &b.Failures, &b.InFlight, &b.PromptTokens,
+			&b.CompletionTokens, &b.TotalTokens, &b.TokensReported, &b.LatencySamples, &b.AvgLatencyMs); err != nil {
+			return nil, fmt.Errorf("store: overview bucket: %w", err)
 		}
 	}
 	return out, nil
@@ -486,7 +430,7 @@ func bucketLabel(t time.Time, dur time.Duration) string {
 	}
 }
 
-func (s *Store) modelStats(ctx context.Context, since time.Time) ([]ModelStat, error) {
+func (r overviewReader) modelStats(ctx context.Context) ([]ModelStat, error) {
 	// Group by the RESOLVED model: the upstream's own ID is the truth when it
 	// reported one, falling back to what the client asked for. A request that
 	// never reached the upstream has only the latter, and dropping those rows
@@ -494,7 +438,7 @@ func (s *Store) modelStats(ctx context.Context, since time.Time) ([]ModelStat, e
 	//
 	// The window predicate is built separately because it must reference the
 	// base column names, which are not visible through the CTE's alias.
-	where, args := windowClause(since)
+	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
 	query := `
 WITH rows_in_window AS (
   SELECT COALESCE(NULLIF(mapped_model, ''), requested_model) AS model,
@@ -511,7 +455,7 @@ WHERE model <> ''
 GROUP BY model, provider
 ORDER BY COUNT(*) DESC`
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := r.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: model stats: %w", err)
 	}
@@ -604,10 +548,10 @@ const UnattributedProvider = "unattributed"
 // account_id)` counts IDs that ever APPEARED in a log row, so it only grows as
 // accounts are deleted (a live deployment reported 8 while 3 existed). The
 // caller overrides that field from the live pool; see handleStats.
-func (s *Store) providerStats(ctx context.Context, since time.Time) ([]ProviderStat, error) {
-	where, args := windowClause(since)
+func (r overviewReader) providerStats(ctx context.Context) ([]ProviderStat, error) {
+	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := r.tx.QueryContext(ctx, `
 SELECT CASE WHEN provider IS NULL OR provider = '' THEN '`+UnattributedProvider+`' ELSE provider END AS chan,
        COUNT(*),
        SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END),
@@ -659,10 +603,10 @@ ORDER BY COUNT(*) DESC`, args...)
 // The kind, not the code, is the useful axis: it maps onto the scheduler's own
 // decision table, so "22 invalid_request" tells an operator the requests are
 // malformed while "13 rate_limit" says the pool is being throttled.
-func (s *Store) errorStats(ctx context.Context, since time.Time) ([]ErrorStat, error) {
-	where, args := windowClause(since, "status = 'error'")
+func (r overviewReader) errorStats(ctx context.Context) ([]ErrorStat, error) {
+	where, args := windowClause(r.since, r.until.Add(time.Nanosecond), "status = 'error'")
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := r.tx.QueryContext(ctx, `
 SELECT COALESCE(NULLIF(error_kind,''), 'unknown'), COUNT(*),
        COALESCE(MAX(error_code),''), COALESCE(MAX(error_message),'')
 FROM request_logs`+where+`

@@ -50,10 +50,11 @@ func TestLatencyP95UsesNearestRankOnLargeSamples(t *testing.T) {
 		})
 	}
 
-	p95, err := st.latencyP95(ctx, time.Now().UTC().Add(-time.Hour))
+	stats, err := st.OverviewStats(ctx, time.Now().UTC().Add(-time.Hour), 1, time.Hour)
 	if err != nil {
 		t.Fatalf("latency p95: %v", err)
 	}
+	p95 := stats.Summary.LatencyP95
 	// The exact value pins the convention: 950 is nearest-rank, 960 is the
 	// off-by-one form.
 	if p95 != 950 {
@@ -82,10 +83,11 @@ func TestLatencyP95DiscriminatesAtTwelveSamples(t *testing.T) {
 		})
 	}
 
-	p95, err := st.latencyP95(ctx, time.Now().UTC().Add(-time.Hour))
+	stats, err := st.OverviewStats(ctx, time.Now().UTC().Add(-time.Hour), 1, time.Hour)
 	if err != nil {
 		t.Fatalf("latency p95: %v", err)
 	}
+	p95 := stats.Summary.LatencyP95
 	if p95 != 11 {
 		t.Errorf("p95 over 12 samples (1..12) = %.0f, want 11; 12 means the offset is "+
 			"one position too high", p95)
@@ -106,10 +108,11 @@ func TestLatencyP95OnSmallSamples(t *testing.T) {
 		})
 	}
 
-	p95, err := st.latencyP95(ctx, time.Now().UTC().Add(-time.Hour))
+	stats, err := st.OverviewStats(ctx, time.Now().UTC().Add(-time.Hour), 1, time.Hour)
 	if err != nil {
 		t.Fatalf("latency p95: %v", err)
 	}
+	p95 := stats.Summary.LatencyP95
 	if p95 != 40 {
 		t.Errorf("p95 over {10,20,30,40} = %.0f, want 40 (the maximum)", p95)
 	}
@@ -144,10 +147,12 @@ func TestLatencyMedianOnTwoSamplesIsOneOfTheValues(t *testing.T) {
 		})
 	}
 
-	p50, p95, err := st.latencyPercentiles(ctx, time.Now().UTC().Add(-time.Hour))
+	stats, err := st.OverviewStats(ctx, time.Now().UTC().Add(-time.Hour), 1, time.Hour)
 	if err != nil {
 		t.Fatalf("latencyPercentiles: %v", err)
 	}
+	p95 := stats.Summary.LatencyP95
+	p50 := stats.Summary.LatencyP50
 	if p50 != 100 && p50 != 500 {
 		t.Errorf("p50=%.0f is not one of the samples {100,500}", p50)
 	}
@@ -170,10 +175,12 @@ func TestLatencyPercentileSingleSample(t *testing.T) {
 		LatencyMs: intp(250),
 	})
 
-	p50, p95, err := st.latencyPercentiles(ctx, time.Now().UTC().Add(-time.Hour))
+	stats, err := st.OverviewStats(ctx, time.Now().UTC().Add(-time.Hour), 1, time.Hour)
 	if err != nil {
 		t.Fatalf("latencyPercentiles: %v", err)
 	}
+	p95 := stats.Summary.LatencyP95
+	p50 := stats.Summary.LatencyP50
 	if p50 != 250 || p95 != 250 {
 		t.Errorf("one sample must give p50=p95=250, got %.0f / %.0f", p50, p95)
 	}

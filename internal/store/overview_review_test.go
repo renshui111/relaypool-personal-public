@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -84,5 +86,64 @@ func TestOverviewMergedLatencyUsesActualSamples(t *testing.T) {
 	}
 	if tokenSamples != 1 || latencySamples != 2 {
 		t.Fatal("图表采样数量错误")
+	}
+}
+
+func TestOverviewNanosecondBoundaries(t *testing.T) {
+	st := openTestStore(t)
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	width := 100 * time.Millisecond
+	for i, delta := range []time.Duration{-1, 0, 1, width - 1, width, width + 1, 2 * width, 2*width + 1} {
+		id := fmt.Sprintf("boundary%d", i)
+		seedRequest(t, st, RequestLog{ID: id, Status: StatusOK, LatencyMs: intp(i)})
+		if _, err := st.db.Exec("UPDATE request_logs SET created_at=? WHERE id=?", formatTime(start.Add(delta)), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := st.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	r := overviewReader{tx: tx, since: start, until: start.Add(2 * width)}
+	totals, err := r.summaryTotals(t.Context())
+	if err != nil || totals.Requests != 6 || totals.OldestRequestAt != formatTime(start) || totals.NewestRequestAt != formatTime(start.Add(2*width)) {
+		t.Fatalf("summary: %+v %v", totals, err)
+	}
+	series, err := r.seriesBuckets(t.Context(), 2, width, totals.Requests)
+	if err != nil || series[0].Requests != 3 || series[1].Requests != 3 || series[0].AvgLatencyMs != 2 || series[1].AvgLatencyMs != 5 {
+		t.Fatalf("subsecond buckets: %+v, %v", series, err)
+	}
+}
+
+func TestOverviewKeepsSnapshotWhileRequestsFinish(t *testing.T) {
+	st := openTestStore(t)
+	ctx := t.Context()
+	row := RequestLog{ID: "pending", Status: StatusStreaming}
+	if err := st.StartRequest(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := st.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	r := overviewReader{tx: tx, until: time.Now().UTC()}
+	summary, err := r.summaryTotals(ctx)
+	if err != nil || summary.InFlight != 1 {
+		t.Fatalf("summary: %+v %v", summary, err)
+	}
+	row.Status = StatusOK
+	row.AccountID = "a"
+	if err := st.FinishRequest(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := r.accountStats(ctx)
+	if err != nil || len(groups) != 1 || groups[0].Successes != 0 || groups[0].AccountID != "" {
+		t.Fatalf("account snapshot: %+v %v", groups, err)
+	}
+	next, err := st.OverviewStats(ctx, time.Time{}, 24, time.Hour)
+	if err != nil || next.Summary.Successes != 1 || next.Accounts[0].AccountID != "a" {
+		t.Fatalf("next refresh: %+v %v", next, err)
 	}
 }
