@@ -126,10 +126,6 @@ func (p *Pool) markClassified(id string, c Classified, breakerThreshold int, epo
 	// regardless of cause.
 	previousKind := item.LastKind
 
-	item.LastError = c.Message
-	item.LastKind = c.Kind
-	item.StateVersion++
-
 	modelKey := routeModel(c.Model)
 	if modelKey != "" && c.Cooldown > 0 {
 		if _, tracked := item.ModelBackoff[modelKey]; !tracked && len(item.ModelBackoff) >= MaxModelFailureStates {
@@ -142,12 +138,22 @@ func (p *Pool) markClassified(id string, c Classified, breakerThreshold int, epo
 	// cooldown here would take a working account out of rotation for reasons
 	// that another account cannot fix either.
 	if c.Cooldown <= 0 {
+		// 零冷却的请求侧错误不能打断账号已有的连续故障退避计数。
+		if item.BackoffLevel == 0 {
+			item.LastError = c.Message
+			item.LastKind = c.Kind
+		}
+		item.StateVersion++
 		// 无效请求不创建模型退避记录，避免任意名称长期占用内存。
 		snapshot := item.Clone()
 		p.mu.Unlock()
 		p.notify(snapshot)
 		return
 	}
+
+	item.LastError = c.Message
+	item.LastKind = c.Kind
+	item.StateVersion++
 
 	cooldown := c.Cooldown
 
@@ -510,6 +516,48 @@ func (p *Pool) MergeModels(id string, models []string) {
 	item.Models = merged
 	item.ModelsAt = time.Now()
 	item.StateVersion++
+}
+
+// SetConfiguredModels 覆盖手动配置的账号模型清单，并剔除不再保留的已验证型号。
+func (p *Pool) SetConfiguredModels(id string, models []string) {
+	p.mu.Lock()
+	idx, ok := p.indexed[id]
+	if !ok {
+		p.mu.Unlock()
+		return
+	}
+	item := &p.items[idx]
+	cleaned := make([]string, 0, len(models))
+	seen := map[string]struct{}{}
+	for _, m := range models {
+		trimmed := strings.TrimSpace(m)
+		key := CanonicalModelID(trimmed)
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) > 0 && len(item.ProvenModels) > 0 {
+		kept := make([]string, 0, len(item.ProvenModels))
+		for _, proven := range item.ProvenModels {
+			if _, allowed := seen[CanonicalModelID(proven)]; allowed {
+				kept = append(kept, proven)
+			}
+		}
+		item.ProvenModels = kept
+	} else if len(cleaned) == 0 {
+		item.ProvenModels = nil
+	}
+	item.Models = cleaned
+	item.ModelsAt = time.Now()
+	item.StateVersion++
+	snapshot := item.Clone()
+	p.mu.Unlock()
+	p.notify(snapshot)
 }
 
 // SyncFromStore reconciles the pool with the persisted account list.

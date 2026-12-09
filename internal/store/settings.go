@@ -18,6 +18,8 @@ const (
 	// enable the preset for models it was never chosen for. The operator wants a
 	// single "破甲 on/off" decision, so that is what is stored.
 	SettingArmorEnabled = "armor_enabled"
+	// SettingPoolRouting 持久化管理台切换的号池路由策略。
+	SettingPoolRouting = "pool_routing_v1"
 )
 
 // ErrSettingNotFound is returned by GetSetting for an absent key. Callers treat

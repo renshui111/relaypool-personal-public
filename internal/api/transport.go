@@ -400,6 +400,11 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, execReq exe
 
 	err = s.pipeStream(r.Context(), writer, writer, result.Stream, envelope, state, logEntry)
 	if err != nil {
+		// 上游中途断流（非客户端主动断开）时解除会话粘性，避免下一轮继续绑定到异常连接。
+		if r.Context().Err() == nil && s.sessions != nil && execReq.SessionKey != "" {
+			s.sessions.Forget(execReq.SessionKey)
+			s.sessions.RecordEscape("stream_error")
+		}
 		// The status is already committed, so the only way to signal a problem
 		// is to stop writing. Closing the stream without a terminal frame
 		// tells a correct client the answer was truncated.

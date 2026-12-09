@@ -77,7 +77,10 @@
     base.value = baseValue;
   }
 
-  // ---- low-level request ----
+  let unauthorizedHandler = null;
+  function setOnUnauthorized(fn) {
+    unauthorizedHandler = typeof fn === "function" ? fn : null;
+  }
   // 使用独立草稿探测目标；验证失败不得改写当前连接或浏览器存储。
   async function validateConnection(draftBase, draftKey) {
     const raw=String(draftBase||'').trim(),credential=String(draftKey||'').trim();
@@ -153,7 +156,12 @@
         data = { raw: text };
       }
     }
-    if (!resp.ok) throw new ApiError(resp.status, data);
+    if (!resp.ok) {
+      if (resp.status === 401 && keyValue && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      throw new ApiError(resp.status, data);
+    }
     return data;
   }
 
@@ -166,6 +174,7 @@
     baseUrl,
     saveSettings,
     validateConnection,
+    setOnUnauthorized,
     get authed() {
       return !!keyValue;
     },
@@ -175,8 +184,10 @@
     readyz: () => request("GET", "/readyz"),
     version: () => request("GET", "/version"),
 
-    // ---- 访问 ----
+    // ---- 访问与路由策略 ----
     access: () => request("GET", "/admin/access"),
+    getPoolRouting: () => request("GET", "/admin/pool/routing"),
+    setPoolRouting: (strategy) => request("PUT", "/admin/pool/routing", { strategy }),
 
     // ---- 账号 ----
     listAccounts: () => request("GET", "/admin/accounts"),
@@ -195,6 +206,10 @@
     getAccountQuota: (id, refresh=false) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/quota" + (refresh ? "?refresh=1" : "")),
     getAccountCatalog: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/catalog"),
     patchAccount: (id, body) => request("PATCH", "/admin/accounts/" + encodeURIComponent(id), body),
+    clearAccountCooldown: (id, model = "") =>
+      request("POST", "/admin/accounts/" + encodeURIComponent(id) + "/cooldown/clear", model ? { model } : {}),
+    putAccountModels: (id, models) =>
+      request("PUT", "/admin/accounts/" + encodeURIComponent(id) + "/models", { models }),
     deleteAccount: (id) => request("DELETE", "/admin/accounts/" + encodeURIComponent(id)),
     setAccountEnabled: (id, enabled) =>
       request("POST", "/admin/accounts/" + encodeURIComponent(id) + "/enabled", { enabled: !!enabled }),
@@ -259,6 +274,9 @@
     if (onHeaders) onHeaders(resp.headers);
     if (!resp.ok) {
       let data; try {data=await resp.json();} catch {data=null;}
+      if (resp.status === 401 && keyValue && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
       throw new ApiError(resp.status,data);
     }
     if (!resp.body || !(resp.headers.get("content-type")||"").includes("text/event-stream")) throw new Error("后端没有返回消息流");

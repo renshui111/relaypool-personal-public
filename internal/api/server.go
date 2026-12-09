@@ -63,9 +63,10 @@ type Server struct {
 
 	// loginMu guards logins, the in-progress browser logins. loginCancel stops
 	// the sweeper that reaps abandoned ones.
-	loginMu     sync.Mutex
-	logins      map[string]pendingLogin
-	loginCancel context.CancelFunc
+	loginMu         sync.Mutex
+	logins          map[string]pendingLogin
+	completedLogins map[string]completedLogin
+	loginCancel     context.CancelFunc
 
 	// stateWriter coalesces pool runtime state into asynchronous database writes.
 	stateWriter *stateWriter
@@ -120,6 +121,13 @@ func New(opts Options) *Server {
 	}))
 
 	accountPool := pool.New(opts.Config.Routing)
+	if opts.Store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if savedRouting, err := opts.Store.GetSetting(ctx, store.SettingPoolRouting); err == nil && strings.TrimSpace(savedRouting) != "" {
+			accountPool.SetStrategy(savedRouting)
+		}
+		cancel()
+	}
 	accountPool.SetBreakerCooldown(opts.Config.Pool.BreakerCooldown, opts.Config.Pool.BreakerCooldownMax)
 	accountPool.SetExpiryPreference(opts.Config.Pool.PreferExpiring, opts.Config.Pool.ExpiringSoon)
 	// 旧记录只迁移一次；此后破甲状态完全由密钥权限控制。
@@ -451,6 +459,8 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/accounts/{id}/inspect/quota", s.auth(http.HandlerFunc(s.handleAccountQuota)))
 	s.mux.Handle("GET /admin/accounts/{id}/inspect/catalog", s.auth(http.HandlerFunc(s.handleAccountCatalog)))
 	s.mux.Handle("PATCH /admin/accounts/{id}", s.auth(http.HandlerFunc(s.handlePatchAccount)))
+	s.mux.Handle("POST /admin/accounts/{id}/cooldown/clear", s.auth(http.HandlerFunc(s.handleClearAccountCooldown)))
+	s.mux.Handle("PUT /admin/accounts/{id}/models", s.auth(http.HandlerFunc(s.handlePutAccountModels)))
 	s.mux.Handle("DELETE /admin/accounts/{id}", s.auth(http.HandlerFunc(s.handleDeleteAccount)))
 	s.mux.Handle("POST /admin/accounts/{id}/enabled", s.auth(http.HandlerFunc(s.handleSetAccountEnabled)))
 	s.mux.Handle("PUT /admin/accounts/{id}/credential", s.auth(http.HandlerFunc(s.handlePutCredential)))
@@ -491,6 +501,8 @@ func (s *Server) routes() {
 
 	// Exposure information, so a client can tell which caution level applies.
 	s.mux.Handle("GET /admin/access", s.auth(http.HandlerFunc(s.handleAccessInfo)))
+	s.mux.Handle("GET /admin/pool/routing", s.auth(http.HandlerFunc(s.handleGetPoolRouting)))
+	s.mux.Handle("PUT /admin/pool/routing", s.auth(http.HandlerFunc(s.handlePutPoolRouting)))
 
 	s.mux.Handle("GET /admin/keys/options", s.auth(http.HandlerFunc(s.handleKeyOptions)))
 	s.mux.Handle("PATCH /admin/keys/{id}", s.auth(http.HandlerFunc(s.handlePatchKey)))

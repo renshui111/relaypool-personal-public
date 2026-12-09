@@ -24,3 +24,55 @@ func (p *Pool) ResetCredentialHealth(id string) {
 	p.mu.Unlock()
 	p.notify(snapshot)
 }
+
+// ClearCooldown 由管理员主动解除账号或指定模型的冷却状态。
+func (p *Pool) ClearCooldown(id, model string) bool {
+	p.mu.Lock()
+	index, ok := p.indexed[id]
+	if !ok {
+		p.mu.Unlock()
+		return false
+	}
+	item := &p.items[index]
+	var peerSnapshots []Item
+	if want := routeModel(model); want != "" {
+		if item.ModelDownUntil != nil {
+			delete(item.ModelDownUntil, want)
+		}
+		if item.ModelBackoff != nil {
+			delete(item.ModelBackoff, want)
+		}
+		if item.ModelLastKind != nil {
+			delete(item.ModelLastKind, want)
+		}
+	} else {
+		source := *item
+		item.DownUntil = time.Time{}
+		item.GroupDownUntil = time.Time{}
+		item.BackoffLevel = 0
+		item.LastError = ""
+		item.LastKind = ""
+		item.ModelDownUntil = nil
+		item.ModelBackoff = nil
+		item.ModelLastKind = nil
+		if item.Ready != nil && !*item.Ready {
+			item.Ready = nil
+		}
+		for i := range p.items {
+			peer := &p.items[i]
+			if peer.ID != item.ID && sameQuotaGroup(source, *peer) && !peer.GroupDownUntil.IsZero() {
+				peer.GroupDownUntil = time.Time{}
+				peer.StateVersion++
+				peerSnapshots = append(peerSnapshots, peer.Clone())
+			}
+		}
+	}
+	item.StateVersion++
+	snapshot := item.Clone()
+	p.mu.Unlock()
+	p.notify(snapshot)
+	for _, peer := range peerSnapshots {
+		p.notify(peer)
+	}
+	return true
+}

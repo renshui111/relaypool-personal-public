@@ -79,6 +79,8 @@ type Bucket struct {
 
 	AvgLatencyMs   float64 `json:"avg_latency_ms"`
 	LatencySamples int64   `json:"latency_samples"`
+	AvgTTFBMs      float64 `json:"avg_ttfb_ms"`
+	TTFBSamples    int64   `json:"ttfb_samples"`
 	TokensReported int64   `json:"tokens_reported"`
 }
 
@@ -127,6 +129,10 @@ type AccountStat struct {
 	Requests          int64  `json:"requests"`
 	Successes         int64  `json:"successes"`
 	Failures          int64  `json:"failures"`
+	PromptTokens      int64  `json:"prompt_tokens"`
+	CompletionTokens  int64  `json:"completion_tokens"`
+	TotalTokens       int64  `json:"total_tokens"`
+	TokensReported    int64  `json:"tokens_reported"`
 	CachedTokens      int64  `json:"cached_tokens"`
 	SampleInputTokens int64  `json:"sample_input_tokens"`
 	CacheSamples      int64  `json:"cache_samples"`
@@ -213,8 +219,9 @@ func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int,
 func (r overviewReader) accountStats(ctx context.Context) ([]AccountStat, error) {
 	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
 	rows, err := r.tx.QueryContext(ctx, `SELECT COALESCE(account_id,''), COUNT(*),
-		SUM(status='ok'), SUM(status='error'), COALESCE(SUM(cached_input_tokens),0),
-		COALESCE(SUM(cache_sample_input_tokens),0), COUNT(cached_input_tokens)
+		COALESCE(SUM(status='ok'),0), COALESCE(SUM(status='error'),0),
+		COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(total_tokens),0), COUNT(total_tokens),
+		COALESCE(SUM(cached_input_tokens),0), COALESCE(SUM(cache_sample_input_tokens),0), COUNT(cached_input_tokens)
 		FROM request_logs`+where+` GROUP BY COALESCE(account_id,'') ORDER BY COUNT(*) DESC, account_id`, args...)
 	if err != nil {
 		return nil, err
@@ -223,7 +230,9 @@ func (r overviewReader) accountStats(ctx context.Context) ([]AccountStat, error)
 	out := []AccountStat{}
 	for rows.Next() {
 		var a AccountStat
-		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Successes, &a.Failures, &a.CachedTokens, &a.SampleInputTokens, &a.CacheSamples); err != nil {
+		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Successes, &a.Failures,
+			&a.PromptTokens, &a.CompletionTokens, &a.TotalTokens, &a.TokensReported,
+			&a.CachedTokens, &a.SampleInputTokens, &a.CacheSamples); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -403,7 +412,8 @@ func (r overviewReader) seriesBuckets(ctx context.Context, buckets int, width ti
 			stmt, err = r.tx.PrepareContext(ctx, `SELECT COUNT(*),
 				COALESCE(SUM(status='ok'),0), COALESCE(SUM(status='error'),0), COALESCE(SUM(status='streaming'),0),
 				COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(total_tokens),0),
-				COUNT(total_tokens), COUNT(latency_ms), COALESCE(AVG(latency_ms),0)
+				COUNT(total_tokens), COUNT(latency_ms), COALESCE(AVG(latency_ms),0),
+				COUNT(ttfb_ms), COALESCE(AVG(ttfb_ms),0)
 				FROM request_logs`+where)
 			if err != nil {
 				return nil, err
@@ -411,7 +421,8 @@ func (r overviewReader) seriesBuckets(ctx context.Context, buckets int, width ti
 			defer stmt.Close()
 		}
 		if err := stmt.QueryRowContext(ctx, args...).Scan(&b.Requests, &b.Successes, &b.Failures, &b.InFlight, &b.PromptTokens,
-			&b.CompletionTokens, &b.TotalTokens, &b.TokensReported, &b.LatencySamples, &b.AvgLatencyMs); err != nil {
+			&b.CompletionTokens, &b.TotalTokens, &b.TokensReported, &b.LatencySamples, &b.AvgLatencyMs,
+			&b.TTFBSamples, &b.AvgTTFBMs); err != nil {
 			return nil, fmt.Errorf("store: overview bucket: %w", err)
 		}
 	}

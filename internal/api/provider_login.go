@@ -24,7 +24,7 @@ type browserAttempt struct {
 
 var errProviderLoginCredential = errors.New("授权结果缺少此渠道所需字段，请重新授权或导入完整登录态")
 
-func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req startLoginRequest, family string) {
+func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req startLoginRequest, family string, existingAccount *store.Account) {
 	if !provider.BrowserLoginSupported(family) {
 		writeError(w, 400, "unsupported_provider", "此平台没有已接入的浏览器授权，请使用官方 API 密钥或本人可用登录态")
 		return
@@ -97,19 +97,34 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 		writeError(w, 400, "login_unavailable", err.Error())
 		return
 	}
-	account, err := s.store.CreateAccount(ctx, store.Account{Name: defaultLoginName(req.Name, flow.Region), Provider: family, Region: flow.Region, AuthType: "oauth", Enabled: false})
-	if err != nil {
-		writeError(w, 500, "internal_error", "无法创建待授权账号")
-		return
+	var account store.Account
+	var loginID string
+	if existingAccount != nil {
+		account = *existingAccount
+		rawID, idErr := store.NewRequestID()
+		if idErr != nil {
+			writeError(w, 500, "internal_error", "生成授权会话失败")
+			return
+		}
+		loginID = "relogin_" + strings.TrimPrefix(rawID, "req_")
+		s.cancelExistingAccountLogins(account.ID)
+	} else {
+		created, err := s.store.CreateAccount(ctx, store.Account{Name: defaultLoginName(req.Name, flow.Region), Provider: family, Region: flow.Region, AuthType: "oauth", Enabled: false})
+		if err != nil {
+			writeError(w, 500, "internal_error", "无法创建待授权账号")
+			return
+		}
+		account = created
+		loginID = account.ID
 	}
 	s.loginMu.Lock()
 	if s.logins == nil {
 		s.logins = map[string]pendingLogin{}
 	}
-	s.logins[account.ID] = pendingLogin{id: account.ID, account: account, provider: family, global: flow.Region == "global", started: time.Now(), flow: &browserAttempt{session: flow}}
+	s.logins[loginID] = pendingLogin{id: loginID, account: account, existing: existingAccount != nil, provider: family, global: flow.Region == "global", started: time.Now(), flow: &browserAttempt{session: flow}}
 	s.loginMu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 201, map[string]any{"login_id": account.ID, "auth_url": flow.AuthURL, "region": flow.Region, "mode": flow.Mode, "user_code": flow.UserCode, "callback_url": flow.Options.RedirectURI, "expires_in_seconds": int(time.Until(flow.ExpiresAt).Seconds()), "poll_interval_seconds": int(flow.PollInterval.Seconds())})
+	writeJSON(w, 201, map[string]any{"login_id": loginID, "account_id": account.ID, "auth_url": flow.AuthURL, "region": flow.Region, "mode": flow.Mode, "user_code": flow.UserCode, "callback_url": flow.Options.RedirectURI, "expires_in_seconds": int(time.Until(flow.ExpiresAt).Seconds()), "poll_interval_seconds": int(flow.PollInterval.Seconds())})
 }
 
 func (s *Server) pollProviderLogin(w http.ResponseWriter, r *http.Request, p pendingLogin) {
@@ -123,9 +138,11 @@ func (s *Server) pollProviderLogin(w http.ResponseWriter, r *http.Request, p pen
 		return
 	}
 	if time.Now().After(p.flow.session.ExpiresAt) {
-		// 已持有授权锁，先释放再复用取消清理逻辑。
+		// 已持有授权锁，先释放再复用取消清理逻辑；已有账号重新授权超时不删除原账号。
 		s.finishLogin(p.id, false)
-		s.discardIncompleteAccount(r.Context(), p.id)
+		if !p.existing {
+			s.discardIncompleteAccount(r.Context(), p.id)
+		}
 		writeJSON(w, 200, map[string]any{"status": loginExpired})
 		return
 	}
@@ -160,21 +177,23 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 	if err != nil || (decoded.Region != "" && string(decoded.Region) != p.account.Region) {
 		return store.Account{}, errProviderLoginCredential
 	}
+	targetID := p.account.ID
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
-	if err := s.store.UpsertCredential(ctx, store.Credential{AccountID: p.id, Format: p.provider + "-oauth-v1", Payload: raw, AuthType: "oauth", ExpiresAt: decoded.ExpiresAt}); err != nil {
+	if err := s.store.UpsertCredential(ctx, store.Credential{AccountID: targetID, Format: p.provider + "-oauth-v1", Payload: raw, AuthType: "oauth", ExpiresAt: decoded.ExpiresAt}); err != nil {
 		return store.Account{}, fmt.Errorf("授权成功，但保存登录态失败，请重试")
 	}
-	if err := s.store.SetAccountEnabled(ctx, p.id, true); err != nil {
+	if err := s.store.SetAccountEnabled(ctx, targetID, true); err != nil {
 		return store.Account{}, fmt.Errorf("登录态已保存，但启用账号失败，请重试")
 	}
-	account, err := s.store.GetAccount(ctx, p.id)
+	account, err := s.store.GetAccount(ctx, targetID)
 	if err != nil {
 		return store.Account{}, fmt.Errorf("无法读取已保存账号")
 	}
+	s.pool.ResetCredentialHealth(targetID)
 	s.pool.Upsert(s.accountPoolItem(account))
 	if len(p.flow.session.Options.Models) > 0 {
-		s.pool.MergeModels(p.id, p.flow.session.Options.Models)
+		s.pool.MergeModels(targetID, p.flow.session.Options.Models)
 	}
 	s.finishLogin(p.id, true)
 	return account, nil
@@ -241,7 +260,13 @@ func (s *Server) handleCompleteAccountLogin(w http.ResponseWriter, r *http.Reque
 
 // 回调与状态轮询可能同时到达，已保存账号不能被晚到轮询误判为过期。
 func (s *Server) replyCompletedClaudeLogin(w http.ResponseWriter, ctx context.Context, id string) bool {
-	account, err := s.store.GetAccount(ctx, id)
+	targetID := id
+	if completedID, ok := s.completedLoginAccount(id); ok {
+		targetID = completedID
+	} else if strings.HasPrefix(id, "relogin_") {
+		return false
+	}
+	account, err := s.store.GetAccount(ctx, targetID)
 	if err != nil || account.Provider != "claude" || !account.Enabled || !account.HasCredential || account.AuthType != "oauth" {
 		return false
 	}

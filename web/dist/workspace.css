@@ -43,7 +43,7 @@ code,.mono { color:#79532e; }
 .segmented,.tabs,.toolbar,.filter-bar { background:#f6efe4; border-color:var(--border); }
 .segmented button,.tabs button { color:#7f6b54; }.segmented button.active,.tabs button.active,.win-btn.active { background:#eddcc4; color:#77461e; }
 .tag,.badge { background:#f1e6d6; color:#805b31; border-color:#dfccb0; }
-.badge.b-ok { background:var(--ok-weak); color:var(--ok); }.badge.b-warn { background:var(--warn-weak); color:var(--warn); }.badge.b-off { background:var(--off-weak); color:var(--off); }.badge.b-err,.badge.b-error { background:var(--danger-weak); color:var(--danger); }
+.badge.b-ok { background:var(--ok-weak); color:var(--ok); }.badge.b-warn,.badge.b-accent { background:var(--warn-weak); color:var(--warn); }.badge.b-off { background:var(--off-weak); color:var(--off); }.badge.b-err,.badge.b-error,.badge.b-danger { background:var(--danger-weak); color:var(--danger); }
 .modal-backdrop { background:#21170f88; }.modal-head,.modal-foot { border-color:var(--border); }
 .overview-intro h2 { color:#4f3823; }.overview-intro p { color:#7c6549; }
 .chat-input,.chat-composer,.chat-messages,.messages,.chat-sidebar,.chat-settings { background:var(--panel); border-color:var(--border); }
@@ -65,3 +65,28 @@ input::placeholder,textarea::placeholder { color:#8a7a67; }
 code { background:#f3eadd; }
 .toast { background:#493829; border-color:#715437; box-shadow:0 8px 28px rgb(71 48 22 / 15%); }
 .toast.error { background:#994836; border-color:#b46a57; }
+.chat-blocks { display:flex; flex-direction:column; gap:10px; }
+.chat-blocks .chat-text { margin:0; }
+.chat-code-block { border:1px solid var(--border-strong); border-radius:8px; overflow:hidden; background:#f4ece0; }
+.chat-code-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 12px; background:#eadbc6; border-bottom:1px solid var(--border); font-size:11.5px; color:var(--text-dim); }
+.chat-code-body { margin:0; padding:12px 14px; overflow-x:auto; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12.5px; line-height:1.65; color:#3b2b1c; white-space:pre; }
+.chat-backup-input { display:none; }
+.account-quick-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px; }
+.cred-meta-row { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; font-size:13px; }
+.cred-exp-warn { color:var(--warn); font-weight:600; }
+.cred-exp-expired { color:var(--danger); font-weight:600; }
+.logs-filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; align-items:end; }
+.logs-filter-label { font-size:11.5px; color:var(--text-dim); font-weight:600; display:block; margin-bottom:4px; }
+.logs-filter-actions { display:flex; gap:8px; align-items:center; }
+.logs-meta-bar { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:12px; color:var(--text-dim); margin-bottom:8px; align-items:center; }
+.logs-attempt-tbl { background:var(--surface); }
+.snippet-box { margin-top:12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); overflow:hidden; }
+.snippet-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px 12px; background:#f2e7d7; border-bottom:1px solid var(--border); }
+.snippet-pre { margin:0; padding:12px 14px; overflow-x:auto; font-size:12px; line-height:1.65; color:var(--text); white-space:pre-wrap; word-break:break-all; }
+.routing-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin-bottom:12px; }
+.routing-card { display:flex; flex-direction:column; gap:4px; padding:12px 14px; border:1px solid var(--border); border-radius:8px; background:var(--surface); cursor:pointer; }
+.routing-card.active { border-color:var(--accent); background:var(--accent-weak); }
+.routing-card small { font-size:11.5px; color:var(--text-dim); line-height:1.5; }
+.session-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border); }
+.session-strip>div { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--text-dim); }
+.session-strip b { font-size:16px; color:var(--text); font-variant-numeric:tabular-nums; }

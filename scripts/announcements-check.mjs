@@ -8,7 +8,9 @@ let focused=0,scrolled=0,opens=0,calls=0;
 const returnFocus={isConnected:true,focus(){focused++;}};
 const heading={scrollIntoView(){scrolled++;},focus(){focused++;}};
 const dialog={open:false,showModal(){this.open=true;opens++;},close(){this.open=false;},querySelector(selector){return selector==='#announcement-history-title'?heading:{focus(){}};}};
-const scope={window:{},document:{activeElement:returnFocus,getElementById(){return dialog;}},RP:{baseUrl:()=> 'http://local',key:{value:'test'},announcements:async()=>{calls++;return structuredClone(payload);}}};
+const stored=new Map();
+const localStorageStub={getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)};
+const scope={window:{localStorage:localStorageStub},document:{activeElement:returnFocus,getElementById(){return dialog;}},RP:{baseUrl:()=> 'http://local',key:{value:'test'},announcements:async()=>{calls++;return structuredClone(payload);}}};
 runInNewContext(readFileSync(new URL('../web/src/announcements.js',import.meta.url),'utf8'),scope);
 const {parse,createVM}=scope.window.RPAnnouncements;
 let checks=0;
@@ -17,6 +19,7 @@ check('最新与历史公告完整读取',()=>{const data=parse(payload);assert.
 // Fingerprints were captured from each original release before archiving.
 check('以往版本逐字归档', () => {
   const archivedHashes = {
+    '2026.12.08': '7bfc14ebb945b23a057096a12c0dcfcd735177e98038893709c3775a592d85af',
     '2026.12.07': '17e37a635e5844ab6aa1d9b4f079686774badfebb102d7de8159e42794b72b85',
     '2026.11.25': '79a1af612419d7c7cb522977cc7946f8804f5740825b34c4c029a3e4fa78acba',
     '2026.11.23': 'c9148b210fec3157257b665abf4d7b07f19ae48eb7c371d6612288137ba8f3c1',
@@ -49,4 +52,13 @@ scope.RP.announcements=async()=>{throw Error('offline');};await vm.show();
 check('读取失败可关闭并重试',()=>{assert.match(vm.error,/offline/);assert.equal(vm.loading,false);vm.close();vm.onClosed();});
 scope.RP.announcements=async()=>payload;await vm.show();
 check('重试后恢复全部历史',()=>{assert.equal(vm.error,'');assert.equal(vm.data.history.length,payload.history.length);});
+vm.close();vm.onClosed();vm.setMuteCurrent(true);
+const opensBeforeMute=opens;
+const vmMuted=createVM(x=>x,async()=>{});
+await vmMuted.openOnEntry();
+check('勾选本版本不再弹出后同版本进入不自动打开',()=>{assert.equal(opens,opensBeforeMute);assert.equal(vmMuted.muteCurrent,true);});
+scope.RP.announcements=async()=>({...payload,release:'2026.12.99'});
+const vmNextRelease=createVM(x=>x,async()=>{});
+await vmNextRelease.openOnEntry();
+check('发布新版本后自动解除静音并弹出新公告',()=>{assert.equal(opens,opensBeforeMute+1);assert.equal(vmNextRelease.muteCurrent,false);});
 console.log(JSON.stringify({passed:true,checks}));

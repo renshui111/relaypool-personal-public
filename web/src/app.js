@@ -15,7 +15,112 @@
 
   // ---------- 工具 ----------
 
+  const providerNames = {
+    workbuddy: "WorkBuddy",
+    qoder: "Qoder",
+    openai: "OpenAI",
+    claude: "Claude",
+    gemini: "Gemini",
+    deepseek: "DeepSeek",
+    codex: "Codex",
+    codearts: "华为云码道",
+    officeace: "果办 OfficeAce",
+    "trae-intl": "Trae 国际",
+    trae: "Trae 国内",
+    "openai-compatible": "兼容 API",
+    grok: "Grok",
+    qwen: "通义千问",
+    glm: "智谱 GLM",
+    kimi: "Kimi",
+    doubao: "豆包",
+    hunyuan: "腾讯混元",
+    mimo: "小米 MiMo",
+    unattributed: "未分配渠道",
+  };
+  function providerName(id) {
+    return providerNames[id] || id || "未分配渠道";
+  }
+  window.RPPROVIDER = providerName;
+
+  async function copyPlainText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch { /* 回退到临时选区复制 */ }
+    }
+    const input = document.createElement("textarea");
+    input.value = text;
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    try {
+      document.body.append(input);
+      input.select();
+      if (!document.execCommand("copy")) throw new Error("浏览器拒绝复制，请手动选择复制");
+    } finally {
+      input.remove();
+    }
+  }
+
+  function buildClientSnippet(tab, baseUrl, apiKey, sampleModel) {
+    const base = (baseUrl || "http://127.0.0.1:8787").replace(/\/+$/, "");
+    const key = apiKey || "<你的调用密钥>";
+    const model = sampleModel || "glm-5.2";
+    if (tab === "claude") {
+      return (
+        "# Claude Code（Anthropic Messages 协议）\n" +
+        'export ANTHROPIC_BASE_URL="' + base + '"\n' +
+        'export ANTHROPIC_AUTH_TOKEN="' + key + '"\n' +
+        'export ANTHROPIC_MODEL="' + model + '"'
+      );
+    }
+    if (tab === "openai") {
+      return (
+        "# Codex / OpenAI SDK / 通用客户端\n" +
+        'export OPENAI_BASE_URL="' + base + '/v1"\n' +
+        'export OPENAI_API_KEY="' + key + '"'
+      );
+    }
+    if (tab === "curl") {
+      return (
+        'curl -sS "' + base + '/v1/chat/completions" \\\n' +
+        '  -H "Authorization: Bearer ' + key + '" \\\n' +
+        '  -H "Content-Type: application/json" \\\n' +
+        "  -d '{\"model\":\"" + model + "\",\"messages\":[{\"role\":\"user\",\"content\":\"你好\"}]}'"
+      );
+    }
+    return (
+      "客户端 Base URL（OpenAI 兼容）：" + base + "/v1\n" +
+      "Chat Completions：" + base + "/v1/chat/completions\n" +
+      "OpenAI Responses：" + base + "/v1/responses\n" +
+      "Anthropic Messages：" + base + "/v1/messages\n" +
+      "模型目录查询：" + base + "/v1/models"
+    );
+  }
+
   const fmt = {
+	validTime(s) {
+	  if (!s || typeof s !== "string" || s.startsWith("0001-01-01")) return false;
+	  return Number.isFinite(Date.parse(s));
+	},
+	authType(t) {
+	  if (t === "oauth") return "OAuth 登录态";
+	  if (t === "api_key") return "API 密钥";
+	  return t || "未标注";
+	},
+	credExpiry(s) {
+	  if (!this.validTime(s)) return "未记录或长期有效";
+	  const remainSec = Math.floor((Date.parse(s) - Date.now()) / 1000);
+	  if (remainSec <= 0) return "已过期（" + this.timeFull(s) + "）";
+	  return "剩 " + this.dur(remainSec) + "（" + this.time(s) + "）";
+	},
+	credExpiringSoon(s) {
+	  if (!this.validTime(s)) return "";
+	  const remainSec = Math.floor((Date.parse(s) - Date.now()) / 1000);
+	  if (remainSec <= 0) return "expired";
+	  if (remainSec <= 86400) return "soon";
+	  return "";
+	},
 	accountStatus(account) {
 	  if(!account.enabled)return "已停用";
 	  if(account.status==="cooldown")return "冷却中";
@@ -237,7 +342,7 @@
   }
   app.checkConnection = checkConnection;
 
-  app.logout = function () {
+  app.logout = function (reason) {
     app.announcements.reset();
     if(app.benefits)app.benefits.dispose();
     invalidateConnectionChecks();
@@ -245,6 +350,7 @@
     // 退出时释放聊天高度观察器；视图移除可能发生在会话对象清空之后。
     if(app.chat){app.chat.stop();app.chat.unmounted();}
     if(app.accounts){app.accounts.stopTests();app.accounts.login?.stopPolling();}
+    if(app.accountDetail){app.accountDetail.stopProbe?.();app.accountDetail.relogin?.close?.();}
     RP.key.value = "";
     if(app.gate)app.gate.keyInput="";
     RP.saveSettings();
@@ -263,8 +369,21 @@
     app.logs = null;
     app.settings = null;
     app.benefits = null;
-    toast("已清除本机保存的 Key");
+    if (typeof reason === "string" && reason) {
+      if (app.gate) app.gate.error = reason;
+      toast(reason, false);
+    } else {
+      toast("已清除本机保存的 Key");
+    }
   };
+
+  if (typeof RP.setOnUnauthorized === "function") {
+    RP.setOnUnauthorized(() => {
+      if (app.authed) {
+        app.logout("当前管理密钥已失效或被撤销，请重新输入有效管理密钥");
+      }
+    });
+  }
 
   // ---------- 路由 ----------
 
@@ -281,10 +400,19 @@
   };
 
   function parseHash() {
-    const h = location.hash.replace(/^#\/?/, "");
-    const parts = h.split("/").filter(Boolean);
+    const raw = location.hash.replace(/^#\/?/, "");
+    const qIdx = raw.indexOf("?");
+    const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+    const queryPart = qIdx >= 0 ? raw.slice(qIdx + 1) : "";
+    const parts = pathPart.split("/").filter(Boolean);
     const name = routes[parts[0]] ? parts[0] : "overview";
-    return { name, param: parts[1] ? decodeURIComponent(parts[1]) : null };
+    const query = {};
+    if (queryPart) {
+      for (const [k, v] of new URLSearchParams(queryPart)) {
+        query[k] = v;
+      }
+    }
+    return { name, param: parts[1] ? decodeURIComponent(parts[1]) : null, query };
   }
 
   // ---------- 路由 ----------
@@ -324,11 +452,21 @@
     const vm = app[vmKey];
     if (!vm) return;
 
+    if (target.name !== "account" && app.accountDetail) {
+      app.accountDetail.stopProbe?.();
+      app.accountDetail.relogin?.close?.();
+    }
+    if (vmKey === "logs" && typeof vm.applyRouteQuery === "function") {
+      vm.applyRouteQuery(target.query);
+    }
+
     // The account detail page is keyed by a path parameter, so switching from
     // one account to another must re-run its init.
     if (vmKey === "accountDetail") {
       const alreadyLoaded = vm.acc && vm.acc.id === target.param;
       if (!alreadyLoaded) {
+        vm.stopProbe?.();
+        vm.relogin?.close?.();
         try {
           await vm.init(target.param);
         } catch (e) {
@@ -350,6 +488,9 @@
       }
     }
     if (generation !== navGeneration) return; // superseded
+    if (vmKey === "chat" && typeof vm.applyRouteQuery === "function" && target.query && Object.keys(target.query).length) {
+      vm.applyRouteQuery(target.query);
+    }
     app.route = target.name;
     app.routeParam = target.param;
   }
@@ -777,8 +918,127 @@
       quotaBusy: false,
       catalog: null,
       catalogBusy: false,
+      cooldownBusy: false,
+      probeBusy: false,
+      probeModel: "",
+      probeResult: null,
+      probeError: "",
+      probeController: null,
+      modelsEdit: false,
+      modelsText: "",
+      modelsSaving: false,
+      get browserLoginSupported(){
+        return ["workbuddy","claude","gemini","codearts","officeace","qoder","trae","trae-intl"].includes(vm.acc?.provider);
+      },
       quotaLabel(){return RPQuota.label(vm.quota);},
       quotaNumber(value){return RPQuota.format(value);},
+      stopProbe(){if(vm.probeController){vm.probeController.abort();vm.probeController=null;}},
+      async probeAccount(){
+        if(vm.probeBusy || !vm.acc)return;
+        vm.probeBusy=true;vm.probeError="";vm.probeResult=null;vm.probeController=new AbortController();
+        const id=vm.acc.id;
+        try{
+          await RP.stream("/admin/accounts/test",{ids:[id],model:vm.probeModel.trim()},event=>{
+            if(event.type==="result" && vm.acc?.id===id)vm.probeResult=event.result;
+          },vm.probeController.signal);
+          if(vm.acc?.id===id){
+            const refreshed=await RP.getAccount(id);
+            if(vm.acc?.id===id)vm.acc=refreshed;
+            vm.refreshQuota(true);
+            if(app.accounts)await app.accounts.reload();
+          }
+        }catch(e){if(vm.acc?.id===id)vm.probeError=e.name==="AbortError"?"测试已取消":e.message;}
+        finally{vm.probeBusy=false;vm.probeController=null;}
+      },
+      async clearCooldown(model=""){
+        if(vm.cooldownBusy || !vm.acc)return;
+        vm.cooldownBusy=true;
+        try{
+          vm.acc=await RP.clearAccountCooldown(vm.acc.id,model);
+          if(app.accounts)await app.accounts.reload();
+          toast(model?`已解除型号 ${model} 的冷却`:"已解除账号与全部模型冷却");
+        }catch(e){reportErr(e,"解除冷却失败");}
+        finally{vm.cooldownBusy=false;}
+      },
+      openModelsEdit(){
+        vm.modelsText=(vm.acc?.models || []).join(", ");
+        vm.modelsEdit=true;
+      },
+      async saveModels(){
+        if(vm.modelsSaving || !vm.acc)return;
+        vm.modelsSaving=true;
+        try{
+          const list=vm.modelsText.split(/[\s,，\n]+/).map(v=>v.trim()).filter(Boolean);
+          vm.acc=await RP.putAccountModels(vm.acc.id,list);
+          vm.modelsEdit=false;
+          if(app.accounts)await app.accounts.reload();
+          if(app.chat)await app.chat.reload();
+          toast("账号型号清单已保存");
+        }catch(e){reportErr(e,"保存型号清单失败");}
+        finally{vm.modelsSaving=false;}
+      },
+      relogin: {
+        open:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
+        mode:"device",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
+        form:{client_id:"",client_secret:"",project_id:"",redirect_uri:""},
+        _timer:null,_deadline:0,_interval:3000,_polling:false,_epoch:0,
+        openPanel(){
+          this.close();this.open=true;this.step="form";this.error="";this.done=false;this.authUrl="";this.userCode="";this.callbackInput="";
+          this.form={client_id:"",client_secret:"",project_id:"",redirect_uri:""};
+        },
+        close(){
+          this._epoch++;this.stopPolling();if(this.loginId&&!this.done)RP.cancelLogin(this.loginId).catch(()=>{});
+          this.open=false;this.loginId="";this.form.client_secret="";this.callbackInput="";this.callbackError="";this.nextStep="";this.starting=false;this._polling=false;
+        },
+        stopPolling(){if(this._timer){clearInterval(this._timer);this._timer=null;}},
+        startPolling(){this.stopPolling();this._timer=setInterval(()=>this.poll(),this._interval);this.poll();},
+        async poll(){
+          if(!this.loginId||this.done||this._polling)return;
+          const id=this.loginId,epoch=this._epoch;this.secondsLeft=Math.max(0,Math.ceil((this._deadline-Date.now())/1000));
+          if(Date.now()>this._deadline){this.stopPolling();this.error="授权已过期，请取消后重新开始";RP.cancelLogin(id).catch(()=>{});return;}
+          this._polling=true;
+          try{
+            const r=await RP.loginStatus(id);if(this._epoch!==epoch||this.loginId!==id)return;
+            if(r.status==="done"){
+              this.stopPolling();this.done=true;this.step="done";this.callbackInput="";this.callbackError="";this.nextStep="";
+              toast("登录态已更新，原账号 ID 与权限配置保持不变");
+              await vm.reload();
+              if(app.accounts)await app.accounts.reload();
+              return;
+            }
+            if(r.status==="expired"||r.status==="failed"){this.stopPolling();this.error=r.message || "授权已失效，请重新开始";return;}
+            this.error=r.last_error || "";
+          }catch(e){if(this._epoch!==epoch||this.loginId!==id)return;if(e.status===404)this.stopPolling();this.error=e.message || "等待授权失败";}
+          finally{if(this._epoch===epoch)this._polling=false;}
+        }
+      },
+      openRelogin(){
+        if(!vm.browserLoginSupported || !vm.acc)return;
+        vm.relogin.openPanel();
+        if(!["gemini","claude"].includes(vm.acc.provider)){
+          vm.startRelogin();
+        }
+      },
+      async startRelogin(){
+        const L=vm.relogin,epoch=L._epoch;if(L.starting||!vm.acc)return;L.starting=true;L.error="";
+        if(vm.acc.provider==="gemini" && (!L.form.client_id.trim() || !L.form.project_id.trim())){L.error="请填写自己的 Google OAuth 客户端 ID 和 Code Assist 项目 ID";L.starting=false;return;}
+        try{
+          const r=await RP.startLogin({account_id:vm.acc.id,provider:vm.acc.provider,region:vm.acc.region,...L.form});
+          if(L._epoch!==epoch||!L.open){RP.cancelLogin(r.login_id).catch(()=>{});return;}
+          const authURL=new URL(r.auth_url);if(!["https:","http:"].includes(authURL.protocol) || authURL.username || authURL.password){RP.cancelLogin(r.login_id).catch(()=>{});throw new Error("授权服务返回了无效的登录地址");}
+          L.form.client_secret="";L.loginId=r.login_id;L.authUrl=authURL.href;L.mode=r.mode || "device";L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
+          L.step="wait";L._interval=Math.max(2000,Number(r.poll_interval_seconds || 3)*1000);L._deadline=Date.now()+Number(r.expires_in_seconds || 600)*1000;
+          L.startPolling();window.open(L.authUrl,"_blank","noopener,noreferrer");
+        }catch(e){if(L._epoch===epoch)L.error=e.message;}finally{if(L._epoch===epoch)L.starting=false;}
+      },
+      async completeRelogin(){
+        const L=vm.relogin,id=L.loginId,epoch=L._epoch;if(L.completing||!L.callbackInput.trim())return;L.completing=true;L.callbackError="";
+        try{
+          const result=await RP.completeLogin(id,L.callbackInput.trim());if(L._epoch!==epoch)return;L.callbackInput="";
+          if(result.continue_url){const target=new URL(result.continue_url);if(target.protocol!=="https:"||!["auth.huaweicloud.com","codearts.huaweicloud.com"].includes(target.hostname)||target.username||target.password)throw new Error("后续登录地址无效");L.authUrl=target.href;L.nextStep="第一步已接收。请点击上方授权链接继续登录，再粘贴最终带 code 的完整回调地址。";return;}
+          L.nextStep="";await L.poll();
+        }catch(e){if(L._epoch===epoch)L.callbackError=e.message || "授权提交失败，请检查回调地址后重试";}finally{if(L._epoch===epoch)L.completing=false;}
+      },
       async refreshQuota(refresh=false){
         if(vm.quotaBusy || !vm.acc)return;vm.quotaBusy=true;const id=vm.acc.id,base=RP.baseUrl();
         try{const result=await RP.getAccountQuota(id,refresh);if(vm.acc?.id===id && RP.baseUrl()===base)vm.quota=result;}
@@ -844,6 +1104,7 @@
         vm.acc = null;
         vm.armorList = null;
         vm.quota=null;vm.catalog=null;
+        vm.probeResult=null;vm.probeError="";vm.modelsEdit=false;
         vm.resolveResult = null;
         try {
           // The account is required; the preset list is optional (armor may be
@@ -1084,6 +1345,15 @@
       permissions: {armor_allowed:false,armor_enabled:false,all_accounts:true,account_ids:[],all_models:true,models:[]},
       toggling: {},
       editID: "",editOriginal:null,options:{accounts:[],models:[]},modelQuery:"",extraModels:"",formError:"",optionsError:"",
+      snippetTab: "claude",
+      snippetFor(plainKey=""){
+        const sampleModel=this.options.models[0]?.id || "glm-5.2";
+        return buildClientSnippet(this.snippetTab, RP.baseUrl(), plainKey, sampleModel);
+      },
+      async copySnippet(plainKey=""){
+        try{await copyPlainText(this.snippetFor(plainKey));toast("接入配置已复制到剪贴板");}
+        catch(e){toast(e.message || "复制失败，请手动复制",false);}
+      },
       get filteredModels(){const q=this.modelQuery.trim().toLowerCase();return this.options.models.filter(m=>(!q || m.id.toLowerCase().includes(q)) && !/\/(cn|global)$/.test(m.id));},
       get missingAccounts(){return this.permissions.account_ids.filter(id=>!this.options.accounts.some(a=>a.id===id));},
       resetForm(){this.editID="";this.editOriginal=null;this.newName="";this.newScope="inference";this.permissions={armor_allowed:false,armor_enabled:false,all_accounts:true,account_ids:[],all_models:true,models:[]};this.extraModels="";this.modelQuery="";this.formError="";},
@@ -1152,7 +1422,7 @@
       async copyCreated() {
         const vm = this;
         try {
-          await navigator.clipboard.writeText(vm.lastCreated.key);
+          await copyPlainText(vm.lastCreated.key);
           toast("已复制到剪贴板");
         } catch {
           toast("复制失败，请手动选择", false);
@@ -1201,12 +1471,45 @@
       total: 0,
       limit: 50,
       offset: 0,
-      filter: { account_id: "", provider: "", status: "" },
+      filter: { request_id: "", account_id: "", provider: "", status: "", model: "", error_kind: "", api_key_id: "" },
+      pendingAutoExpand: "",
       expanded: null, // 展开的请求 id
       attempts: null, // 展开行的换号明细
       attemptsLoading: false, attemptsError: "", listRevision: 0, detailRevision: 0,
-      providers: [], accounts: [], optionsError: "",
-      get providerOptions(){const items=new Map(this.providers.map(p=>[p.id,{id:p.id,label:p.label||p.id}]));for(const a of this.accounts)if(!items.has(a.provider))items.set(a.provider,{id:a.provider,label:a.provider});for(const r of this.list)if(r.provider&&!items.has(r.provider))items.set(r.provider,{id:r.provider,label:r.provider});return [...items.values()];},
+      providers: [], accounts: [], keysList: [], optionsError: "",
+      get providerOptions(){const items=new Map(this.providers.map(p=>[p.id,{id:p.id,label:p.name||p.label||providerName(p.id)}]));for(const a of this.accounts)if(!items.has(a.provider))items.set(a.provider,{id:a.provider,label:providerName(a.provider)});for(const r of this.list)if(r.provider&&!items.has(r.provider))items.set(r.provider,{id:r.provider,label:providerName(r.provider)});return [...items.values()];},
+      get hasActiveFilter(){return Object.values(this.filter).some(v=>String(v||"").trim()!=="");},
+      accountName(id){if(!id)return "—";return this.accounts.find(a=>a.id===id)?.name || id;},
+      hasAccount(id){return !!id && this.accounts.some(a=>a.id===id);},
+      keyName(id){if(!id)return "未记录";const k=this.keysList.find(item=>item.id===id);return k?(k.name || k.key_prefix+"…"):id;},
+      cacheLabel(r){
+        if(r.cached_input_tokens===undefined || r.cache_sample_input_tokens===undefined)return "未上报";
+        const pct=r.cache_sample_input_tokens>0 ? "（"+fmt.pct(r.cached_input_tokens/r.cache_sample_input_tokens*100)+"）" : "";
+        return r.cached_input_tokens.toLocaleString()+" / "+r.cache_sample_input_tokens.toLocaleString()+" Token"+pct;
+      },
+      async copyRequestID(id){
+        try{await copyPlainText(id);toast("请求编号已复制");}catch(e){toast(e.message||"复制失败",false);}
+      },
+      applyRouteQuery(query){
+        if(!query || !Object.keys(query).length)return;
+        this.filter={
+          request_id: query.request_id || "",
+          account_id: query.account_id || "",
+          provider: query.provider || "",
+          status: query.status || "",
+          model: query.model || "",
+          error_kind: query.error_kind || "",
+          api_key_id: query.api_key_id || "",
+        };
+        this.offset=0;
+        this.pendingAutoExpand=query.request_id || "";
+      },
+      clearFilters(){
+        this.filter={ request_id: "", account_id: "", provider: "", status: "", model: "", error_kind: "", api_key_id: "" };
+        this.pendingAutoExpand="";
+        if(location.hash.includes("?"))history.replaceState(null,"","#/logs");
+        return this.reload(true);
+      },
 
       async reload(reset, requestedOffset=this.offset) {
         const vm = this;
@@ -1217,20 +1520,32 @@
           const params={
             limit: vm.limit,
             offset,
-            account_id: vm.filter.account_id,
+            request_id: vm.filter.request_id.trim(),
+            account_id: vm.filter.account_id.trim(),
             provider: vm.filter.provider,
             status: vm.filter.status,
+            model: vm.filter.model.trim(),
+            error_kind: vm.filter.error_kind,
+            api_key_id: vm.filter.api_key_id,
           };
-          const results=await Promise.allSettled([RP.listRequests(params),RP.listProviders(),RP.listAccounts()]);
+          const results=await Promise.allSettled([RP.listRequests(params),RP.listProviders(),RP.listAccounts(),RP.listKeys()]);
           if(revision!==vm.listRevision)return;
           if(results[0].status==='rejected')throw results[0].reason;
           const r=results[0].value;
           vm.optionsError=results.slice(1).some(v=>v.status==='rejected')?'筛选目录读取失败，已保留此前选项':'';
           if(results[1].status==='fulfilled')vm.providers=results[1].value.data||[];
           if(results[2].status==='fulfilled')vm.accounts=results[2].value.data||[];
+          if(results[3].status==='fulfilled')vm.keysList=results[3].value.data||[];
           vm.list = r.data || [];
           vm.offset=offset;vm.detailRevision++;vm.expanded=null;vm.attempts=null;vm.attemptsLoading=false;vm.attemptsError='';
           vm.total = vm.list.length; // 后端不回总数，用本页条数判断翻页
+          if(vm.pendingAutoExpand && vm.list.length===1){
+            const only=vm.list[0];
+            vm.pendingAutoExpand="";
+            vm.toggleExpand(only);
+          } else {
+            vm.pendingAutoExpand="";
+          }
         } catch (e) {
           if(revision===vm.listRevision)vm.error = e.message;
         } finally {
@@ -1273,8 +1588,40 @@
   function newSettingsVM() {
     return reactive({
       saved:false,saving:false,error:'',baseVal:RP.base.value,keyVal:RP.key.value,
+      routing:null,routingLoading:false,routingSaving:false,routingError:'',selectedStrategy:'round-robin',
+      snippetTab:'endpoints',
       get healthURL(){return RP.baseUrl()+'/healthz';},
       get readyURL(){return RP.baseUrl()+'/readyz';},
+      get sessionStats(){return this.routing?.session_affinity || null;},
+      get sessionHitRate(){
+        const s=this.sessionStats;if(!s)return null;
+        const total=(Number(s.hits)||0)+(Number(s.misses)||0);
+        return total>0 ? (Number(s.hits)/total*100) : null;
+      },
+      snippetFor(){return buildClientSnippet(this.snippetTab, RP.baseUrl(), "", "glm-5.2");},
+      async copySnippet(){
+        try{await copyPlainText(this.snippetFor());toast("接入配置已复制到剪贴板");}
+        catch(e){toast(e.message || "复制失败，请手动复制",false);}
+      },
+      async reload(){
+        this.routingLoading=true;this.routingError='';
+        try{
+          const r=await RP.getPoolRouting();
+          this.routing=r;
+          this.selectedStrategy=r.strategy || 'round-robin';
+        }catch(e){this.routingError='调度策略读取失败：'+e.message;}
+        finally{this.routingLoading=false;}
+      },
+      async saveRouting(){
+        if(this.routingSaving)return;
+        this.routingSaving=true;this.routingError='';
+        try{
+          const r=await RP.setPoolRouting(this.selectedStrategy);
+          this.routing=r;this.selectedStrategy=r.strategy;
+          toast('号池调度策略已保存并立即生效');
+        }catch(e){this.routingError='保存调度策略失败：'+e.message;}
+        finally{this.routingSaving=false;}
+      },
       reset(){if(this.saving)return;this.baseVal=RP.base.value;this.keyVal=RP.key.value;this.error='';this.saved=false;},
       async save() {
         if(this.saving)return;this.saving=true;this.error='';this.saved=false;
@@ -1289,6 +1636,7 @@
             navGeneration++;
             if(app.chat){app.chat.stop();app.chat.unmounted();}
             if(app.accounts){app.accounts.stopTests();app.accounts.login?.stopPolling();}
+            if(app.accountDetail){app.accountDetail.stopProbe?.();app.accountDetail.relogin?.close?.();}
             if(app.benefits)app.benefits.dispose();
             for(const name of ['overview','chat','accounts','accountDetail','armor','keys','logs','benefits'])app[name]=null;
           }
@@ -1296,6 +1644,7 @@
           this.baseVal=result.base;this.keyVal=result.key;this.saved=true;
           app.conn.health=result.health;app.conn.access=result.access;app.conn.accessBadge=accessBadge(result.access.mode);app.conn.connError='';app.authed=true;
           toast('连接已验证并保存');
+          await this.reload();
           if(changed)app.announcements.openOnEntry();
         }catch(e){this.error='验证失败，原连接保持不变：'+e.message;}
         finally{this.saving=false;}
@@ -1381,6 +1730,7 @@
   // 塞进第二个对象，是因为 createApp 只接受一个根 scope。
   app.$fmt = fmt;
   app.$esc = esc;
+  app.$providerName = providerName;
   app.$version = "__BUILD_VERSION__";
   app.$buildVersion = "__BUILD_VERSION__";
   app.$buildAt = "__BUILD_AT__";

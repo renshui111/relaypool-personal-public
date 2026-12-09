@@ -1,11 +1,14 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/relaypool/relaypool/internal/pool"
 	"github.com/relaypool/relaypool/internal/store"
 )
 
@@ -90,8 +93,197 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	s.pool.Upsert(s.accountPoolItem(account))
 	view := accountView(account)
+	view["quota_supported"] = s.quotaSupported(account.Provider)
 	if live, ok := s.pool.ByID(account.ID); ok {
 		applyLiveRuntime(view, live)
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// handleClearAccountCooldown 主动解除账号或其中单个模型的冷却与连续退避状态。
+func (s *Server) handleClearAccountCooldown(w http.ResponseWriter, r *http.Request) {
+	s.accountMu.Lock()
+	defer s.accountMu.Unlock()
+	id := r.PathValue("id")
+	account, err := s.store.GetAccount(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, 404, "not_found", "账号不存在")
+		} else {
+			writeError(w, 500, "internal_error", "读取账号失败")
+		}
+		return
+	}
+	var req struct {
+		Model string `json:"model"`
+	}
+	if r.Body != nil {
+		limited := http.MaxBytesReader(w, r.Body, 1<<14)
+		raw, readErr := io.ReadAll(limited)
+		if readErr != nil {
+			writeError(w, 400, "invalid_request", "请求体读取失败")
+			return
+		}
+		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+			dec := json.NewDecoder(strings.NewReader(trimmed))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil {
+				writeError(w, 400, "invalid_request", "请求 JSON 无效")
+				return
+			}
+		}
+	}
+	model := strings.TrimSpace(req.Model)
+	if len(model) > 256 {
+		writeError(w, 400, "invalid_request", "模型名称过长")
+		return
+	}
+	s.pool.ClearCooldown(id, model)
+	if item, ok := s.pool.ByID(id); ok {
+		s.persistAccountState(item)
+	}
+	if refreshed, err := s.store.GetAccount(r.Context(), id); err == nil {
+		account = refreshed
+	}
+	view := accountView(account)
+	view["quota_supported"] = s.quotaSupported(account.Provider)
+	if live, ok := s.pool.ByID(id); ok {
+		applyLiveRuntime(view, live)
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+// handlePutAccountModels 更新账号手动配置的型号清单，并同步已有加密凭证中的 models 字段。
+func (s *Server) handlePutAccountModels(w http.ResponseWriter, r *http.Request) {
+	s.accountMu.Lock()
+	defer s.accountMu.Unlock()
+	id := r.PathValue("id")
+	account, err := s.store.GetAccount(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, 404, "not_found", "账号不存在")
+		} else {
+			writeError(w, 500, "internal_error", "读取账号失败")
+		}
+		return
+	}
+	var req struct {
+		Models []string `json:"models"`
+	}
+	if err := decodeJSONBody(w, r, &req, 1<<17); err != nil {
+		writeError(w, 400, "invalid_request", "请求 JSON 无效")
+		return
+	}
+	if len(req.Models) > 256 {
+		writeError(w, 400, "invalid_request", "单个账号最多配置 256 个型号")
+		return
+	}
+	cleaned := make([]string, 0, len(req.Models))
+	seen := map[string]struct{}{}
+	for _, m := range req.Models {
+		trimmed := strings.TrimSpace(m)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > 256 || strings.ContainsAny(trimmed, "\r\n\x00") {
+			writeError(w, 400, "invalid_request", "型号名称包含无效字符或超过长度限制")
+			return
+		}
+		key := pool.CanonicalModelID(trimmed)
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+
+	if s.store != nil && account.Provider != "workbuddy" {
+		if record, err := s.store.GetCredential(r.Context(), id); err == nil && len(record.Payload) > 0 {
+			var obj map[string]any
+			if json.Unmarshal(record.Payload, &obj) == nil && obj != nil {
+				if len(cleaned) > 0 {
+					obj["models"] = cleaned
+				} else {
+					delete(obj, "models")
+				}
+				updated, marshalErr := json.Marshal(obj)
+				if marshalErr != nil {
+					writeError(w, 500, "internal_error", "编码凭证模型清单失败")
+					return
+				}
+				adapter, lookupErr := s.registry.Lookup(account.Provider)
+				if lookupErr != nil {
+					writeError(w, 400, "invalid_request", "渠道尚未接入适配器")
+					return
+				}
+				decoded, decodeErr := adapter.DecodeCredential(updated)
+				if decodeErr != nil {
+					writeError(w, 400, "invalid_request", decodeErr.Error())
+					return
+				}
+				if err := s.store.UpsertCredential(r.Context(), store.Credential{
+					AccountID: id,
+					Format:    record.Format,
+					Payload:   updated,
+					AuthType:  record.AuthType,
+					ExpiresAt: decoded.ExpiresAt,
+				}); err != nil {
+					writeError(w, 500, "internal_error", "保存模型清单失败")
+					return
+				}
+			}
+		}
+	}
+	s.pool.SetConfiguredModels(id, cleaned)
+	view := accountView(account)
+	view["quota_supported"] = s.quotaSupported(account.Provider)
+	if live, ok := s.pool.ByID(id); ok {
+		applyLiveRuntime(view, live)
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) poolRoutingView() map[string]any {
+	return map[string]any{
+		"strategy": s.pool.Strategy(),
+		"strategies": []map[string]string{
+			{"id": pool.StrategyRoundRobin, "label": "均匀轮询", "description": "同优先级账号依次轮流处理请求"},
+			{"id": pool.StrategyWeightedRoundRobin, "label": "平滑加权轮询", "description": "按账号权重比例平滑分配请求，不突发挤占高权重号"},
+			{"id": pool.StrategyFillFirst, "label": "优先高权重", "description": "优先填满权重最高的可用账号，满载或冷却后再落到下一号"},
+		},
+		"session_enabled":  s.cfg.Session.Enabled,
+		"session_affinity": s.sessions.Stats(),
+	}
+}
+
+func (s *Server) handleGetPoolRouting(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.poolRoutingView())
+}
+
+func (s *Server) handlePutPoolRouting(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Strategy string `json:"strategy"`
+	}
+	if err := decodeJSONBody(w, r, &req, 1<<12); err != nil {
+		writeError(w, 400, "invalid_request", "请求 JSON 无效")
+		return
+	}
+	strategy := strings.ToLower(strings.TrimSpace(req.Strategy))
+	switch strategy {
+	case pool.StrategyRoundRobin, pool.StrategyWeightedRoundRobin, pool.StrategyFillFirst:
+	default:
+		writeError(w, 400, "invalid_request", "路由策略须为 round-robin、weighted-round-robin 或 fill-first")
+		return
+	}
+	if s.store != nil {
+		if err := s.store.SetSetting(r.Context(), store.SettingPoolRouting, strategy); err != nil {
+			writeError(w, 500, "internal_error", "保存路由策略失败")
+			return
+		}
+	}
+	s.pool.SetStrategy(strategy)
+	writeJSON(w, http.StatusOK, s.poolRoutingView())
 }

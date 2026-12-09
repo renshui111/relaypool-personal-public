@@ -208,9 +208,13 @@ INSERT INTO request_attempts (
 
 // RequestLogFilter narrows a request log query.
 type RequestLogFilter struct {
+	RequestID string
 	AccountID string
 	Provider  string
 	Status    string
+	Model     string
+	ErrorKind string
+	APIKeyID  string
 	Limit     int
 	Offset    int
 }
@@ -230,6 +234,10 @@ func (s *Store) ListRequests(ctx context.Context, f RequestLogFilter) ([]Request
 		clauses []string
 		args    []any
 	)
+	if v := strings.TrimSpace(f.RequestID); v != "" {
+		clauses = append(clauses, "INSTR(LOWER(id), LOWER(?)) > 0")
+		args = append(args, v)
+	}
 	if v := strings.TrimSpace(f.AccountID); v != "" {
 		clauses = append(clauses, "account_id = ?")
 		args = append(args, v)
@@ -242,6 +250,22 @@ func (s *Store) ListRequests(ctx context.Context, f RequestLogFilter) ([]Request
 		clauses = append(clauses, "status = ?")
 		args = append(args, v)
 	}
+	if v := strings.TrimSpace(f.Model); v != "" {
+		clauses = append(clauses, "(INSTR(LOWER(COALESCE(mapped_model,'')), LOWER(?)) > 0 OR INSTR(LOWER(COALESCE(requested_model,'')), LOWER(?)) > 0)")
+		args = append(args, v, v)
+	}
+	if v := strings.TrimSpace(f.ErrorKind); v != "" {
+		if v == "unknown" {
+			clauses = append(clauses, "(status = 'error' AND COALESCE(error_kind,'') IN ('', 'unknown'))")
+		} else {
+			clauses = append(clauses, "error_kind = ?")
+			args = append(args, v)
+		}
+	}
+	if v := strings.TrimSpace(f.APIKeyID); v != "" {
+		clauses = append(clauses, "api_key_id = ?")
+		args = append(args, v)
+	}
 	where := ""
 	if len(clauses) > 0 {
 		where = " WHERE " + strings.Join(clauses, " AND ")
@@ -250,8 +274,9 @@ func (s *Store) ListRequests(ctx context.Context, f RequestLogFilter) ([]Request
 
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, created_at, finished_at, status, stream, protocol, requested_model, mapped_model,
-       COALESCE(account_id,''), provider, routing,
+       COALESCE(account_id,''), provider, routing, COALESCE(api_key_id,''),
        prompt_tokens, completion_tokens, total_tokens, credits,
+       cached_input_tokens, cache_sample_input_tokens,
        latency_ms, ttfb_ms, error_kind, error_code, error_message, attempt_count, armor_preset
 FROM request_logs`+where+`
 ORDER BY created_at DESC LIMIT ? OFFSET ?`, args...)
@@ -268,13 +293,14 @@ ORDER BY created_at DESC LIMIT ? OFFSET ?`, args...)
 			createdRaw                string
 			finishedRaw               sqlNullString
 			prompt, completion, total sqlNullInt
+			cachedIn, cacheSampleIn   sqlNullInt
 			credits                   sqlNullFloat
 			latency, ttfb             sqlNullInt
 		)
 		if err := rows.Scan(
 			&r.ID, &createdRaw, &finishedRaw, &r.Status, &stream, &r.Protocol,
-			&r.RequestedModel, &r.MappedModel, &r.AccountID, &r.Provider, &r.Routing,
-			&prompt, &completion, &total, &credits, &latency, &ttfb,
+			&r.RequestedModel, &r.MappedModel, &r.AccountID, &r.Provider, &r.Routing, &r.APIKeyID,
+			&prompt, &completion, &total, &credits, &cachedIn, &cacheSampleIn, &latency, &ttfb,
 			&r.ErrorKind, &r.ErrorCode, &r.ErrorMessage, &r.AttemptCount, &r.ArmorPreset,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan request: %w", err)
@@ -285,6 +311,8 @@ ORDER BY created_at DESC LIMIT ? OFFSET ?`, args...)
 		r.PromptTokens = prompt.Ptr()
 		r.CompletionTokens = completion.Ptr()
 		r.TotalTokens = total.Ptr()
+		r.CachedInputTokens = cachedIn.Ptr64()
+		r.CacheSampleInputTokens = cacheSampleIn.Ptr64()
 		r.Credits = credits.Ptr()
 		r.LatencyMs = latency.Ptr()
 		r.TTFBMs = ttfb.Ptr()
@@ -434,6 +462,14 @@ func (n sqlNullInt) Ptr() *int {
 		return nil
 	}
 	v := int(n.Int64)
+	return &v
+}
+
+func (n sqlNullInt) Ptr64() *int64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Int64
 	return &v
 }
 

@@ -26,4 +26,15 @@ scope.RP.listBenefits=async()=>({data:{offers:[{id:'s',title:'旧活动',status:
 check('来源标为自动发放不能变成自动领取动作',()=>{assert.equal(vm.offers[0].statusLabel,'待重新核实');assert.equal(vm.offers[0].link,'');assert.equal(calls,before+1);});
 let query;scope.RP.listBenefits=async q=>{query=q;return {data:{offers:[],total:1,nextOffset:null}};};await vm.next();
 check('分页采用来源 nextOffset 而非自行估算',()=>assert.equal(query.offset,7));
+let batchCalls=0;
+accounts=[
+  {id:'p1',name:'待领一',enabled:true,has_credential:true,checkin:cap},
+  {id:'p2',name:'待领二',enabled:true,has_credential:true,checkin:cap},
+  {id:'done',name:'已领',enabled:true,has_credential:true,checkin:cap,last_checkin_status:'success',last_checkin_at:new Date().toISOString()}
+];
+scope.RP.listAccounts=async()=>({data:accounts});
+scope.RP.checkinAccount=async id=>{batchCalls++;return {status:'success',message:id+' 领取完成'};};
+await vm.loadAccounts();
+await vm.claimAll();
+check('一键领取全部仅提交未领账号且汇总更新状态',()=>{assert.equal(batchCalls,2);assert.equal(vm.results.p1.status,'success');assert.equal(vm.results.p2.status,'success');assert.equal(vm.results.done,undefined);assert.equal(vm.claimingAll,false);});
 console.log(JSON.stringify({passed:true,checks,real_claims:false}));

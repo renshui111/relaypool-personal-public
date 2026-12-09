@@ -671,6 +671,10 @@ func (p *Pool) SetWeight(id string, weight int) {
 	if weight < 0 {
 		weight = 0
 	}
+	if p.items[idx].Weight != weight {
+		// 改权重后重置累计计数，与 Upsert 保持一致。
+		p.weightCounter = map[string]map[string]int64{}
+	}
 	p.items[idx].Weight = weight
 	p.items[idx].StateVersion++
 }

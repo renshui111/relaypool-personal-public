@@ -108,4 +108,13 @@ vm.current.account='fixture';account.provider='workbuddy';account.models=['GLM-5
 check('固定账号仍能选中统一名称白名单对应的上游原名',()=>assert.equal(vm.availableModels[0].id,'GLM-5-2'));
 vm.keyPolicy=null;vm.current.account='';
 check('权限读取失败时统一型号仍不可选',()=>assert.equal(vm.availableModels.length,0));
+const blocks=scope.window.RPChat.parseBlocks('前文说明\n```go\nfmt.Println("<div>hi</div>")\n```\n后文总结');
+check('纯文本安全切分代码块与普通文本',()=>{assert.equal(blocks.length,3);assert.equal(blocks[0].kind,'text');assert.equal(blocks[1].kind,'code');assert.equal(blocks[1].lang,'go');assert.ok(blocks[1].text.includes('<div>hi</div>'));assert.equal(blocks[2].kind,'text');});
+vm.maxTokens=32768;vm.persist();
+check('扩展的输出上限 16384/32768 可保存并恢复',()=>assert.equal(create().maxTokens,32768));
+const backupText=JSON.stringify({format:'relaypool.chat-backup',version:1,conversations:[{id:'imported_1',title:'导入会话',model:'model-a',account:'',system:'',draft:'',maxTokens:16384,requestUsage:true,updated:1,messages:[{id:'u1',role:'user',content:'问题',status:'complete'},{id:'a1',role:'assistant',content:'回答',status:'complete'}]}]});
+const importedCount=vm.mergeBackupText(backupText);
+check('可从 JSON 备份导入会话并忽略重复项',()=>{assert.equal(importedCount,1);assert.equal(vm.mergeBackupText(backupText),0);assert.ok(vm.conversations.some(c=>c.id==='imported_1'));});
+vm.select('imported_1');vm.editLast();
+check('编辑重发将上一条提问退回输入框并移出本轮问答',()=>{assert.equal(vm.input,'问题');assert.equal(vm.current.messages.length,0);});
 console.log(JSON.stringify({passed:true,checks:checked,real_upstream_called:false}));

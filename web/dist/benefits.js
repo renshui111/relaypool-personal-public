@@ -34,7 +34,7 @@
     const vm=reactive({
       tab:"discover",accounts:[],accountsError:"",accountsLoading:false,accountsLoaded:false,
       offers:[],feed:null,feedError:"",feedLoading:false,feedLoaded:false,query:"",modality:"",status:"all",offset:0,previousOffsets:[],
-      busy:{},results:{},now:new Date().toISOString(),
+      busy:{},claimingAll:false,results:{},now:new Date().toISOString(),
       detail:null,detailID:"",detailLoading:false,detailError:"",detailStale:false,
       get detailView(){return this.detail||{requirements:[],steps:[],eligibilityNotes:[]};},
       get claimAccounts(){return this.accounts.filter(a=>a.checkin?.supported);},
@@ -98,11 +98,24 @@
         const who=identity(),life=lifecycle;this.busy[a.id]=true;delete this.results[a.id];
         try{const r=await RP.checkinAccount(a.id);if(who!==identity()||life!==lifecycle)return;
           this.results[a.id]={status:r.status,message:r.message||"上游未说明结果，请查看账号详情。"};
-          await this.loadAccounts();
+          if(!this.claimingAll)await this.loadAccounts();
         }catch(e){if(who===identity()&&life===lifecycle)this.results[a.id]={status:"error",message:e.message};}
         finally{if(who===identity())this.busy[a.id]=false;}
       },
-      dispose(){lifecycle++;loadRevision++;feedRevision++;detailRevision++;this.accountsLoading=false;this.feedLoading=false;this.detailLoading=false;this.detailID="";this.detail=null;}
+      async claimAll(){
+        if(this.claimingAll||this.accountsLoading||this.accountsError||!this.accountsLoaded)return;
+        const queue=this.pendingAccounts.slice();
+        if(!queue.length)return;
+        const who=identity(),life=lifecycle;this.claimingAll=true;
+        try{
+          for(const acc of queue){
+            if(who!==identity()||life!==lifecycle)return;
+            if(this.canClaim(acc))await this.claim(acc);
+          }
+          if(who===identity()&&life===lifecycle)await this.loadAccounts();
+        }finally{if(who===identity())this.claimingAll=false;}
+      },
+      dispose(){lifecycle++;loadRevision++;feedRevision++;detailRevision++;this.claimingAll=false;this.accountsLoading=false;this.feedLoading=false;this.detailLoading=false;this.detailID="";this.detail=null;}
     });
     return vm;
   }

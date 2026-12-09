@@ -47,6 +47,7 @@ const (
 type pendingLogin struct {
 	id       string
 	account  store.Account
+	existing bool
 	provider string
 	global   bool
 	started  time.Time
@@ -57,11 +58,17 @@ type pendingLogin struct {
 	workbuddyMu *sync.Mutex
 }
 
+type completedLogin struct {
+	accountID string
+	finished  time.Time
+}
+
 // startLoginRequest is the body of POST /admin/accounts/login/start.
 type startLoginRequest struct {
-	Name     string `json:"name"`
-	Provider string `json:"provider"`
-	Region   string `json:"region"`
+	AccountID string `json:"account_id"`
+	Name      string `json:"name"`
+	Provider  string `json:"provider"`
+	Region    string `json:"region"`
 	provider.BrowserLoginOptions
 }
 
@@ -85,12 +92,36 @@ func (s *Server) handleStartAccountLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	var existingAccount *store.Account
+	if targetID := strings.TrimSpace(req.AccountID); targetID != "" {
+		acc, err := s.store.GetAccount(r.Context(), targetID)
+		if err != nil {
+			if err == store.ErrNotFound {
+				writeError(w, http.StatusNotFound, "not_found", "要重新授权的账号不存在")
+			} else {
+				writeError(w, http.StatusInternalServerError, "internal_error", "读取账号失败")
+			}
+			return
+		}
+		if req.Provider != "" && !strings.EqualFold(strings.TrimSpace(req.Provider), acc.Provider) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "重新授权不能更改账号的渠道")
+			return
+		}
+		if req.Region != "" && !strings.EqualFold(strings.TrimSpace(req.Region), acc.Region) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "重新授权不能更改账号的地区")
+			return
+		}
+		req.Provider = acc.Provider
+		req.Region = acc.Region
+		existingAccount = &acc
+	}
+
 	providerName := strings.ToLower(strings.TrimSpace(req.Provider))
 	if providerName == "" {
 		providerName = workbuddy.Family
 	}
 	if providerName != workbuddy.Family {
-		s.startProviderLogin(w, r, req, providerName)
+		s.startProviderLogin(w, r, req, providerName, existingAccount)
 		return
 	}
 
@@ -112,39 +143,57 @@ func (s *Server) handleStartAccountLogin(w http.ResponseWriter, r *http.Request)
 
 	global := region == "global"
 
-	// The account row is created FIRST, because the upstream state is keyed by
-	// an account id and the credential must be attachable when the poll
-	// succeeds. It starts disabled so a half-created account can never receive
-	// traffic before its credential exists.
-	account, err := s.store.CreateAccount(r.Context(), store.Account{
-		Name:             defaultLoginName(req.Name, region),
-		Provider:         providerName,
-		Region:           region,
-		Enabled:          false,
-		DropSystemPrompt: true,
-	})
-	if err != nil {
-		log.Printf("admin: start login: create account: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to create the account row")
-		return
+	var account store.Account
+	var loginID string
+	if existingAccount != nil {
+		account = *existingAccount
+		rawID, idErr := store.NewRequestID()
+		if idErr != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "生成授权会话失败")
+			return
+		}
+		loginID = "relogin_" + strings.TrimPrefix(rawID, "req_")
+		s.cancelExistingAccountLogins(account.ID)
+	} else {
+		// The account row is created FIRST, because the upstream state is keyed by
+		// an account id and the credential must be attachable when the poll
+		// succeeds. It starts disabled so a half-created account can never receive
+		// traffic before its credential exists.
+		created, err := s.store.CreateAccount(r.Context(), store.Account{
+			Name:             defaultLoginName(req.Name, region),
+			Provider:         providerName,
+			Region:           region,
+			Enabled:          false,
+			DropSystemPrompt: true,
+		})
+		if err != nil {
+			log.Printf("admin: start login: create account: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to create the account row")
+			return
+		}
+		account = created
+		loginID = account.ID
 	}
 
-	authURL, _, err := client.StartLogin(r.Context(), account.ID, global)
+	authURL, _, err := client.StartLogin(r.Context(), loginID, global)
 	if err != nil {
-		// The account row exists but has no credential, so it is removed rather
-		// than left as a permanently broken entry the operator has to clean up.
-		if delErr := s.store.DeleteAccount(r.Context(), account.ID); delErr != nil {
-			log.Printf("admin: start login: rollback account %s: %v", account.ID, delErr)
+		if existingAccount == nil {
+			// The account row exists but has no credential, so it is removed rather
+			// than left as a permanently broken entry the operator has to clean up.
+			if delErr := s.store.DeleteAccount(r.Context(), account.ID); delErr != nil {
+				log.Printf("admin: start login: rollback account %s: %v", account.ID, delErr)
+			}
 		}
 		writeError(w, http.StatusBadGateway, "upstream_error",
 			"the upstream refused to start a login: "+err.Error())
 		return
 	}
 
-	s.beginLogin(account, providerName, global)
+	s.beginLoginWithID(loginID, account, existingAccount != nil, providerName, global)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"login_id":              account.ID,
+		"login_id":              loginID,
+		"account_id":            account.ID,
 		"auth_url":              authURL,
 		"region":                region,
 		"expires_in_seconds":    int(workbuddy.LoginTimeout / time.Second),
@@ -224,6 +273,7 @@ func (s *Server) handleAccountLoginStatus(w http.ResponseWriter, r *http.Request
 	// A credential arrived. Store it, then enable the account: enabling last is
 	// what makes "the account exists and routes" a single observable event, so a
 	// request can never be routed to an account with no credential.
+	targetAccountID := pending.account.ID
 	if err := s.storeBrowserCredential(r, pending, cred); err != nil {
 		s.setLoginError(id, err.Error())
 		log.Printf("admin: login %s: store credential: %v", id, err)
@@ -232,16 +282,17 @@ func (s *Server) handleAccountLoginStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if err := s.store.SetAccountEnabled(r.Context(), id, true); err != nil {
+	if err := s.store.SetAccountEnabled(r.Context(), targetAccountID, true); err != nil {
 		log.Printf("admin: login %s: enable: %v", id, err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "登录态已保存，但启用账号失败，请重试")
 		return
 	}
-	account, err := s.store.GetAccount(r.Context(), id)
+	account, err := s.store.GetAccount(r.Context(), targetAccountID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "the account could not be read back")
 		return
 	}
+	s.pool.ResetCredentialHealth(targetAccountID)
 	s.pool.Upsert(s.accountPoolItem(account))
 	s.reloadAccounts()
 
@@ -283,7 +334,13 @@ func (s *Server) storeBrowserCredential(r *http.Request, pending pendingLogin, c
 }
 
 func (s *Server) replyCompletedWorkBuddyLogin(w http.ResponseWriter, ctx context.Context, id string) bool {
-	account, err := s.store.GetAccount(ctx, id)
+	targetID := id
+	if completedID, ok := s.completedLoginAccount(id); ok {
+		targetID = completedID
+	} else if strings.HasPrefix(id, "relogin_") {
+		return false
+	}
+	account, err := s.store.GetAccount(ctx, targetID)
 	if err != nil || account.Provider != workbuddy.Family || !account.Enabled || !account.HasCredential || account.AuthType != "oauth" {
 		return false
 	}
@@ -316,19 +373,51 @@ func (s *Server) workbuddyLoginClient() *workbuddy.Client {
 // double-click or a second browser tab replaces the pending attempt instead of
 // leaving two states alive for one account.
 func (s *Server) beginLogin(account store.Account, providerName string, global bool) {
+	s.beginLoginWithID(account.ID, account, false, providerName, global)
+}
+
+func (s *Server) beginLoginWithID(loginID string, account store.Account, existing bool, providerName string, global bool) {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
 	if s.logins == nil {
 		s.logins = map[string]pendingLogin{}
 	}
-	s.logins[account.ID] = pendingLogin{
-		id:          account.ID,
+	s.logins[loginID] = pendingLogin{
+		id:          loginID,
 		account:     account,
+		existing:    existing,
 		provider:    providerName,
 		global:      global,
 		started:     time.Now(),
 		workbuddyMu: &sync.Mutex{},
 	}
+}
+
+func (s *Server) cancelExistingAccountLogins(accountID string) {
+	var oldIDs []string
+	s.loginMu.Lock()
+	for id, pending := range s.logins {
+		if pending.existing && pending.account.ID == accountID {
+			oldIDs = append(oldIDs, id)
+		}
+	}
+	s.loginMu.Unlock()
+	for _, id := range oldIDs {
+		s.finishLogin(id, false)
+	}
+}
+
+func (s *Server) completedLoginAccount(loginID string) (string, bool) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.completedLogins == nil {
+		return "", false
+	}
+	entry, ok := s.completedLogins[loginID]
+	if !ok || time.Since(entry.finished) > 10*time.Minute {
+		return "", false
+	}
+	return entry.accountID, true
 }
 
 // loginSweepInterval is how often abandoned logins are reaped. It is much
@@ -359,6 +448,11 @@ func (s *Server) reapLogins(ctx context.Context) {
 	for id, pending := range s.logins {
 		if time.Since(pending.started) > workbuddy.LoginTimeout && (pending.flow == nil || time.Now().After(pending.flow.session.ExpiresAt)) {
 			expired = append(expired, stale{id: id})
+		}
+	}
+	for id, entry := range s.completedLogins {
+		if time.Since(entry.finished) > 10*time.Minute {
+			delete(s.completedLogins, id)
 		}
 	}
 	s.loginMu.Unlock()
@@ -428,6 +522,12 @@ func (s *Server) finishLogin(id string, succeeded bool) bool {
 	s.loginMu.Lock()
 	pending, ok := s.logins[id]
 	delete(s.logins, id)
+	if ok && succeeded {
+		if s.completedLogins == nil {
+			s.completedLogins = map[string]completedLogin{}
+		}
+		s.completedLogins[id] = completedLogin{accountID: pending.account.ID, finished: time.Now()}
+	}
 	s.loginMu.Unlock()
 	if !ok {
 		return false
@@ -470,7 +570,9 @@ func (s *Server) finishLogin(id string, succeeded bool) bool {
 // It reports whether it actually removed the account, so a caller cleaning up
 // many logins can reload the pool once at the end instead of after each one.
 func (s *Server) discardLogin(ctx context.Context, id string) bool {
+	existing := false
 	if pending, ok := s.getLogin(id); ok {
+		existing = pending.existing
 		if pending.flow != nil {
 			pending.flow.mu.Lock()
 			defer pending.flow.mu.Unlock()
@@ -480,6 +582,9 @@ func (s *Server) discardLogin(ctx context.Context, id string) bool {
 		}
 	}
 	if !s.finishLogin(id, false) {
+		return false
+	}
+	if existing {
 		return false
 	}
 	return s.discardIncompleteAccount(ctx, id)

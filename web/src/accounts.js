@@ -28,6 +28,9 @@
       const needle=String(options.query || "").trim().toLowerCase();
       let rows=list.filter(a=>(!options.provider || a.provider===options.provider) && (!options.region || a.region===options.region) && (!options.state || state(a)===options.state) && (!needle || [a.name,a.id,a.provider,...(a.models || [])].join(" ").toLowerCase().includes(needle)));
       if(options.sort==="name")rows=rows.slice().sort((a,b)=>String(a.name || a.id).localeCompare(String(b.name || b.id),"zh-CN"));
+      else if(options.sort==="priority")rows=rows.slice().sort((a,b)=>(Number(b.priority)||0)-(Number(a.priority)||0) || (Number(b.weight)||0)-(Number(a.weight)||0) || String(a.name||a.id).localeCompare(String(b.name||b.id),"zh-CN"));
+      else if(options.sort==="state"){const rank={ready:0,cooldown:1,unverified:2,missing:3,disabled:4};rows=rows.slice().sort((a,b)=>(rank[state(a)]??9)-(rank[state(b)]??9) || (Number(b.priority)||0)-(Number(a.priority)||0));}
+      else if(options.sort==="created")rows=rows.slice().sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
       return rows;
     },
     summary(list){return {total:list.length,enabled:list.filter(a=>a.enabled).length,ready:list.filter(a=>state(a)==="ready").length,missing:list.filter(a=>!a.has_credential).length};}

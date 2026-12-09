@@ -10,4 +10,9 @@ check(()=>assert.equal(a.summary(rows).missing,1));check(()=>assert.equal(a.summ
 check(()=>assert.equal(a.credentialKind({api_key:'synthetic'}).auth_type,'api_key'));check(()=>assert.equal(a.credentialKind({OPENAI_API_KEY:'synthetic'}).auth_type,'api_key'));check(()=>assert.equal(a.credentialKind({tokens:{access_token:'synthetic'}}).auth_type,'oauth'));
 for(const [input,family,expected] of [[{auth:{domain:'https://www.workbuddy.ai'}},'workbuddy','global'],[{domain:'copilot.tencent.com'},'workbuddy','cn'],[{domain:'codebuddy.cn.evil.example'},'workbuddy',''],[{domain:'www.workbuddy.ai.evil.example'},'workbuddy',''],[{domain:'qoder.sh'},'qoder','global'],[{region:'SG'},'trae-intl','global'],[{domain:'trae.cn'},'trae','cn']])check(()=>assert.equal(a.region(input,family),expected));
 check(()=>{a.filter(rows,{sort:'name'});assert.equal(rows.map(r=>r.id).join(','),'one,two,three,four');});
+check(()=>{
+  const ranked=[{id:'low',priority:10,weight:90,enabled:true,has_credential:true,status:'ready',ready:true},{id:'high',priority:80,weight:10,enabled:true,has_credential:true,status:'cooldown'},{id:'off',priority:99,weight:100,enabled:false,has_credential:true}];
+  assert.equal(a.filter(ranked,{sort:'priority'}).map(r=>r.id).join(','),'off,high,low');
+  assert.equal(a.filter(ranked,{sort:'state'}).map(r=>r.id).join(','),'low,high,off');
+});
 console.log(JSON.stringify({passed:true,checks}));

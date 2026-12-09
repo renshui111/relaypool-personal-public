@@ -610,10 +610,18 @@ func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListRequests(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	requestID := strings.TrimSpace(q.Get("request_id"))
+	if requestID == "" {
+		requestID = strings.TrimSpace(q.Get("id"))
+	}
 	logs, err := s.store.ListRequests(r.Context(), store.RequestLogFilter{
+		RequestID: requestID,
 		AccountID: q.Get("account_id"),
 		Provider:  q.Get("provider"),
 		Status:    q.Get("status"),
+		Model:     q.Get("model"),
+		ErrorKind: q.Get("error_kind"),
+		APIKeyID:  q.Get("api_key_id"),
 		Limit:     atoiDefault(q.Get("limit"), 100),
 		Offset:    atoiDefault(q.Get("offset"), 0),
 	})
@@ -668,6 +676,7 @@ func requestView(l store.RequestLog) map[string]any {
 		"account_id":      l.AccountID,
 		"provider":        l.Provider,
 		"routing":         l.Routing,
+		"api_key_id":      l.APIKeyID,
 		"error_kind":      l.ErrorKind,
 		"error_code":      l.ErrorCode,
 		"error_message":   l.ErrorMessage,
@@ -685,6 +694,12 @@ func requestView(l store.RequestLog) map[string]any {
 	}
 	if l.TotalTokens != nil {
 		view["total_tokens"] = *l.TotalTokens
+	}
+	if l.CachedInputTokens != nil {
+		view["cached_input_tokens"] = *l.CachedInputTokens
+	}
+	if l.CacheSampleInputTokens != nil {
+		view["cache_sample_input_tokens"] = *l.CacheSampleInputTokens
 	}
 	if l.Credits != nil {
 		view["credits"] = *l.Credits

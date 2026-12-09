@@ -21,20 +21,41 @@
     });
     return current;
   }
+  const muteStorageKey="relaypool.announcements.mutedRelease";
+  function readMuted(){try{return window.localStorage?.getItem(muteStorageKey)||"";}catch{return "";}}
+  function writeMuted(release){try{if(!window.localStorage)return;if(release)window.localStorage.setItem(muteStorageKey,release);else window.localStorage.removeItem(muteStorageKey);}catch{}}
   function createVM(reactive,nextTick) {
     let revision=0,shownOnEntry=false,returnFocus=null;
     const identity=()=>RP.baseUrl()+"\n"+RP.key.value;
     const dialog=()=>document.getElementById("release-announcement");
     const vm=reactive({
-      data:empty(),loading:false,error:"",
+      data:empty(),loading:false,error:"",muteCurrent:false,
+      syncMuteState(){this.muteCurrent=!!(this.data.release && readMuted()===this.data.release);},
+      setMuteCurrent(checked){this.muteCurrent=!!checked;if(this.data.release)writeMuted(this.muteCurrent?this.data.release:"");},
       async openOnEntry(){
         if(shownOnEntry)return;
         shownOnEntry=true;
-        await this.show();
+        const muted=readMuted();
+        if(!muted){await this.show();return;}
+        const rev=++revision,who=identity();
+        try{
+          const parsed=parse(await RP.announcements());
+          if(rev!==revision||who!==identity())return;
+          this.data=parsed;this.syncMuteState();
+          if(parsed.release!==muted){
+            writeMuted("");this.muteCurrent=false;
+            await nextTick();
+            if(rev!==revision||who!==identity())return;
+            const el=dialog();
+            if(el&&!el.open){returnFocus=document.activeElement;el.showModal();el.querySelector("[data-announcement-dismiss]")?.focus();}
+          }
+        }catch{
+          // 静默预检失败时不打断进入工作台，用户仍可从顶部按钮主动打开查看与重试。
+        }
       },
       async show(){
         const rev=++revision,who=identity();
-        this.loading=true;this.error="";this.data=empty();
+        this.loading=true;this.error="";this.data=empty();this.muteCurrent=false;
         await nextTick();
         if(rev!==revision||who!==identity())return;
         const el=dialog();
@@ -42,7 +63,7 @@
         if(!el.open){returnFocus=document.activeElement;el.showModal();el.querySelector("[data-announcement-dismiss]")?.focus();}
         try{
           const value=await RP.announcements();
-          if(rev===revision&&who===identity())this.data=parse(value);
+          if(rev===revision&&who===identity()){this.data=parse(value);this.syncMuteState();}
         }catch(e){if(rev===revision&&who===identity())this.error="更新公告读取失败："+e.message;}
         finally{if(rev===revision&&who===identity())this.loading=false;}
       },
@@ -60,7 +81,7 @@
         if(returnFocus?.isConnected)returnFocus.focus();
         returnFocus=null;
       },
-      reset(){shownOnEntry=false;this.close();this.data=empty();this.error="";}
+      reset(){shownOnEntry=false;this.close();this.data=empty();this.error="";this.muteCurrent=false;}
     });
     return vm;
   }

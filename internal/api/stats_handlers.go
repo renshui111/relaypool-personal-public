@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"strconv"
@@ -132,6 +133,20 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 // copy lags by the state writer's flush interval.
 func (s *Server) liveHealth() map[string]any {
 	items := s.pool.Items()
+	now := time.Now()
+
+	hasCredential := map[string]bool{}
+	hasCredentialKnown := false
+	if s.store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if accounts, err := s.store.ListAccounts(ctx); err == nil {
+			hasCredentialKnown = true
+			for _, account := range accounts {
+				hasCredential[account.ID] = account.HasCredential
+			}
+		}
+		cancel()
+	}
 
 	var enabled, ready, cooling, offline, inFlight int
 	models := map[string]struct{}{}
@@ -150,7 +165,9 @@ func (s *Server) liveHealth() map[string]any {
 		}
 		providerAccounts[item.Provider]++
 		switch {
-		case item.DownUntil.After(time.Now()):
+		case hasCredentialKnown && !hasCredential[item.ID]:
+			offline++
+		case item.AccountDownUntil().After(now):
 			cooling++
 		case item.Ready != nil && !*item.Ready:
 			offline++

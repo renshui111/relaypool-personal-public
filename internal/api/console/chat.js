@@ -4,15 +4,45 @@
   const historyPrefix="relaypool.chat.v1.";
   const makeID=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,10);
   function storageKey(){return historyPrefix+encodeURIComponent(RP.baseUrl());}
-  const tokenLimits=[1024,2048,4096,8192];
+  const tokenLimits=[1024,2048,4096,8192,16384,32768];
+  function normalizeConversationList(data){
+    if(!Array.isArray(data))return [];
+    return data.slice(0,50).filter(c=>c && typeof c.id==="string" && typeof c.title==="string" && Array.isArray(c.messages) && c.messages.every(m=>m && ["user","assistant"].includes(m.role) && typeof m.content==="string" && m.content.length<=100000)).map(c=>({...c,model:typeof c.model==="string"?c.model:"",account:typeof c.account==="string"?c.account:"",system:typeof c.system==="string"?c.system:"",draft:typeof c.draft==="string"?c.draft.slice(0,30000):"",maxTokens:tokenLimits.includes(Number(c.maxTokens))?Number(c.maxTokens):2048,requestUsage:c.requestUsage!==false,messages:c.messages.slice(-200).map(m=>({...m,status:m.status==="streaming"?"stopped":m.status}))}));
+  }
+  // 仅按三反引号围栏切分纯文本与代码段，绝不解析 HTML，避免模型输出导致脚本注入。
+  function parseBlocks(raw){
+    const text=typeof raw==="string"?raw:"";
+    if(!text.includes("```"))return [{id:0,kind:"text",lang:"",text}];
+    const lines=text.split(/\r?\n/),blocks=[];
+    let inCode=false,lang="",buf=[];
+    const flush=(kind,language)=>{
+      const body=buf.join("\n");
+      if(kind==="code" || body.length){blocks.push({id:blocks.length,kind,lang:language,text:body});}
+      buf=[];
+    };
+    for(const line of lines){
+      const trimmed=line.trimStart();
+      if(!inCode && trimmed.startsWith("```")){
+        flush("text","");
+        inCode=true;
+        lang=trimmed.slice(3).trim().slice(0,32);
+      }else if(inCode && /^```\s*$/.test(trimmed)){
+        flush("code",lang);
+        inCode=false;
+        lang="";
+      }else{
+        buf.push(line);
+      }
+    }
+    if(buf.length || inCode)flush(inCode?"code":"text",inCode?lang:"");
+    return blocks.length?blocks:[{id:0,kind:"text",lang:"",text}];
+  }
   function newConversation(){return {id:makeID(),title:"新对话",model:"",account:"",system:"",draft:"",maxTokens:2048,requestUsage:true,updated:Date.now(),messages:[]};}
   function loadHistory(key=storageKey()){
     try {
       const raw=localStorage.getItem(key);
       if(!raw || raw.length>2*1024*1024)return [];
-      const data=JSON.parse(raw);
-      if(!Array.isArray(data))return [];
-      return data.slice(0,50).filter(c=>c && typeof c.id==="string" && typeof c.title==="string" && Array.isArray(c.messages) && c.messages.every(m=>m && ["user","assistant"].includes(m.role) && typeof m.content==="string" && m.content.length<=100000)).map(c=>({...c,model:typeof c.model==="string"?c.model:"",account:typeof c.account==="string"?c.account:"",system:typeof c.system==="string"?c.system:"",draft:typeof c.draft==="string"?c.draft.slice(0,30000):"",maxTokens:tokenLimits.includes(Number(c.maxTokens))?Number(c.maxTokens):2048,requestUsage:c.requestUsage!==false,messages:c.messages.slice(-200).map(m=>({...m,status:m.status==="streaming"?"stopped":m.status}))}));
+      return normalizeConversationList(JSON.parse(raw));
     }catch{return [];}
   }
   function activeConversation(history,key){try{return history.find(c=>c.id===localStorage.getItem(key+".active"))||history[0];}catch{return history[0];}}
@@ -76,6 +106,26 @@
       get accountProblem(){if(!this.accountsLoaded)return "账号列表尚未读取，请刷新重试";if(this.current.account){const a=this.selectedAccount;if(!this.accountAllowed(this.current.account))return "当前密钥未获准调用原指定账号，请重新选择";if(!a)return "原指定账号已删除，请重新选择账号";if(!a.enabled)return "指定账号已停用，请重新选择或到账号池启用";if(!a.has_credential)return "指定账号未配置凭证，请到账号池补充";}else if(!this.enabledAccounts.some(a=>a.has_credential))return "暂无启用且已配置凭证的账号，请先到账号池添加";return "";},
       get canSend(){return !this.busy && !this.loading && !this.accountProblem && !!this.input.trim() && !!this.current.model.trim();},
       get canRetry(){const m=this.current.messages,n=m.length;return !this.busy && !this.loading && !this.accountProblem && !!this.current.model.trim() && n>=2 && m[n-2].role==="user" && m[n-1].role==="assistant" && ["failed","stopped"].includes(m[n-1].status);},
+      get canEditLast(){const m=this.current.messages,n=m.length;return !this.busy && !this.loading && n>=2 && m[n-2].role==="user" && m[n-1].role==="assistant";},
+      blocks(text){return parseBlocks(text);},
+      editLast(){
+        if(!this.canEditLast)return;
+        const pair=this.current.messages.splice(-2,2);
+        this.input=pair[0].content;
+        this.error="";this.notice="上一条提问已退回输入框，修改后可重新发送";
+        this.persist();this.resizeInput();
+        nextTick(()=>document.getElementById("chat-input")?.focus?.());
+      },
+      applyRouteQuery(query){
+        if(!query || this.busy)return;
+        if(query.account && this.accounts.some(a=>a.id===query.account)){
+          if(this.current.messages.length && this.current.account!==query.account && this.conversations.length<50){
+            this.create();
+          }
+          this.current.account=query.account;
+          this.accountChanged();
+        }
+      },
       get modelListed(){return this.availableModels.some(m=>m.id===this.current.model);},
       get modelVisible(){return this.filteredModels.some(m=>m.id===this.current.model);},
       toggleModelInput(){if(this.busy)return;this.manualModel=!this.manualModel;},
@@ -108,8 +158,48 @@
       stop(){if(controller){this.stopping=true;controller.abort();}},
       elapsed(message){const ms=message.elapsed_ms;if(!Number.isFinite(ms))return "";return ms<1000 ? Math.round(ms)+" 毫秒" : (ms/1000).toFixed(1)+" 秒";},
       usageLabel(message){const u=message.usage;if(!u)return "用量未上报";const counts=[["prompt_tokens","输入"],["completion_tokens","输出"],["total_tokens","总量"]].filter(([key])=>Number.isInteger(u[key]) && u[key]>=0).map(([key,label])=>label+" "+u[key]);return counts.length ? counts.join(" · ")+" Token" : "用量未上报";},
-      async copy(message){try{await copy(message.content);toast("消息已复制");}catch(e){toast(e.message,false);}},
+      async copyText(text,label="消息已复制"){try{await copy(text);toast(label);}catch(e){toast(e.message,false);}},
+      async copy(message){return this.copyText(message.content,"消息已复制");},
       export(){const c=this.current;download("聊天记录-"+c.id+".md", "# "+c.title+"\n\n模型："+c.model+"\n\n"+c.messages.map(m=>"## "+(m.role==="user"?"你":"助手")+"\n\n"+m.content+(m.status!=="complete"?"\n\n["+(m.status==="stopped"?"已停止":"回复不完整")+"]":"")+(m.previous?"\n\n### 上次未完成的回复\n\n"+(m.previous.reasoning?"思考过程：\n\n"+m.previous.reasoning+"\n\n":"")+m.previous.content:"")).join("\n\n"));},
+      exportAllJSON(){
+        this.persist();
+        const payload=JSON.stringify({format:"relaypool.chat-backup",version:1,exported_at:new Date().toISOString(),conversations:this.conversations},null,2)+"\n";
+        download("relaypool-chat-backup-"+new Date().toISOString().slice(0,10)+".json",payload);
+        toast("已导出全部会话 JSON 备份");
+      },
+      mergeBackupText(raw){
+        if(typeof raw!=="string" || raw.length>2*1024*1024)throw new Error("备份文件不能超过 2 MB");
+        let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error("备份文件不是合法的 JSON");}
+        const list=Array.isArray(parsed)?parsed:(parsed?.format==="relaypool.chat-backup" && Array.isArray(parsed.conversations)?parsed.conversations:null);
+        if(!list)throw new Error("未识别的会话备份格式");
+        const incoming=normalizeConversationList(list);
+        if(!incoming.length)throw new Error("备份中没有可导入的有效会话");
+        const existing=new Map(this.conversations.map(c=>[c.id,c]));
+        let added=0;
+        for(const conv of incoming){
+          if(!existing.has(conv.id)){
+            if(existing.size>=50)break;
+            existing.set(conv.id,conv);
+            added++;
+          }
+        }
+        const merged=[...existing.values()];
+        if(JSON.stringify(merged).length>2*1024*1024)throw new Error("合并后超过浏览器 2 MB 存储上限，请先删除部分旧会话");
+        this.conversations=merged;
+        if(!this.conversations.some(c=>c.id===this.activeID))this.activeID=this.conversations[0].id;
+        this.input=this.current.draft;
+        this.persist();
+        return added;
+      },
+      async importBackupFile(ev){
+        const file=ev.target.files?.[0];if(!file)return;
+        try{
+          if(file.size>2*1024*1024)throw new Error("备份文件不能超过 2 MB");
+          const added=this.mergeBackupText(await file.text());
+          toast(added?`已导入 ${added} 个新会话`:"备份中的会话已全部存在");
+        }catch(e){toast("导入失败："+e.message,false);}
+        finally{ev.target.value="";}
+      },
       retry(){if(this.canRetry)return this.send(true);},
       async send(retry=false){
         if(this.busy || this.loading)return;
@@ -169,6 +259,7 @@
     });
     return vm;
   }};
+  window.RPChat.parseBlocks=parseBlocks;
   // 刷新或关闭页面前立即保存，补上输入延迟保存尚未触发的草稿。
   window.addEventListener("pagehide",()=>window.RPAPP?.chat?.persist());
 })();
