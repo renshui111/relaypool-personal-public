@@ -36,23 +36,50 @@ var routingPolicyMeta = map[string]struct {
 var hostingSuffixes = []string{
 	"-volc", "-volcano", "-ark", "-maas", "-bailian", "-aliyun",
 	"-huawei", "-codearts", "-officeace", "-siliconflow",
-	"-latest", "-official", "-free",
+	"-bedrock", "-vertex", "-azure", "-groq", "-together", "-fireworks",
+	"-openrouter", "-novita", "-deepinfra", "-nebius", "-cerebras", "-sambanova",
+	"-latest", "-official", "-free", "-online", "-nitro",
+}
+
+var cloudRegionPrefixes = []string{
+	"us.", "eu.", "ap.", "global.",
+}
+
+var cloudVendorPrefixes = []string{
+	"anthropic.", "meta.", "mistral.", "deepseek.", "amazon.", "openai.", "google.", "cohere.", "ai21.",
+}
+
+var colonTagSuffixes = []string{
+	"-v1:0", "-v2:0", "-v3:0",
+	":free", ":thinking", ":latest", ":exacto", ":nitro", ":online", ":extended", ":floor", ":beta", ":0",
 }
 
 // Analyze maps a provider + native model string into its underlying core model
 // ID (merging cross-platform snapshots/hosting aliases of the same model) and
 // a clean two-tier taxonomy (major category -> subcategory).
 func Analyze(provider, raw string) Taxonomy {
-	canon := Canonical(raw)
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return Taxonomy{}
+	}
+	canon := Canonical(cleaned)
 	if canon == "" {
 		return Taxonomy{}
 	}
 
 	routable := canon
-	bare := canon
-	if idx := strings.LastIndex(canon, "/"); idx > 0 {
-		bare = Canonical(canon[idx+1:])
+	bare := strings.ToLower(cleaned)
+	// Strip leading bracket tags sometimes added by third-party aggregators (e.g. "[free] model").
+	if strings.HasPrefix(bare, "[") {
+		if end := strings.Index(bare, "]"); end > 0 && end < len(bare)-1 {
+			bare = strings.TrimSpace(bare[end+1:])
+		}
 	}
+	if idx := strings.LastIndex(bare, "/"); idx >= 0 && idx < len(bare)-1 {
+		bare = strings.TrimSpace(bare[idx+1:])
+	}
+	bare = stripPlatformWrappers(bare)
+	bare = Canonical(bare)
 
 	if meta, ok := routingPolicyMeta[bare]; ok {
 		if !strings.Contains(routable, "/") && bare != "space-bunny" && provider != "" {
@@ -83,6 +110,48 @@ func Analyze(provider, raw string) Taxonomy {
 	}
 }
 
+func stripPlatformWrappers(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, p := range cloudRegionPrefixes {
+		if strings.HasPrefix(s, p) && len(s) > len(p)+2 {
+			s = strings.TrimPrefix(s, p)
+			break
+		}
+	}
+	for _, p := range cloudVendorPrefixes {
+		if strings.HasPrefix(s, p) && len(s) > len(p)+2 {
+			s = strings.TrimPrefix(s, p)
+			break
+		}
+	}
+	for _, suf := range colonTagSuffixes {
+		if strings.HasSuffix(s, suf) && len(s) > len(suf)+2 {
+			s = strings.TrimSuffix(s, suf)
+			break
+		}
+	}
+	// Strip Vertex / aggregator @YYYYMMDD or @YYYY-MM-DD version pins.
+	if at := strings.LastIndex(s, "@"); at > 2 {
+		tag := s[at+1:]
+		if tag == "latest" || isValidDateTag(tag) {
+			s = s[:at]
+		}
+	}
+	return s
+}
+
+func isValidDateTag(tag string) bool {
+	if len(tag) == 8 && isAllDigits(tag) {
+		_, err := time.Parse("20060102", tag)
+		return err == nil
+	}
+	if len(tag) == 10 {
+		_, err := time.Parse("2006-01-02", tag)
+		return err == nil
+	}
+	return false
+}
+
 func canonicalCoreAlias(bare string) string {
 	core := Canonical(bare)
 
@@ -110,6 +179,11 @@ func canonicalCoreAlias(bare string) string {
 				core = "claude-" + fam + "-" + maj + rest
 			}
 		}
+	}
+
+	// Normalize Meta Llama prefix across OpenRouter/Together/Fireworks/Bedrock.
+	if strings.HasPrefix(core, "meta-llama-") && len(core) > len("meta-llama-")+2 {
+		core = strings.TrimPrefix(core, "meta-")
 	}
 
 	// Strip trailing hosting/channel tags and release date snapshots (-YYYY-MM-DD, -YYYYMMDD, -MMDD)
@@ -153,8 +227,9 @@ func stripOneAliasSuffix(s string) string {
 					return base
 				}
 			}
-			// 4-digit MMDD snapshot tags such as deepseek-v4.1-flash-1017 or deepseek-r1-0528.
-			if len(last) == 4 && len(base) >= 4 {
+			// 4-digit MMDD snapshot tags such as deepseek-v4.1-flash-1017 or deepseek-r1-0528,
+			// skipping common binary / capacity numbers such as 0128, 0256, 0512, 1024.
+			if len(last) == 4 && len(base) >= 4 && last != "0128" && last != "0256" && last != "0512" && last != "1024" {
 				if _, err := time.Parse("20060102", "2024"+last); err == nil {
 					return base
 				}
@@ -182,6 +257,8 @@ func classifyModel(core string) (catID, catLabel string, order int, sub string) 
 		return "media", "图像与视频", 80, "视频生成"
 	case strings.Contains(core, "image") || hasAnyPrefix(core, "dall-e", "imagen-", "flux-"):
 		return "media", "图像与视频", 80, "图像生成与编辑"
+	case strings.Contains(core, "embedding") || strings.Contains(core, "embed") || strings.Contains(core, "rerank") || hasAnyPrefix(core, "bge-", "whisper", "tts-"):
+		return "specialized", "向量与语音", 82, "Embedding / Rerank / 语音"
 	case strings.HasPrefix(core, "claude"):
 		switch {
 		case strings.Contains(core, "4.5") || strings.Contains(core, "4.6"):
@@ -266,6 +343,15 @@ func classifyModel(core string) (catID, catLabel string, order int, sub string) 
 		default:
 			return "hunyuan", "腾讯混元", 24, "混元通用对话"
 		}
+	case hasAnyPrefix(core, "llama", "meta-llama"):
+		switch {
+		case strings.HasPrefix(core, "llama-4"):
+			return "llama", "Llama · Meta", 25, "Llama 4 系列"
+		case strings.HasPrefix(core, "llama-3"):
+			return "llama", "Llama · Meta", 25, "Llama 3 系列"
+		default:
+			return "llama", "Llama · Meta", 25, "Llama 系列"
+		}
 	case hasAnyPrefix(core, "minimax", "abab"):
 		switch {
 		case strings.HasPrefix(core, "minimax-m4"):
@@ -277,6 +363,8 @@ func classifyModel(core string) (catID, catLabel string, order int, sub string) 
 		default:
 			return "minimax", "MiniMax", 26, "MiniMax 系列"
 		}
+	case hasAnyPrefix(core, "mistral", "mixtral", "codestral", "pixtral", "ministral", "devstral", "magistral"):
+		return "mistral", "Mistral", 27, "Mistral 系列"
 	case strings.HasPrefix(core, "doubao"):
 		return "doubao", "豆包", 28, "豆包大模型"
 	case strings.HasPrefix(core, "grok"):
@@ -285,6 +373,16 @@ func classifyModel(core string) (catID, catLabel string, order int, sub string) 
 		return "mimo", "小米 MiMo", 32, "MiMo 系列"
 	case strings.HasPrefix(core, "step"):
 		return "step", "阶跃星辰", 34, "Step 系列"
+	case strings.HasPrefix(core, "ernie"):
+		return "ernie", "文心 · 百度", 36, "ERNIE 文心系列"
+	case hasAnyPrefix(core, "spark", "sparkdesk"):
+		return "spark", "星火 · 讯飞", 38, "Spark 星火系列"
+	case strings.HasPrefix(core, "internlm"):
+		return "internlm", "书生 · InternLM", 40, "InternLM 系列"
+	case hasAnyPrefix(core, "command-r", "command-a"):
+		return "cohere", "Cohere", 42, "Command 系列"
+	case strings.HasPrefix(core, "nova-"):
+		return "nova", "Amazon Nova", 44, "Nova 系列"
 	default:
 		return "other", "其他模型", 70, "通用模型"
 	}
@@ -313,9 +411,18 @@ var displayBrandMap = map[string]string{
 	"doubao":   "Doubao",
 	"grok":     "Grok",
 	"step":     "Step",
-	"kling":    "可灵",
-	"codex":    "Codex",
-	"qwq":      "QwQ",
+	"kling":     "可灵",
+	"codex":     "Codex",
+	"qwq":       "QwQ",
+	"llama":     "Llama",
+	"mistral":   "Mistral",
+	"mixtral":   "Mixtral",
+	"codestral": "Codestral",
+	"ernie":     "ERNIE",
+	"spark":     "Spark",
+	"internlm":  "InternLM",
+	"nova":      "Nova",
+	"bge":       "BGE",
 }
 
 func formatDisplayName(core string) string {

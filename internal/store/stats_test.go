@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // openTestStore opens a store on a temporary database.
@@ -372,5 +374,141 @@ func TestOverviewStatsFilteredAndAllTimeDynamicSpan(t *testing.T) {
 	}
 	if qd.Summary.Requests != 1 || qd.Summary.Failures != 1 || len(qd.Accounts) != 1 || qd.Accounts[0].AccountID != "acc_qd" {
 		t.Fatalf("unexpected qoder filtered stats: %+v", qd)
+	}
+}
+
+func TestOverviewSummaryCachePrevSummaryAndUTF8Errors(t *testing.T) {
+	st := openTestStore(t)
+	ctx := t.Context()
+
+	now := time.Now().UTC()
+	cached := int64(300)
+	sampleIn := int64(500)
+	// Previous 1h window row (90 min ago).
+	seedRequest(t, st, RequestLog{
+		ID: "req_prev_1", Status: StatusOK, Protocol: "chat.completions",
+		Provider: "workbuddy", AccountID: "acc_1", RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+		LatencyMs: intp(200), TotalTokens: intp(100), CachedInputTokens: &cached, CacheSampleInputTokens: &sampleIn,
+	})
+	if _, err := st.db.ExecContext(ctx, `UPDATE request_logs SET created_at = ? WHERE id = 'req_prev_1'`, formatTime(now.Add(-90*time.Minute))); err != nil {
+		t.Fatalf("backdate prev: %v", err)
+	}
+
+	// Current 1h window: 1 ok with cache + 2 errors (latest error carries long CJK detail & code 503).
+	seedRequest(t, st, RequestLog{
+		ID: "req_cur_ok", Status: StatusOK, Protocol: "chat.completions",
+		Provider: "workbuddy", AccountID: "acc_1", RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+		LatencyMs: intp(100), TotalTokens: intp(400), CachedInputTokens: &cached, CacheSampleInputTokens: &sampleIn,
+	})
+	seedRequest(t, st, RequestLog{
+		ID: "req_cur_err_old", Status: StatusError, Protocol: "chat.completions",
+		Provider: "workbuddy", AccountID: "acc_1", RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+		ErrorKind: "unavailable", ErrorCode: "999", ErrorMessage: "旧错误消息", LatencyMs: intp(50),
+	})
+	if _, err := st.db.ExecContext(ctx, `UPDATE request_logs SET created_at = ? WHERE id = 'req_cur_err_old'`, formatTime(now.Add(-10*time.Minute))); err != nil {
+		t.Fatalf("backdate old err: %v", err)
+	}
+	longCJK := strings.Repeat("中文错误信息边界测试", 25) // 250 runes > 160 limit
+	seedRequest(t, st, RequestLog{
+		ID: "req_cur_err_new", Status: StatusError, Protocol: "chat.completions",
+		Provider: "workbuddy", AccountID: "acc_1", RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+		ErrorKind: "unavailable", ErrorCode: "503", ErrorMessage: longCJK, LatencyMs: intp(60),
+	})
+
+	res, err := st.OverviewStatsFiltered(ctx, now.Add(-time.Hour), 12, 5*time.Minute, StatsFilter{})
+	if err != nil {
+		t.Fatalf("overview stats: %v", err)
+	}
+	if res.Summary.CachedTokens != 300 || res.Summary.SampleInputTokens != 500 || res.Summary.CacheSamples != 1 {
+		t.Fatalf("unexpected summary cache totals: %+v", res.Summary)
+	}
+	if res.PrevSummary == nil || res.PrevSummary.Requests != 1 || res.PrevSummary.TotalTokens != 100 || res.PrevSummary.CachedTokens != 300 {
+		t.Fatalf("unexpected prev_summary: %+v", res.PrevSummary)
+	}
+	if len(res.Errors) != 1 || res.Errors[0].SampleCode != "503" {
+		t.Fatalf("expected paired latest error code 503, got %+v", res.Errors)
+	}
+	if !utf8.ValidString(res.Errors[0].SampleDetail) || len([]rune(res.Errors[0].SampleDetail)) != 161 {
+		t.Fatalf("expected valid UTF-8 160-rune+ellipsis truncation, valid=%v runes=%d", utf8.ValidString(res.Errors[0].SampleDetail), len([]rune(res.Errors[0].SampleDetail)))
+	}
+	if len(res.ModelAccounts) == 0 || res.ModelAccounts[0].CachedTokens != 300 || res.ModelAccounts[0].SampleInputTokens != 500 || res.ModelAccounts[0].CacheSamples != 1 {
+		t.Fatalf("expected ModelAccounts cache telemetry, got %+v", res.ModelAccounts)
+	}
+}
+
+func TestParseTimeFastMatchesStandardAndExplicitPrevWindow(t *testing.T) {
+	samples := []string{
+		"2026-12-10T04:20:00Z",
+		"2026-12-10T04:20:00.1Z",
+		"2026-12-10T04:20:00.123456Z",
+		"2024-02-29T23:59:59.987654321Z",
+		"2026-12-10T04:20:00+00:00",
+	}
+	for _, s := range samples {
+		if got, want := parseTimeFast(s), parseTime(s); !got.Equal(want) {
+			t.Fatalf("parseTimeFast(%q)=%v, want %v", s, got, want)
+		}
+	}
+	if !parseTimeFast("2025-02-29T00:00:00Z").IsZero() {
+		t.Fatal("invalid non-leap Feb 29 should return zero time")
+	}
+
+	st := openTestStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	todayStart := now.Add(-4 * time.Hour)
+	yestStart := todayStart.Add(-24 * time.Hour)
+
+	// Yesterday morning (within yesterday's matching 4h elapsed window): MUST be included.
+	seedRequest(t, st, RequestLog{ID: "yest_am", Status: StatusOK, Protocol: "chat.completions", RequestedModel: "glm-5.2", MappedModel: "glm-5.2"})
+	// Yesterday evening (outside yesterday's first 4h elapsed window): MUST be excluded.
+	seedRequest(t, st, RequestLog{ID: "yest_pm", Status: StatusOK, Protocol: "chat.completions", RequestedModel: "glm-5.2", MappedModel: "glm-5.2"})
+	_, _ = st.db.ExecContext(ctx, `UPDATE request_logs SET created_at=? WHERE id='yest_am'`, formatTime(yestStart.Add(2*time.Hour)))
+	_, _ = st.db.ExecContext(ctx, `UPDATE request_logs SET created_at=? WHERE id='yest_pm'`, formatTime(yestStart.Add(10*time.Hour)))
+
+	res, err := st.OverviewStatsFilteredWithPrev(ctx, todayStart, 24, 10*time.Minute, StatsFilter{}, yestStart, yestStart.Add(4*time.Hour))
+	if err != nil {
+		t.Fatalf("OverviewStatsFilteredWithPrev: %v", err)
+	}
+	if res.PrevSummary == nil || res.PrevSummary.Requests != 1 {
+		t.Fatalf("expected yesterday matching 4h window to count 1 request, got %+v", res.PrevSummary)
+	}
+}
+
+func TestParseTimeFastBytesFailoverArmorAndOverviewSnapshot(t *testing.T) {
+	for _, s := range []string{"2026-12-10T04:20:00Z", "2026-12-10T04:20:00.123456Z", "2024-02-29T23:59:59.5Z"} {
+		if got, want := parseTimeFastBytes([]byte(s)), parseTime(s); !got.Equal(want) {
+			t.Fatalf("parseTimeFastBytes(%q)=%v, want %v", s, got, want)
+		}
+	}
+
+	st := openTestStore(t)
+	ctx := t.Context()
+	seedRequest(t, st, RequestLog{
+		ID: "snap_wb_ok_failover", Status: StatusOK, Protocol: "chat.completions",
+		Provider: "workbuddy", AccountID: "acc_wb", RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+		AttemptCount: 3, ArmorPreset: "glm-default",
+	})
+	seedRequest(t, st, RequestLog{
+		ID: "snap_wb_err_failover", Status: StatusError, Protocol: "chat.completions",
+		Provider: "workbuddy", AccountID: "acc_wb", RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+		AttemptCount: 2, ErrorKind: "rate_limit", ErrorCode: "429",
+	})
+	seedRequest(t, st, RequestLog{
+		ID: "snap_qd_ok", Status: StatusOK, Protocol: "chat.completions",
+		Provider: "qoder", AccountID: "acc_qd", RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+		AttemptCount: 1,
+	})
+
+	snap, err := st.OverviewSnapshot(ctx, time.Now().UTC().Add(-time.Hour), 12, 5*time.Minute, StatsFilter{Provider: "workbuddy"}, time.Time{}, time.Time{}, 5)
+	if err != nil {
+		t.Fatalf("OverviewSnapshot: %v", err)
+	}
+	s := snap.Stats.Summary
+	if s.Requests != 2 || s.FailoverRequests != 2 || s.FailoverRecovered != 1 || s.ExtraAttempts != 3 || s.ArmorRequests != 1 {
+		t.Fatalf("unexpected failover/armor telemetry: %+v", s)
+	}
+	if len(snap.Recent) != 2 || snap.Recent[0].Provider != "workbuddy" || snap.Recent[1].Provider != "workbuddy" {
+		t.Fatalf("expected provider-filtered recent rows in snapshot, got %+v", snap.Recent)
 	}
 }

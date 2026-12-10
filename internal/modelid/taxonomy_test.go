@@ -45,4 +45,30 @@ func TestAnalyzeCrossPlatformEquivalenceAndHierarchy(t *testing.T) {
 	if got := Analyze("workbuddy", "auto"); got.CategoryID != "routing" || got.RoutableID != "workbuddy/auto" {
 		t.Fatalf("unexpected routing taxonomy: %+v", got)
 	}
+
+	// 4. Third-party wrapper formats (Bedrock dot prefixes, OpenRouter colon tags, Vertex @dates, Fireworks paths).
+	wrapperCases := []struct {
+		raw      string
+		wantCore string
+		wantCat  string
+	}{
+		{"us.anthropic.claude-3-5-sonnet-20241022-v2:0", "claude-sonnet-3.5", "claude"},
+		{"global.anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4.5", "claude"},
+		{"claude-sonnet-4@20250514", "claude-sonnet-4", "claude"},
+		{"deepseek/deepseek-r1:free", "deepseek-r1", "deepseek"},
+		{"accounts/fireworks/models/deepseek-v3-0324", "deepseek-v3", "deepseek"},
+		{"meta-llama/Meta-Llama-3.3-70B-Instruct:free", "llama-3.3-70b-instruct", "llama"},
+		{"mistralai/codestral-2501", "codestral-2501", "mistral"},
+		{"baidu/ernie-4.5-turbo", "ernie-4.5-turbo", "ernie"},
+		{"BAAI/bge-m3", "bge-m3", "specialized"},
+		{"text-embedding-3-large", "text-embedding-3-large", "specialized"},
+		// Binary capacity suffix like 1024 must NOT be mistaken for Oct 24 snapshot date.
+		{"custom-embed-1024", "custom-embed-1024", "specialized"},
+	}
+	for _, tc := range wrapperCases {
+		got := Analyze("openai-compatible", tc.raw)
+		if got.CoreID != tc.wantCore || got.CategoryID != tc.wantCat {
+			t.Fatalf("wrapper %q -> %+v, want core=%q cat=%q", tc.raw, got, tc.wantCore, tc.wantCat)
+		}
+	}
 }

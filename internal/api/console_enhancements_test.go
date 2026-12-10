@@ -348,4 +348,245 @@ func TestOverviewStatsAllToday6hFilterAndModelRoutes(t *testing.T) {
 	if filtW.Code != 200 || !strings.Contains(filtW.Body.String(), `"requests":1`) || !strings.Contains(filtW.Body.String(), `"failures":1`) {
 		t.Fatalf("unexpected provider filter response: %d %s", filtW.Code, filtW.Body.String())
 	}
+
+	// 验证 liveHealth 对鉴权失败离线、局部模型冷却、core_models 及 /v1/models taxonomy 的一致性。
+	a3, err := s.store.CreateAccount(t.Context(), store.Account{
+		Name: "鉴权失效号", Provider: "workbuddy", Region: "cn", AuthType: "oauth", Enabled: true, Weight: 50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.UpsertCredential(t.Context(), store.Credential{AccountID: a3.ID, Format: "workbuddy", Payload: []byte(`{"token":"t3"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	a3Item := s.accountPoolItem(a3)
+	a3Item.Models = []string{"claude-sonnet-4.5"}
+	s.pool.Upsert(a3Item)
+	s.pool.MarkClassified(a3.ID, pool.Classified{Kind: pool.KindAuth, Message: "expired"}, 3)
+
+	hW := loginTestRequest(s, "GET", "/admin/stats?window=24h", "")
+	if hW.Code != 200 {
+		t.Fatalf("stats 24h failed: %d %s", hW.Code, hW.Body.String())
+	}
+	var hPayload struct {
+		Health struct {
+			Ready        int `json:"accounts_ready"`
+			ModelCooling int `json:"accounts_model_cooling"`
+			Offline      int `json:"accounts_offline"`
+			CoreModels   int `json:"core_models"`
+		} `json:"health"`
+		PrevSummary *store.PrevSummaryTotals `json:"prev_summary"`
+	}
+	if err := json.Unmarshal(hW.Body.Bytes(), &hPayload); err != nil {
+		t.Fatal(err)
+	}
+	// a1 就绪，a2 因 claude-sonnet-4.5 局部冷却计入 ready + model_cooling=1，a3 因 KindAuth 计入 offline=1，归并核心模型共 3 个。
+	if hPayload.Health.Ready != 2 || hPayload.Health.ModelCooling != 1 || hPayload.Health.Offline != 1 || hPayload.Health.CoreModels != 3 {
+		t.Fatalf("unexpected aligned liveHealth metrics: %+v", hPayload.Health)
+	}
+	// 无上一周期历史日志时不虚构 prev_summary。
+	if hPayload.PrevSummary != nil {
+		t.Fatalf("expected nil prev_summary when no prior window data, got %+v", hPayload.PrevSummary)
+	}
+
+	modelsW := loginTestRequest(s, "GET", "/v1/models", "")
+	if modelsW.Code != 200 || !strings.Contains(modelsW.Body.String(), `"taxonomy"`) || !strings.Contains(modelsW.Body.String(), `"category_id":"deepseek"`) {
+		t.Fatalf("expected /v1/models to include backend taxonomy metadata: %d %s", modelsW.Code, modelsW.Body.String())
+	}
+}
+
+func TestModelRoutesMultiAliasBestStatePromotionAndPerModelCache(t *testing.T) {
+	s := newTestServerNoAdapter(t)
+	acc, err := s.store.CreateAccount(t.Context(), store.Account{
+		Name: "双别名号", Provider: "workbuddy", Region: "cn", AuthType: "oauth", Enabled: true, Weight: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.UpsertCredential(t.Context(), store.Credential{AccountID: acc.ID, Format: "workbuddy", Payload: []byte(`{"token":"t"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	item := s.accountPoolItem(acc)
+	// Listed cooling alias FIRST, healthy alias SECOND — best-state promotion must report ready!
+	item.Models = []string{"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"}
+	s.pool.Upsert(item)
+	s.pool.MarkClassified(acc.ID, pool.Classified{Kind: pool.KindRateLimit, Model: "deepseek-v4.1-flash-1017", Cooldown: 3 * time.Minute}, 3)
+
+	cached := int64(120)
+	sampleIn := int64(200)
+	if err := s.store.StartRequest(t.Context(), store.RequestLog{
+		ID: "req_cache_mr", APIKeyID: "k1", Protocol: "chat.completions",
+		RequestedModel: "deepseek-v4.1-flash", MappedModel: "deepseek-v4.1-flash",
+		Status: store.StatusStreaming,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.FinishRequest(t.Context(), store.RequestLog{
+		ID: "req_cache_mr", Status: store.StatusOK, AccountID: acc.ID, Provider: "workbuddy",
+		MappedModel: "deepseek-v4.1-flash", CachedInputTokens: &cached, CacheSampleInputTokens: &sampleIn,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := loginTestRequest(s, "GET", "/admin/stats?window=1h", "")
+	if w.Code != 200 {
+		t.Fatalf("stats failed: %d %s", w.Code, w.Body.String())
+	}
+	var payload struct {
+		ModelRoutes []struct {
+			Model             string `json:"model"`
+			AccountsReady     int    `json:"accounts_ready"`
+			AccountsCool      int    `json:"accounts_cooling"`
+			CachedTokens      int64  `json:"cached_input_tokens"`
+			SampleInputTokens int64  `json:"cache_sample_input_tokens"`
+			CacheSamples      int64  `json:"cache_samples"`
+			Matches           []struct {
+				AccountID         string   `json:"account_id"`
+				State             string   `json:"state"`
+				NativeModel       string   `json:"native_model"`
+				NativeAliases     []string `json:"native_aliases"`
+				CachedTokens      int64    `json:"cached_input_tokens"`
+				SampleInputTokens int64    `json:"cache_sample_input_tokens"`
+				CacheSamples      int64    `json:"cache_samples"`
+			} `json:"matches"`
+		} `json:"model_routes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.ModelRoutes) != 1 {
+		t.Fatalf("expected 1 unified model route, got %+v", payload.ModelRoutes)
+	}
+	mr := payload.ModelRoutes[0]
+	if mr.AccountsReady != 1 || mr.AccountsCool != 0 || mr.CachedTokens != 120 || mr.SampleInputTokens != 200 || mr.CacheSamples != 1 {
+		t.Fatalf("unexpected promoted model_route summary: %+v", mr)
+	}
+	m := mr.Matches[0]
+	if m.State != "ready" || m.NativeModel != "deepseek-v4.1-flash" || len(m.NativeAliases) != 2 || m.CachedTokens != 120 {
+		t.Fatalf("expected best-state promotion to ready native deepseek-v4.1-flash, got %+v", m)
+	}
+}
+
+func TestUnifiedOverviewEndpointDiagnosticsAndAuthStatusConsistency(t *testing.T) {
+	s := newTestServerNoAdapter(t)
+
+	// 1. Account with expired OAuth + KindAuth runtime failure (no active cooldown deadline -> status MUST be not_ready!).
+	aAuth, err := s.store.CreateAccount(t.Context(), store.Account{
+		Name: "认证失效号", Provider: "workbuddy", Region: "cn", AuthType: "oauth", Enabled: true, Weight: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.UpsertCredential(t.Context(), store.Credential{
+		AccountID: aAuth.ID, Format: "workbuddy", Payload: []byte(`{"token":"t"}`),
+		AuthType: "oauth", ExpiresAt: time.Now().Add(-15 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	itemAuth := s.accountPoolItem(aAuth)
+	itemAuth.Models = []string{"glm-5.2"}
+	s.pool.Upsert(itemAuth)
+	s.pool.MarkClassified(aAuth.ID, pool.Classified{Kind: pool.KindAuth, Message: "token expired"}, 3)
+
+	// 2. Seed 5 requests in qoder (1 ok failover-rescued + 4 failed -> degraded provider diagnostic & failover_rescued).
+	for i := 0; i < 5; i++ {
+		st := store.StatusError
+		attempts := 1
+		errKind := pool.KindRateLimit
+		armorName := ""
+		if i == 0 {
+			st = store.StatusOK
+			attempts = 2
+			errKind = ""
+			armorName = "glm-default"
+		}
+		reqID := "req_ov_" + string(rune('a'+i))
+		if err := s.store.StartRequest(t.Context(), store.RequestLog{
+			ID: reqID, APIKeyID: "k1", Protocol: "chat.completions",
+			RequestedModel: "glm-5.2", MappedModel: "glm-5.2",
+			Status: store.StatusStreaming, AttemptCount: attempts,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.FinishRequest(t.Context(), store.RequestLog{
+			ID: reqID, Status: st, AccountID: aAuth.ID, Provider: "qoder",
+			MappedModel: "glm-5.2", AttemptCount: attempts, ArmorPreset: armorName,
+			ErrorKind: errKind, ErrorCode: "429",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Verify include_static=1 returns complete unified snapshot.
+	w1 := loginTestRequest(s, "GET", "/admin/overview?window=24h&include_static=1", "")
+	if w1.Code != 200 {
+		t.Fatalf("GET /admin/overview?include_static=1 failed: %d %s", w1.Code, w1.Body.String())
+	}
+	var snap1 struct {
+		Ready    struct{ OK bool `json:"ok"` } `json:"ready"`
+		Version  map[string]any              `json:"version"`
+		Armor    map[string]any              `json:"armor"`
+		KeyArmor map[string]any              `json:"key_armor"`
+		Schedule map[string]any              `json:"schedule"`
+		Recent   []map[string]any            `json:"recent"`
+		Accounts []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Ready  *bool  `json:"ready"`
+		} `json:"accounts"`
+		Stats struct {
+			Summary struct {
+				Requests          int64 `json:"requests"`
+				FailoverRequests  int64 `json:"failover_requests"`
+				FailoverRecovered int64 `json:"failover_recovered"`
+				ArmorRequests     int64 `json:"armor_requests"`
+			} `json:"summary"`
+			Diagnostics []overviewDiagnostic `json:"diagnostics"`
+		} `json:"stats"`
+	}
+	if err := json.Unmarshal(w1.Body.Bytes(), &snap1); err != nil {
+		t.Fatal(err)
+	}
+	if !snap1.Ready.OK || snap1.Version == nil || snap1.Armor == nil || snap1.KeyArmor == nil || snap1.Schedule == nil {
+		t.Fatalf("missing static or ready fields in /admin/overview: %+v", snap1)
+	}
+	if len(snap1.Recent) != 5 || len(snap1.Accounts) != 1 {
+		t.Fatalf("unexpected accounts/recent counts: accounts=%d recent=%d", len(snap1.Accounts), len(snap1.Recent))
+	}
+	if snap1.Accounts[0].Ready == nil || *snap1.Accounts[0].Ready || snap1.Accounts[0].Status != "not_ready" {
+		t.Fatalf("expected KindAuth account status=not_ready & ready=false, got %+v", snap1.Accounts[0])
+	}
+	if snap1.Stats.Summary.Requests != 5 || snap1.Stats.Summary.FailoverRequests != 1 || snap1.Stats.Summary.FailoverRecovered != 1 || snap1.Stats.Summary.ArmorRequests != 1 {
+		t.Fatalf("unexpected overview failover/armor summary: %+v", snap1.Stats.Summary)
+	}
+	var sawAuth, sawDegraded, sawRescued bool
+	for _, d := range snap1.Stats.Diagnostics {
+		if d.Kind == "auth_failed" {
+			sawAuth = true
+		}
+		if d.Kind == "provider_degraded" {
+			sawDegraded = true
+		}
+		if d.Kind == "failover_rescued" {
+			sawRescued = true
+		}
+	}
+	if !sawAuth || !sawDegraded || !sawRescued {
+		t.Fatalf("missing expected backend diagnostics (auth=%v degraded=%v rescued=%v): %+v", sawAuth, sawDegraded, sawRescued, snap1.Stats.Diagnostics)
+	}
+
+	// Verify include_static=0 omits heavy static metadata sections.
+	w0 := loginTestRequest(s, "GET", "/admin/overview?window=24h&include_static=0", "")
+	if w0.Code != 200 {
+		t.Fatalf("GET /admin/overview?include_static=0 failed: %d %s", w0.Code, w0.Body.String())
+	}
+	var raw0 map[string]any
+	if err := json.Unmarshal(w0.Body.Bytes(), &raw0); err != nil {
+		t.Fatal(err)
+	}
+	for _, omitted := range []string{"version", "armor", "key_armor", "schedule"} {
+		if _, exists := raw0[omitted]; exists {
+			t.Fatalf("expected include_static=0 to omit %q, got %+v", omitted, raw0[omitted])
+		}
+	}
 }

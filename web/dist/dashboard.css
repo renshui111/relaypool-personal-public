@@ -104,6 +104,17 @@
 .telemetry-chip small { color:var(--text-faint); font-size:11px; }
 .telemetry-sep { width:1px; height:12px; background:var(--border-strong); }
 
+.ov-diag-strip {
+  display:flex; flex-wrap:wrap; align-items:center; gap:7px;
+}
+.ov-diag-pill {
+  display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
+  font-size:11.5px; font-weight:600;
+  border:1px solid var(--border); background:var(--panel-elevated); color:var(--text-dim);
+}
+.ov-diag-pill.is-critical { border-color:rgba(244,63,94,.42); background:var(--danger-weak); color:var(--danger); }
+.ov-diag-pill.is-warn { border-color:rgba(245,158,11,.42); background:var(--warn-weak); color:var(--warn); }
+
 .telemetry-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-left:auto; }
 .btn-quick-warn {
   background:var(--warn-weak); border-color:rgba(245,158,11,.42); color:var(--warn); font-weight:600;
@@ -218,6 +229,16 @@
 }
 .kpi-foot b { color:var(--text-dim); font-weight:600; font-family:var(--mono); }
 .kpi-foot a { font-size:11px; text-decoration:none; font-weight:500; }
+.kpi-delta {
+  display:inline-flex; align-items:center; padding:1px 6px; border-radius:999px;
+  font-family:var(--mono); font-size:10.5px; font-weight:600;
+  background:var(--surface); border:1px solid var(--border); color:var(--text-dim);
+  white-space:nowrap;
+}
+.kpi-delta.is-good { background:var(--ok-weak); border-color:rgba(16,185,129,.34); color:var(--ok); }
+.kpi-delta.is-bad { background:var(--danger-weak); border-color:rgba(244,63,94,.34); color:var(--danger); }
+.kpi-delta.is-up { background:rgba(56,189,248,.12); border-color:rgba(56,189,248,.34); color:var(--accent-cyan); }
+.kpi-delta.is-down { background:var(--warn-weak); border-color:rgba(245,158,11,.34); color:var(--warn); }
 
 /* 光谱趋势图面板 */
 .trend-panel {

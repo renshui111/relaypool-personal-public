@@ -187,4 +187,59 @@ check('仪表盘圆环弧长、10段LED矩阵与并发块辅助计算准确',()=
   assert.equal(p1.slotBlocks({in_flight:1,max_inflight:4}).filter(b=>b.on).length,1);
   assert.ok(p1.chartView.latestDot && p1.chartView.latestDot.xPct>0);
 });
+check('支持从 summary 读取缓存汇总与上一周期环比趋势',()=>{
+  const prevStats=p1.stats;
+  p1.stats={
+    ...prevStats,
+    summary:{...prevStats.summary,requests:20,successes:19,failures:1,latency_avg_ms:400,latency_samples:19,total_tokens:2000,tokens_reported:20,cached_input_tokens:600,cache_sample_input_tokens:1000,cache_samples:10},
+    prev_summary:{requests:10,successes:8,failures:2,success_pct:80,latency_avg_ms:500,latency_samples:10,total_tokens:1000,tokens_reported:10,cached_input_tokens:300,cache_sample_input_tokens:1000,cache_samples:5},
+  };
+  assert.equal(p1.cacheTotals.read,600);
+  assert.equal(p1.cacheHitRate,60);
+  assert.equal(p1.kpiDeltas.requests.text,'+100% 较上期');
+  assert.equal(p1.kpiDeltas.success.tone,'good');
+  assert.equal(p1.kpiDeltas.latency.tone,'good');
+  assert.equal(p1.kpiDeltas.cache.text,'+30.0 pt');
+  p1.stats=prevStats;
+});
+
+const overviewCalls=[];
+scope.RP.overview=async(params)=>{
+  overviewCalls.push(params);
+  return {
+    ready:{ok:true},
+    accounts:[{id:'acc_1',name:'测试号',provider:'workbuddy',region:'cn',enabled:true,has_credential:true,models:['glm-5.2']}],
+    recent:[{id:'req_ov1',status:'ok',mapped_model:'glm-5.2',provider:'workbuddy',account_id:'acc_1',created_at:new Date().toISOString()}],
+    version:{version:'v-unified'},
+    armor:{enabled:true,default:'glm',families:['glm'],count:1},
+    key_armor:{enabled:true},
+    schedule:{enabled:true,hours:[9],timezone:'Asia/Shanghai',utc_offset:'+08:00'},
+    stats:{
+      window:'24h',
+      summary:{requests:4,successes:3,failures:1,failover_requests:1,failover_recovered:1,extra_attempts:1,armor_requests:2},
+      series:[{start:new Date().toISOString(),requests:4,successes:3,failures:1}],
+      accounts:[{account_id:'acc_1',requests:4,successes:3,failures:1}],
+      providers:[{provider:'workbuddy',requests:4,successes:3,failures:1,success_pct:75}],
+      models:[],model_accounts:[],
+      errors:[{kind:'rate_limit',count:1,share:100}],
+      diagnostics:[
+        {severity:'warn',kind:'provider_degraded',title:'渠道 workbuddy 成功率偏低',detail:'测试详情',provider:'workbuddy'},
+        {severity:'ok',kind:'failover_rescued',title:'换号自愈 1 次',detail:'明细'},
+      ],
+    },
+  };
+};
+const vmUnified=create();
+await vmUnified.reload(false);
+await vmUnified.reload(true);
+check('聚合接口首次携带静态信息而自动轮询跳过静态信息并映射诊断指标',()=>{
+  assert.equal(overviewCalls.length,2);
+  assert.equal(overviewCalls[0].include_static,1);
+  assert.equal(overviewCalls[1].include_static,0);
+  assert.equal(vmUnified.failoverSummary.recovered,1);
+  assert.equal(vmUnified.failoverSummary.armor,2);
+  assert.equal(vmUnified.backendDiagnostics.length,2);
+  assert.equal(vmUnified.alertDiagnostics.length,1);
+  assert.equal(vmUnified.alertDiagnostics[0].kind,'provider_degraded');
+});
 console.log(JSON.stringify({passed:true,checks:checked,real_upstream_called:false}));

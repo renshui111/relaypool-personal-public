@@ -99,13 +99,32 @@
   const hostingSuffixes = [
     "-volc", "-volcano", "-ark", "-maas", "-bailian", "-aliyun",
     "-huawei", "-codearts", "-officeace", "-siliconflow",
-    "-latest", "-official", "-free",
+    "-bedrock", "-vertex", "-azure", "-groq", "-together", "-fireworks",
+    "-openrouter", "-novita", "-deepinfra", "-nebius", "-cerebras", "-sambanova",
+    "-latest", "-official", "-free", "-online", "-nitro",
   ];
+  const cloudRegionPrefixes = ["us.", "eu.", "ap.", "global."];
+  const cloudVendorPrefixes = ["anthropic.", "meta.", "mistral.", "deepseek.", "amazon.", "openai.", "google.", "cohere.", "ai21."];
+  const colonTagSuffixes = ["-v1:0", "-v2:0", "-v3:0", ":free", ":thinking", ":latest", ":exacto", ":nitro", ":online", ":extended", ":floor", ":beta", ":0"];
   function validDateDigits(y, m, d) {
     const yy = Number(y), mm = Number(m), dd = Number(d);
     if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return false;
     const dt = new Date(Date.UTC(yy, mm - 1, dd));
     return dt.getUTCFullYear() === yy && dt.getUTCMonth() === mm - 1 && dt.getUTCDate() === dd;
+  }
+  function stripPlatformWrappers(s) {
+    s = String(s || "").trim().toLowerCase();
+    for (const p of cloudRegionPrefixes) { if (s.startsWith(p) && s.length > p.length + 2) { s = s.slice(p.length); break; } }
+    for (const p of cloudVendorPrefixes) { if (s.startsWith(p) && s.length > p.length + 2) { s = s.slice(p.length); break; } }
+    for (const suf of colonTagSuffixes) { if (s.endsWith(suf) && s.length > suf.length + 2) { s = s.slice(0, -suf.length); break; } }
+    const at = s.lastIndexOf("@");
+    if (at > 2) {
+      const tag = s.slice(at + 1);
+      if (tag === "latest" || (/^\d{8}$/.test(tag) && validDateDigits(tag.slice(0, 4), tag.slice(4, 6), tag.slice(6, 8))) || (/^\d{4}-\d{2}-\d{2}$/.test(tag) && validDateDigits(tag.slice(0, 4), tag.slice(5, 7), tag.slice(8, 10)))) {
+        s = s.slice(0, at);
+      }
+    }
+    return s;
   }
   function stripOneAlias(s) {
     for (const suf of hostingSuffixes) {
@@ -123,7 +142,7 @@
       const last = parts[n - 1], base = parts.slice(0, -1).join("-");
       if (base.length >= 3 && /^\d+$/.test(last)) {
         if (last.length === 8 && validDateDigits(last.slice(0, 4), last.slice(4, 6), last.slice(6, 8))) return base;
-        if (last.length === 4 && base.length >= 4 && validDateDigits(2024, last.slice(0, 2), last.slice(2, 4))) return base;
+        if (last.length === 4 && base.length >= 4 && !["0128", "0256", "0512", "1024"].includes(last) && validDateDigits(2024, last.slice(0, 2), last.slice(2, 4))) return base;
       }
     }
     return s;
@@ -132,6 +151,7 @@
     deepseek: "DeepSeek", glm: "GLM", gpt: "GPT", kimi: "Kimi", qwen: "Qwen",
     hunyuan: "混元", minimax: "MiniMax", mimo: "MiMo", claude: "Claude",
     gemini: "Gemini", doubao: "Doubao", grok: "Grok", step: "Step", kling: "可灵", codex: "Codex", qwq: "QwQ",
+    llama: "Llama", mistral: "Mistral", mixtral: "Mixtral", codestral: "Codestral", ernie: "ERNIE", spark: "Spark", internlm: "InternLM", nova: "Nova", bge: "BGE",
   };
   function formatCoreDisplayName(core) {
     let parts = core.split("-");
@@ -154,6 +174,7 @@
   function classifyCore(core) {
     if (core.includes("video") || /^(kling|sora|veo|hailuo)-/.test(core)) return { id: "media", label: "图像与视频", order: 80, sub: "视频生成" };
     if (core.includes("image") || /^(dall-e|imagen-|flux-)/.test(core)) return { id: "media", label: "图像与视频", order: 80, sub: "图像生成与编辑" };
+    if (core.includes("embedding") || core.includes("embed") || core.includes("rerank") || /^(bge-|whisper|tts-)/.test(core)) return { id: "specialized", label: "向量与语音", order: 82, sub: "Embedding / Rerank / 语音" };
     if (core.startsWith("claude")) {
       const sub = core.includes("4.5") || core.includes("4.6") ? "Claude 4.5+ 系列" : core.includes("-4") ? "Claude 4 系列" : (core.includes("3.7") || core.includes("3.5")) ? "Claude 3.7 / 3.5 系列" : "Claude 系列";
       return { id: "claude", label: "Claude", order: 10, sub };
@@ -186,25 +207,42 @@
       const sub = core.startsWith("hunyuan-4") ? "混元 4 系列 (HY4)" : (core.startsWith("hunyuan-2") || core.includes("thinking")) ? "混元 2 / 深度思考" : "混元通用对话";
       return { id: "hunyuan", label: "腾讯混元", order: 24, sub };
     }
+    if (/^(llama|meta-llama)/.test(core)) {
+      const sub = core.startsWith("llama-4") ? "Llama 4 系列" : core.startsWith("llama-3") ? "Llama 3 系列" : "Llama 系列";
+      return { id: "llama", label: "Llama · Meta", order: 25, sub };
+    }
     if (/^(minimax|abab)/.test(core)) {
       const sub = core.startsWith("minimax-m4") ? "MiniMax M4 系列" : core.startsWith("minimax-m3") ? "MiniMax M3 系列" : core.startsWith("minimax-m2") ? "MiniMax M2 系列" : "MiniMax 系列";
       return { id: "minimax", label: "MiniMax", order: 26, sub };
     }
+    if (/^(mistral|mixtral|codestral|pixtral|ministral|devstral|magistral)/.test(core)) return { id: "mistral", label: "Mistral", order: 27, sub: "Mistral 系列" };
     if (core.startsWith("doubao")) return { id: "doubao", label: "豆包", order: 28, sub: "豆包大模型" };
     if (core.startsWith("grok")) return { id: "grok", label: "Grok", order: 30, sub: "Grok 系列" };
     if (core.startsWith("mimo")) return { id: "mimo", label: "小米 MiMo", order: 32, sub: "MiMo 系列" };
     if (core.startsWith("step")) return { id: "step", label: "阶跃星辰", order: 34, sub: "Step 系列" };
+    if (core.startsWith("ernie")) return { id: "ernie", label: "文心 · 百度", order: 36, sub: "ERNIE 文心系列" };
+    if (/^(spark|sparkdesk)/.test(core)) return { id: "spark", label: "星火 · 讯飞", order: 38, sub: "Spark 星火系列" };
+    if (core.startsWith("internlm")) return { id: "internlm", label: "书生 · InternLM", order: 40, sub: "InternLM 系列" };
+    if (/^(command-r|command-a)/.test(core)) return { id: "cohere", label: "Cohere", order: 42, sub: "Command 系列" };
+    if (core.startsWith("nova-")) return { id: "nova", label: "Amazon Nova", order: 44, sub: "Nova 系列" };
     return { id: "other", label: "其他模型", order: 70, sub: "通用模型" };
   }
   function analyzeModel(provider, raw) {
-    const canon = canonicalModel(raw);
-    if (!canon) return { core_id: "", display_name: "", category_id: "other", category_label: "其他模型", category_order: 70, subcategory: "通用模型", routable_id: "" };
-    const slash = canon.lastIndexOf("/");
-    const bare = slash > 0 ? canonicalModel(canon.slice(slash + 1)) : canon;
-    let routable = canon;
+    const cleaned = String(raw || "").trim();
+    if (!cleaned) return { core_id: "", display_name: "", category_id: "other", category_label: "其他模型", category_order: 70, subcategory: "通用模型", routable_id: "" };
+    const routable = canonicalModel(cleaned);
+    let rawBare = cleaned.toLowerCase();
+    if (rawBare.startsWith("[")) {
+      const end = rawBare.indexOf("]");
+      if (end > 0 && end < rawBare.length - 1) rawBare = rawBare.slice(end + 1).trim();
+    }
+    const slash = rawBare.lastIndexOf("/");
+    if (slash >= 0 && slash < rawBare.length - 1) rawBare = rawBare.slice(slash + 1).trim();
+    const bare = canonicalModel(stripPlatformWrappers(rawBare));
+    let routeID = routable;
     if (routingMeta[bare]) {
-      if (!routable.includes("/") && bare !== "space-bunny" && provider) routable = provider + "/" + bare;
-      return { core_id: bare, display_name: routingMeta[bare].name, category_id: "routing", category_label: "智能路由档位", category_order: 90, subcategory: routingMeta[bare].sub, routable_id: routable };
+      if (!routeID.includes("/") && bare !== "space-bunny" && provider) routeID = provider + "/" + bare;
+      return { core_id: bare, display_name: routingMeta[bare].name, category_id: "routing", category_label: "智能路由档位", category_order: 90, subcategory: routingMeta[bare].sub, routable_id: routeID };
     }
     let core = bare;
     if (core === "hy4std" || core === "hy4-std") core = "hunyuan-4-std";
@@ -213,6 +251,7 @@
     else if (core.startsWith("hy4-")) core = "hunyuan-4-" + core.slice(4);
     else if (core.startsWith("hy4") && core.length > 3) core = "hunyuan-4-" + core.slice(3);
     core = core.replace(/^claude-(4|3)-(sonnet|opus|haiku)/, "claude-$2-$1");
+    if (core.startsWith("meta-llama-") && core.length > 13) core = core.slice(5);
     for (;;) {
       const next = stripOneAlias(core);
       if (!next || next === core) break;
@@ -227,7 +266,7 @@
       category_label: cat.label,
       category_order: cat.order,
       subcategory: cat.sub,
-      routable_id: routable,
+      routable_id: routeID,
     };
   }
 
@@ -413,15 +452,82 @@
           return this.accountActivity.some(row => number(row.requests) === 0) && this.accountActivity.some(row => number(row.requests) > 0);
         },
         get cacheTotals() {
+          const s = this.stats?.summary;
           const rows = this.stats?.accounts || [];
+          if (s && Number.isFinite(Number(s.cache_samples)) && (Number(s.cache_samples) > 0 || !rows.some(r => number(r.cache_samples) > 0))) {
+            return {
+              read: number(s.cached_input_tokens),
+              input: number(s.cache_sample_input_tokens),
+              samples: number(s.cache_samples),
+            };
+          }
           return rows.reduce((total, row) => ({
-            read: total.read + row.cached_tokens,
-            input: total.input + row.sample_input_tokens,
-            samples: total.samples + row.cache_samples,
+            read: total.read + number(row.cached_tokens),
+            input: total.input + number(row.sample_input_tokens),
+            samples: total.samples + number(row.cache_samples),
           }), { read: 0, input: 0, samples: 0 });
         },
         get cacheHitRate() {
           return this.cacheTotals.input > 0 ? this.cacheTotals.read / this.cacheTotals.input * 100 : null;
+        },
+        get prevSummary() { return this.stats?.prev_summary || null; },
+        get failoverSummary() {
+          const s = this.summary;
+          return {
+            total: number(s.failover_requests),
+            recovered: number(s.failover_recovered),
+            extra: number(s.extra_attempts),
+            armor: number(s.armor_requests),
+          };
+        },
+        get backendDiagnostics() {
+          return Array.isArray(this.stats?.diagnostics) ? this.stats.diagnostics : [];
+        },
+        get alertDiagnostics() {
+          const kinds = new Set(["provider_degraded", "model_degraded", "credential_expiring", "concurrency_saturated"]);
+          return this.backendDiagnostics.filter(d => (d.severity === "critical" || d.severity === "warn") && kinds.has(d.kind));
+        },
+        get kpiDeltas() {
+          const prev = this.prevSummary;
+          if (!prev || !this.stats || !(number(prev.requests) > 0)) return {};
+          const out = {};
+          const pctDelta = (cur, p, unit = "较上期", invert = false) => {
+            if (!(p > 0)) return null;
+            const pct = (cur - p) / p * 100;
+            if (!Number.isFinite(pct)) return null;
+            const rounded = Math.round(pct);
+            const sign = rounded > 0 ? "+" : "";
+            let tone = "flat";
+            if (invert) tone = rounded <= -3 ? "good" : rounded >= 3 ? "bad" : "flat";
+            else if (Math.abs(rounded) >= 1) tone = rounded > 0 ? "up" : "down";
+            return { text: sign + rounded + "% " + unit, tone };
+          };
+          out.requests = pctDelta(number(this.summary.requests), number(prev.requests));
+          const prevCompleted = number(prev.successes) + number(prev.failures);
+          if (this.successRate !== null && prevCompleted > 0) {
+            const diff = this.successRate - number(prev.success_pct);
+            const sign = diff > 0.05 ? "+" : "";
+            out.success = {
+              text: sign + diff.toFixed(1) + " pt",
+              tone: diff >= 0.2 ? "good" : diff <= -0.2 ? "bad" : "flat",
+            };
+          }
+          if (number(this.summary.latency_samples) > 0 && number(prev.latency_samples) > 0) {
+            out.latency = pctDelta(number(this.summary.latency_avg_ms), number(prev.latency_avg_ms), "均耗", true);
+          }
+          if (number(this.summary.tokens_reported) > 0 && number(prev.tokens_reported) > 0) {
+            out.tokens = pctDelta(number(this.summary.total_tokens), number(prev.total_tokens));
+          }
+          if (this.cacheHitRate !== null && number(prev.cache_sample_input_tokens) > 0) {
+            const prevRate = number(prev.cached_input_tokens) / number(prev.cache_sample_input_tokens) * 100;
+            const diff = this.cacheHitRate - prevRate;
+            const sign = diff > 0.05 ? "+" : "";
+            out.cache = {
+              text: sign + diff.toFixed(1) + " pt",
+              tone: diff >= 1 ? "good" : diff <= -1 ? "bad" : "flat",
+            };
+          }
+          return out;
         },
         requestAccount(r) {
           return this.accounts.find(a => a.id === r.account_id)?.name || r.account_id || "未记录账号";
@@ -1059,6 +1165,46 @@
           this.loading = !this.lastUpdated;
           this.error = "";
           try {
+            const rawScope = this.filterScope || "";
+            const filter = rawScope.startsWith("p:")
+              ? { provider: rawScope.slice(2), account_id: "" }
+              : rawScope.startsWith("a:")
+                ? { provider: "", account_id: rawScope.slice(2) }
+                : { provider: "", account_id: "" };
+            if (typeof RP.overview === "function") {
+              const hasAllStatic = this.version !== null && this.armor !== null && this.keyArmor !== null && this.schedule !== null && !this.failedSections.length;
+              const includeStatic = auto && hasAllStatic ? 0 : 1;
+              try {
+                const snap = await RP.overview({
+                  window: this.window,
+                  provider: filter.provider,
+                  account_id: filter.account_id,
+                  include_static: includeStatic,
+                  recent_limit: 8,
+                });
+                this.sectionErrors = {};
+                this.statsError = "";
+                if (snap.ready !== undefined) this.ready = snap.ready;
+                if (Array.isArray(snap.accounts)) this.accounts = snap.accounts;
+                if (Array.isArray(snap.recent)) this.recent = snap.recent;
+                if (snap.stats) {
+                  this.stats = snap.stats;
+                  this.chartIndex = null;
+                  this.cursorPct = null;
+                  this.chartPinned = false;
+                }
+                if (snap.version !== undefined) this.version = snap.version;
+                if (snap.armor !== undefined) this.armor = snap.armor;
+                if (snap.key_armor !== undefined) this.keyArmor = snap.key_armor;
+                if (snap.schedule !== undefined) this.schedule = snap.schedule;
+                this.lastUpdated = new Date().toISOString();
+                return;
+              } catch (e) {
+                this.error = e?.message || "概览同步失败";
+                return;
+              }
+            }
+
             const allJobs = [
               ["version", () => RP.version(), true],
               ["ready", () => RP.readyz(), false],

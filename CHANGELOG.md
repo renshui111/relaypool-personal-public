@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2026-12-10 · 概览后端引擎重构、原子快照与异常诊断（2026.12.10.1）
+
+- **统一原子聚合接口 `GET /admin/overview`**：新增 [overview_handler.go](internal/api/overview_handler.go)，支持 `include_static=1|0` 控制是否附带静态配置，将概览页 8 个初始化请求与 4 个轮询请求统一收口为 1 次请求；在 [handlers.go](internal/api/handlers.go) 抽离 `buildAccountViews` 复用单次号池快照消除逐账号锁，并修复 `applyLiveRuntime` 中 `KindAuth` / `KindNotReady` 在冷却过期后仍返回 `status: "ready"` 的状态不一致问题。
+- **单遍流式统计、同事务快照与换号破甲遥测**：在 [migrations.go](internal/store/migrations.go) 新增 `016_stats_composite_indexes.sql` 复合索引；在 [stats.go](internal/store/stats.go) 实现单遍流式扫描 `scanOverviewWindow`、`parseTimeFast` 与符号驻留，新增 `OverviewSnapshot` 在单个只读事务内同时输出统计、同比与过滤后的 `recent` 流水（`window=today` 对齐昨日同刻耗时）；新增全局/逐模型输入缓存遥测、换号与破甲计数器（`failover_requests`、`failover_recovered`、`extra_attempts`、`armor_requests`），并修复 `errorStats` 的 UTF-8 rune 安全截断及错误码与错误消息配对。
+- **自动异常诊断与路由状态归并**：在 [stats_handlers.go](internal/api/stats_handlers.go) 与 [overview_handler.go](internal/api/overview_handler.go) 实现结构化异常诊断 `buildOverviewDiagnostics`（凭证缺失、鉴权失效、OAuth 过期/临期、账号/模型冷却、并发打满、空模型目录、渠道/模型成功率劣化及换号兜底提示），修正多别名同账号节点就绪状态归并，补齐 `accounts_model_cooling` 与 `core_models`。
+- **跨平台模型分类归并扩展**：扩展 [internal/modelid/taxonomy.go](internal/modelid/taxonomy.go) 剥离 Bedrock、Vertex、OpenRouter、Ollama、Fireworks 等包装前后缀并新增 Llama、Mistral、文心、讯飞星火、书生、Cohere、Amazon Nova 及向量/重排/语音家族，同时在 `GET /v1/models` 输出标准 `taxonomy` 元数据。
+
 ## 2026-12-10 · 控制台全站 AI 科技双主题重构与全页体验升级
 
 - **双主题与跨平台模型分类归并**：控制台支持深空暗色、冰川浅色与跟随系统三态切换；后端新增 [internal/modelid/taxonomy.go](internal/modelid/taxonomy.go) 与统一目录分类元数据，并在 [internal/store/stats.go](internal/store/stats.go) 及 `/admin/stats` 扩展 `all` 全部时间窗口、模型汇总、通道诊断与跨平台归并视图。

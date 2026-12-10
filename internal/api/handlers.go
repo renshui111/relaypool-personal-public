@@ -108,21 +108,26 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to list accounts")
 		return
 	}
-	// The POOL is the live source for runtime health. The database copy is
-	// written asynchronously to keep writes off the request path, so reading it
-	// here would show a stale cooldown and last_error for a few seconds after
-	// they changed. Merging the live values makes the console reflect reality
-	// immediately.
+	writeJSON(w, http.StatusOK, map[string]any{"data": s.buildAccountViews(accounts, s.pool.Items())})
+}
+
+func (s *Server) buildAccountViews(accounts []store.Account, poolItems []pool.Item) []map[string]any {
+	byID := make(map[string]pool.Item, len(poolItems))
+	for _, item := range poolItems {
+		byID[item.ID] = item
+	}
+	// The POOL is the live source for runtime health. Merging a single snapshot
+	// avoids stale cooldowns and eliminates N per-account pool locks.
 	out := make([]map[string]any, 0, len(accounts))
 	for _, account := range accounts {
 		view := accountView(account)
 		view["quota_supported"] = s.quotaSupported(account.Provider)
-		if item, ok := s.pool.ByID(account.ID); ok {
+		if item, ok := byID[account.ID]; ok {
 			applyLiveRuntime(view, item)
 		}
 		out = append(out, view)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	return out
 }
 
 // applyLiveRuntime overlays the pool's live runtime state onto an account view.
@@ -139,8 +144,9 @@ func applyLiveRuntime(view map[string]any, item pool.Item) {
 	if item.Ready != nil {
 		view["ready"] = *item.Ready
 	}
+	authBroken := item.LastKind == pool.KindAuth || item.LastKind == pool.KindNotReady
 	// 认证失败只影响展示与既有冷却；不设置永久不可调度，保留自动刷新与重试机会。
-	if item.LastKind == pool.KindAuth || item.LastKind == pool.KindNotReady {
+	if authBroken {
 		view["ready"] = false
 	}
 
@@ -150,14 +156,23 @@ func applyLiveRuntime(view map[string]any, item pool.Item) {
 		view["cooldown_until"] = deadline
 		view["status"] = "cooldown"
 		view["retry_after_seconds"] = int(deadline.Sub(now).Seconds())
-	} else if _, present := view["cooldown_until"]; present {
-		// The cooldown expired, so the stored value must not be reported: a
-		// stale deadline in the console is worse than no deadline.
-		delete(view, "cooldown_until")
-		view["status"] = "ready"
-	}
-	if !deadline.After(now) && item.Ready != nil && *item.Ready {
-		view["status"] = "ready"
+	} else {
+		if _, present := view["cooldown_until"]; present {
+			// The cooldown expired, so the stored value must not be reported: a
+			// stale deadline in the console is worse than no deadline.
+			delete(view, "cooldown_until")
+		}
+		if authBroken {
+			view["status"] = "not_ready"
+		} else if item.Ready != nil {
+			if *item.Ready {
+				view["status"] = "ready"
+			} else {
+				view["status"] = "not_ready"
+			}
+		} else if _, present := view["status"]; present && view["status"] == "cooldown" {
+			view["status"] = "ready"
+		}
 	}
 
 	// Model-scoped cooldowns explain a single model failing while the account

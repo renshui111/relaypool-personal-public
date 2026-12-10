@@ -282,4 +282,8 @@ DELETE FROM settings WHERE key LIKE 'commerce_%' OR key LIKE 'payment_%' OR key 
 ALTER TABLE request_logs ADD COLUMN cached_input_tokens INTEGER;
 ALTER TABLE request_logs ADD COLUMN cache_sample_input_tokens INTEGER;
 `},
+	{filename: "016_stats_composite_indexes.sql", sql: `
+CREATE INDEX IF NOT EXISTS request_logs_provider_created ON request_logs(provider, created_at DESC);
+CREATE INDEX IF NOT EXISTS request_logs_account_created ON request_logs(account_id, created_at DESC);
+`},
 }

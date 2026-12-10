@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/relaypool/relaypool/internal/modelid"
 	"github.com/relaypool/relaypool/internal/pool"
 	"github.com/relaypool/relaypool/internal/store"
 )
@@ -77,7 +78,14 @@ func (s *Server) unifiedModelCatalog(p store.KeyPermissions) []map[string]any {
 		if len(channels) == 1 {
 			owner = channels[0]
 		}
-		data = append(data, map[string]any{"id": id, "object": "model", "owned_by": owner, "providers": channels, "variants": variants})
+		data = append(data, map[string]any{
+			"id":        id,
+			"object":    "model",
+			"owned_by":  owner,
+			"providers": channels,
+			"variants":  variants,
+			"taxonomy":  modelid.Analyze(owner, id),
+		})
 	}
 	return data
 }

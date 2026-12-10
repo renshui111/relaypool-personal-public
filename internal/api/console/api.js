@@ -247,7 +247,7 @@
     keyPermissions: () => request("GET", "/v1/key/permissions"),
     deleteKey: (id) => request("DELETE", "/admin/keys/" + encodeURIComponent(id)),
 
-    // ---- 统计 ----
+    // ---- 统计与概览 ----
     // One call returns every aggregate the overview needs, so the cards and the
     // chart can never disagree about the same window.
     stats: (window, filter) => {
@@ -256,6 +256,16 @@
       if (filter && filter.provider) q.push("provider=" + encodeURIComponent(filter.provider));
       if (filter && filter.account_id) q.push("account_id=" + encodeURIComponent(filter.account_id));
       return request("GET", "/admin/stats" + (q.length ? "?" + q.join("&") : ""));
+    },
+    overview: (params) => {
+      const p = params || {};
+      const q = [];
+      if (p.window) q.push("window=" + encodeURIComponent(p.window));
+      if (p.provider) q.push("provider=" + encodeURIComponent(p.provider));
+      if (p.account_id) q.push("account_id=" + encodeURIComponent(p.account_id));
+      if (p.include_static !== undefined && p.include_static !== null) q.push("include_static=" + encodeURIComponent(String(p.include_static)));
+      if (p.recent_limit) q.push("recent_limit=" + encodeURIComponent(String(p.recent_limit)));
+      return request("GET", "/admin/overview" + (q.length ? "?" + q.join("&") : ""));
     },
 
     // ---- 日志 ----

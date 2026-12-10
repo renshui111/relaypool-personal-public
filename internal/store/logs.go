@@ -219,8 +219,16 @@ type RequestLogFilter struct {
 	Offset    int
 }
 
+type logQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 // ListRequests returns request rows newest first.
 func (s *Store) ListRequests(ctx context.Context, f RequestLogFilter) ([]RequestLog, error) {
+	return listRequests(ctx, s.db, f)
+}
+
+func listRequests(ctx context.Context, db logQuerier, f RequestLogFilter) ([]RequestLog, error) {
 	limit := f.Limit
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -272,7 +280,7 @@ func (s *Store) ListRequests(ctx context.Context, f RequestLogFilter) ([]Request
 	}
 	args = append(args, limit, offset)
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := db.QueryContext(ctx, `
 SELECT id, created_at, finished_at, status, stream, protocol, requested_model, mapped_model,
        COALESCE(account_id,''), provider, routing, COALESCE(api_key_id,''),
        prompt_tokens, completion_tokens, total_tokens, credits,

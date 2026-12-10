@@ -517,6 +517,7 @@ func (s *Server) routes() {
 	// Aggregated overview statistics: requests, success rate, latency
 	// percentiles, token usage, per-model and per-provider breakdowns.
 	s.mux.Handle("GET /admin/stats", s.auth(http.HandlerFunc(s.handleStats)))
+	s.mux.Handle("GET /admin/overview", s.auth(http.HandlerFunc(s.handleOverview)))
 
 	// The bundled console. Unauthenticated on purpose: it is a static shell
 	// that collects the key in-browser; every admin call it makes is still

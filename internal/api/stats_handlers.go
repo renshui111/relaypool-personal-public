@@ -39,36 +39,40 @@ var statsWindowOrder = []string{"1h", "6h", "today", "24h", "7d", "30d", "all"}
 // defaultStatsWindow is used when the request omits one.
 const defaultStatsWindow = "24h"
 
-// handleStats reports the aggregated overview numbers.
-//
-// Everything the overview page needs arrives in one response so the cards and
-// their chart cannot disagree: computing them from separate requests would let
-// a request land between two of them and produce a total that does not match
-// the series it is drawn next to.
-func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	key := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("window")))
+type resolvedStatsQuery struct {
+	key       string
+	specLabel string
+	since     time.Time
+	prevSince time.Time
+	prevUntil time.Time
+	buckets   int
+	bucketDur time.Duration
+	filter    store.StatsFilter
+}
+
+func resolveStatsQuery(r *http.Request) (resolvedStatsQuery, string) {
+	q := r.URL.Query()
+	key := strings.ToLower(strings.TrimSpace(q.Get("window")))
 	if key == "" {
 		key = defaultStatsWindow
 	}
 	spec, ok := statsWindows[key]
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_request",
-			"window must be one of 1h, 6h, today, 24h, 7d, 30d, all")
-		return
+		return resolvedStatsQuery{}, "window must be one of 1h, 6h, today, 24h, 7d, 30d, all"
 	}
 
 	// Allow the caller to shrink the bucket count for a small screen, but keep
 	// it inside a range that still produces a meaningful chart.
 	buckets := spec.Buckets
 	customBuckets := false
-	if raw := strings.TrimSpace(r.URL.Query().Get("buckets")); raw != "" {
+	if raw := strings.TrimSpace(q.Get("buckets")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n >= 4 && n <= 240 {
 			buckets = n
 			customBuckets = true
 		}
 	}
 
-	var since time.Time
+	var since, prevSince, prevUntil time.Time
 	var bucketDur time.Duration
 	nowUTC := time.Now().UTC()
 	switch key {
@@ -77,6 +81,11 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		startLocal := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, nowLocal.Location())
 		since = startLocal.UTC()
 		span := nowUTC.Sub(since)
+		if span > 0 {
+			prevStartLocal := startLocal.AddDate(0, 0, -1)
+			prevSince = prevStartLocal.UTC()
+			prevUntil = prevSince.Add(span)
+		}
 		if span < time.Minute {
 			span = time.Minute
 		}
@@ -107,35 +116,22 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := store.StatsFilter{
-		Provider:  strings.TrimSpace(r.URL.Query().Get("provider")),
-		AccountID: strings.TrimSpace(r.URL.Query().Get("account_id")),
+		Provider:  strings.TrimSpace(q.Get("provider")),
+		AccountID: strings.TrimSpace(q.Get("account_id")),
 	}
-	stats, err := s.store.OverviewStatsFiltered(r.Context(), since, buckets, bucketDur, filter)
-	if err != nil {
-		log.Printf("admin: stats: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to compute statistics")
-		return
-	}
-	stats.Window = key
+	return resolvedStatsQuery{
+		key:       key,
+		specLabel: spec.Label,
+		since:     since,
+		prevSince: prevSince,
+		prevUntil: prevUntil,
+		buckets:   buckets,
+		bucketDur: bucketDur,
+		filter:    filter,
+	}, ""
+}
 
-	// The stored aggregate cannot know how many accounts exist NOW: the log only
-	// records account IDs that appeared in some request, so a DELETED account
-	// keeps inflating the count forever (a live deployment reported 8 while 3
-	// existed). The pool is the authoritative tally, so it overrides. The
-	// "unattributed" bucket is not a channel and has no accounts of its own.
-	liveAccounts := map[string]int64{}
-	for _, item := range s.pool.Items() {
-		liveAccounts[item.Provider]++
-	}
-	for i := range stats.Provider {
-		if stats.Provider[i].Provider == store.UnattributedProvider {
-			stats.Provider[i].Accounts = 0
-			continue
-		}
-		stats.Provider[i].Accounts = liveAccounts[stats.Provider[i].Provider]
-	}
-
-	// Deterministic order for a stable UI.
+func orderedStatsWindows() []map[string]any {
 	ordered := make([]map[string]any, 0, len(statsWindowOrder))
 	for _, name := range statsWindowOrder {
 		wSpec := statsWindows[name]
@@ -147,17 +143,47 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 			"key": name, "label": wSpec.Label, "bucket": bucketStr,
 		})
 	}
+	return ordered
+}
 
-	modelRoutes := s.buildModelRoutes(r.Context(), stats, filter)
+func (s *Server) buildStatsPayload(
+	req resolvedStatsQuery,
+	stats *store.Stats,
+	poolItems []pool.Item,
+	strategy string,
+	accountMeta map[string]store.Account,
+	hasCredentialKnown bool,
+) map[string]any {
+	stats.Window = req.key
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"window":       key,
-		"window_label": spec.Label,
-		"filter":       filter,
+	// The stored aggregate cannot know how many accounts exist NOW: the log only
+	// records account IDs that appeared in some request, so a DELETED account
+	// keeps inflating the count forever (a live deployment reported 8 while 3
+	// existed). The pool is the authoritative tally, so it overrides. The
+	// "unattributed" bucket is not a channel and has no accounts of its own.
+	liveAccounts := map[string]int64{}
+	for _, item := range poolItems {
+		liveAccounts[item.Provider]++
+	}
+	for i := range stats.Provider {
+		if stats.Provider[i].Provider == store.UnattributedProvider {
+			stats.Provider[i].Accounts = 0
+			continue
+		}
+		stats.Provider[i].Accounts = liveAccounts[stats.Provider[i].Provider]
+	}
+
+	modelRoutes := s.buildModelRoutes(stats, req.filter, poolItems, strategy, accountMeta, hasCredentialKnown)
+	diagnostics := buildOverviewDiagnostics(req.filter, stats, modelRoutes, poolItems, accountMeta, hasCredentialKnown)
+
+	payload := map[string]any{
+		"window":       req.key,
+		"window_label": req.specLabel,
+		"filter":       req.filter,
 		"since":        stats.Since,
 		"until":        stats.Until,
 		"bucket":       stats.Bucketed,
-		"windows":      ordered,
+		"windows":      orderedStatsWindows(),
 		"summary":      stats.Summary,
 		"series":       stats.Series,
 		"models":       stats.Models,
@@ -166,13 +192,60 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"model_accounts": stats.ModelAccounts,
 		"model_routes": modelRoutes,
 		"errors":       stats.Errors,
+		"diagnostics":  diagnostics,
 		// 请求日志是可清理的记录，不是永久用量账本。
 		"retention_days":  s.cfg.Logging.RetentionDays,
 		"logging_enabled": s.cfg.Logging.RequestLogEnabled,
 		// Live pool state, so the overview does not need a second call for the
 		// account cards it already shows.
-		"health": s.liveHealth(),
-	})
+		"health": s.liveHealth(req.filter, poolItems, strategy, accountMeta, hasCredentialKnown),
+	}
+	if stats.PrevSummary != nil {
+		payload["prev_summary"] = stats.PrevSummary
+	}
+	return payload
+}
+
+// handleStats reports the aggregated overview numbers.
+//
+// Everything the overview page needs arrives in one response so the cards and
+// their chart cannot disagree: computing them from separate requests would let
+// a request land between two of them and produce a total that does not match
+// the series it is drawn next to.
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	req, errMsg := resolveStatsQuery(r)
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", errMsg)
+		return
+	}
+	stats, err := s.store.OverviewStatsFilteredWithPrev(r.Context(), req.since, req.buckets, req.bucketDur, req.filter, req.prevSince, req.prevUntil)
+	if err != nil {
+		log.Printf("admin: stats: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to compute statistics")
+		return
+	}
+
+	poolItems := s.pool.Items()
+	strategy := s.pool.Strategy()
+	accountMeta, hasCredentialKnown := s.loadAccountSnapshot(r.Context())
+	writeJSON(w, http.StatusOK, s.buildStatsPayload(req, stats, poolItems, strategy, accountMeta, hasCredentialKnown))
+}
+
+func (s *Server) loadAccountSnapshot(ctx context.Context) (map[string]store.Account, bool) {
+	accountMeta := map[string]store.Account{}
+	if s.store == nil {
+		return accountMeta, false
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	list, err := s.store.ListAccounts(qCtx)
+	if err != nil {
+		return accountMeta, false
+	}
+	for _, a := range list {
+		accountMeta[a.ID] = a
+	}
+	return accountMeta, true
 }
 
 type modelAliasVariant struct {
@@ -213,34 +286,40 @@ type modelRouteNode struct {
 	TTFBSamples       int64    `json:"ttfb_samples"`
 	TotalTokens       int64    `json:"total_tokens"`
 	TokensReported    int64    `json:"tokens_reported"`
+	CachedTokens      int64    `json:"cached_input_tokens"`
+	SampleInputTokens int64    `json:"cache_sample_input_tokens"`
+	CacheSamples      int64    `json:"cache_samples"`
 }
 
 type modelRoute struct {
-	Model          string              `json:"model"`
-	DisplayName    string              `json:"display_name"`
-	ChatModel      string              `json:"chat_model"`
-	CategoryID     string              `json:"category_id"`
-	CategoryLabel  string              `json:"category_label"`
-	CategoryOrder  int                 `json:"category_order"`
-	Subcategory    string              `json:"subcategory"`
-	Providers      []string            `json:"providers"`
-	Aliases        []string            `json:"aliases"`
-	Variants       []modelAliasVariant `json:"variants"`
-	AccountsTotal  int                 `json:"accounts_total"`
-	AccountsReady  int                 `json:"accounts_ready"`
-	AccountsCool   int                 `json:"accounts_cooling"`
-	Requests       int64               `json:"requests"`
-	Successes      int64               `json:"successes"`
-	Failures       int64               `json:"failures"`
-	InFlight       int64               `json:"in_flight"`
-	SuccessPct     float64             `json:"success_pct"`
-	LatencyAvg     float64             `json:"latency_avg_ms"`
-	LatencySamples int64               `json:"latency_samples"`
-	TTFBAvg        float64             `json:"ttfb_avg_ms"`
-	TTFBSamples    int64               `json:"ttfb_samples"`
-	TotalTokens    int64               `json:"total_tokens"`
-	TokensReported int64               `json:"tokens_reported"`
-	Matches        []*modelRouteNode   `json:"matches"`
+	Model             string              `json:"model"`
+	DisplayName       string              `json:"display_name"`
+	ChatModel         string              `json:"chat_model"`
+	CategoryID        string              `json:"category_id"`
+	CategoryLabel     string              `json:"category_label"`
+	CategoryOrder     int                 `json:"category_order"`
+	Subcategory       string              `json:"subcategory"`
+	Providers         []string            `json:"providers"`
+	Aliases           []string            `json:"aliases"`
+	Variants          []modelAliasVariant `json:"variants"`
+	AccountsTotal     int                 `json:"accounts_total"`
+	AccountsReady     int                 `json:"accounts_ready"`
+	AccountsCool      int                 `json:"accounts_cooling"`
+	Requests          int64               `json:"requests"`
+	Successes         int64               `json:"successes"`
+	Failures          int64               `json:"failures"`
+	InFlight          int64               `json:"in_flight"`
+	SuccessPct        float64             `json:"success_pct"`
+	LatencyAvg        float64             `json:"latency_avg_ms"`
+	LatencySamples    int64               `json:"latency_samples"`
+	TTFBAvg           float64             `json:"ttfb_avg_ms"`
+	TTFBSamples       int64               `json:"ttfb_samples"`
+	TotalTokens       int64               `json:"total_tokens"`
+	TokensReported    int64               `json:"tokens_reported"`
+	CachedTokens      int64               `json:"cached_input_tokens"`
+	SampleInputTokens int64               `json:"cache_sample_input_tokens"`
+	CacheSamples      int64               `json:"cache_samples"`
+	Matches           []*modelRouteNode   `json:"matches"`
 }
 
 func modelRouteStateRank(state string) int {
@@ -296,27 +375,13 @@ func liveNodeState(item pool.Item, hasCred bool, native string, catalogPending b
 	return "ready", 0, modelLastKind
 }
 
-func (s *Server) buildModelRoutes(ctx context.Context, stats *store.Stats, filter store.StatsFilter) []*modelRoute {
-	accountMeta := map[string]store.Account{}
-	hasCredentialKnown := false
-	if s.store != nil {
-		qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		if list, err := s.store.ListAccounts(qCtx); err == nil {
-			hasCredentialKnown = true
-			for _, a := range list {
-				accountMeta[a.ID] = a
-			}
-		}
-		cancel()
-	}
-
+func (s *Server) buildModelRoutes(stats *store.Stats, filter store.StatsFilter, poolItems []pool.Item, strategy string, accountMeta map[string]store.Account, hasCredentialKnown bool) []*modelRoute {
 	now := time.Now()
 	routesMap := map[string]*modelRoute{}
 	nodeMap := map[string]map[string]*modelRouteNode{}
 	provSets := map[string]map[string]struct{}{}
 	aliasSets := map[string]map[string]struct{}{}
 	variantMaps := map[string]map[string]modelAliasVariant{}
-	strategy := s.pool.Strategy()
 
 	ensureRoute := func(tax modelid.Taxonomy) *modelRoute {
 		if r := routesMap[tax.CoreID]; r != nil {
@@ -365,7 +430,6 @@ func (s *Server) buildModelRoutes(ctx context.Context, stats *store.Stats, filte
 		}
 	}
 
-	poolItems := s.pool.Items()
 	poolByID := make(map[string]pool.Item, len(poolItems))
 	itemCredOK := make(map[string]bool, len(poolItems))
 	itemDisplayName := make(map[string]string, len(poolItems))
@@ -413,6 +477,7 @@ func (s *Server) buildModelRoutes(ctx context.Context, stats *store.Stats, filte
 			recordVariant(tax.CoreID, item.Provider, native, tax.RoutableID)
 
 			canonNative := pool.CanonicalModelID(native)
+			state, retrySec, modelLastKind := liveNodeState(item, hasCred, native, false, now)
 			if existing := nodeMap[tax.CoreID][item.ID]; existing != nil {
 				if !strings.EqualFold(existing.NativeModel, native) {
 					if len(existing.NativeAliases) == 0 {
@@ -432,10 +497,20 @@ func (s *Server) buildModelRoutes(ctx context.Context, stats *store.Stats, filte
 				if provenSet[canonNative] {
 					existing.Proven = true
 				}
+				// Prefer the healthiest (and shortest-cooldown) variant when the same
+				// account exposes multiple aliases that map to one core model.
+				curRank := modelRouteStateRank(existing.State)
+				candRank := modelRouteStateRank(state)
+				if candRank < curRank || (candRank == curRank && state == "model_cooldown" && retrySec > 0 && (existing.RetryAfterSeconds == 0 || retrySec < existing.RetryAfterSeconds)) {
+					existing.State = state
+					existing.RetryAfterSeconds = retrySec
+					existing.ModelLastKind = modelLastKind
+					existing.NativeModel = native
+					existing.RoutableModel = tax.RoutableID
+				}
 				continue
 			}
 
-			state, retrySec, modelLastKind := liveNodeState(item, hasCred, native, false, now)
 			node := &modelRouteNode{
 				AccountID:         item.ID,
 				AccountName:       displayName,
@@ -485,6 +560,9 @@ func (s *Server) buildModelRoutes(ctx context.Context, stats *store.Stats, filte
 			r.InFlight += ma.InFlight
 			r.TotalTokens += ma.TotalTokens
 			r.TokensReported += ma.TokensReported
+			r.CachedTokens += ma.CachedTokens
+			r.SampleInputTokens += ma.SampleInputTokens
+			r.CacheSamples += ma.CacheSamples
 
 			accKey := ma.AccountID
 			if accKey == "" {
@@ -552,6 +630,9 @@ func (s *Server) buildModelRoutes(ctx context.Context, stats *store.Stats, filte
 			node.StreamInFlight += ma.InFlight
 			node.TotalTokens += ma.TotalTokens
 			node.TokensReported += ma.TokensReported
+			node.CachedTokens += ma.CachedTokens
+			node.SampleInputTokens += ma.SampleInputTokens
+			node.CacheSamples += ma.CacheSamples
 			if completed := node.Successes + node.Failures; completed > 0 {
 				node.SuccessPct = float64(node.Successes) / float64(completed) * 100
 			}
@@ -701,28 +782,22 @@ func (s *Server) buildModelRoutes(ctx context.Context, stats *store.Stats, filte
 // It reads the pool rather than the database for the same reason the account
 // list does: cooldowns and in-flight counts change every second, and the stored
 // copy lags by the state writer's flush interval.
-func (s *Server) liveHealth() map[string]any {
-	items := s.pool.Items()
+func (s *Server) liveHealth(filter store.StatsFilter, items []pool.Item, strategy string, accountMeta map[string]store.Account, hasCredentialKnown bool) map[string]any {
 	now := time.Now()
 
-	hasCredential := map[string]bool{}
-	hasCredentialKnown := false
-	if s.store != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if accounts, err := s.store.ListAccounts(ctx); err == nil {
-			hasCredentialKnown = true
-			for _, account := range accounts {
-				hasCredential[account.ID] = account.HasCredential
-			}
-		}
-		cancel()
-	}
-
-	var enabled, ready, cooling, offline, inFlight int
+	var total, enabled, ready, cooling, modelCooling, offline, inFlight int
 	models := map[string]struct{}{}
+	coreModels := map[string]struct{}{}
 	providerAccounts := map[string]int{}
 
 	for _, item := range items {
+		if filter.Provider != "" && item.Provider != filter.Provider {
+			continue
+		}
+		if filter.AccountID != "" && item.ID != filter.AccountID {
+			continue
+		}
+		total++
 		if !item.Enabled {
 			continue
 		}
@@ -731,31 +806,41 @@ func (s *Server) liveHealth() map[string]any {
 		for _, m := range item.Models {
 			if m != "" {
 				models[m] = struct{}{}
+				if core := modelid.Analyze(item.Provider, m).CoreID; core != "" {
+					coreModels[core] = struct{}{}
+				}
 			}
 		}
 		providerAccounts[item.Provider]++
+		hasCred := !hasCredentialKnown || accountMeta[item.ID].HasCredential
 		switch {
-		case hasCredentialKnown && !hasCredential[item.ID]:
+		case !hasCred || (item.Ready != nil && !*item.Ready) || item.LastKind == pool.KindAuth || item.LastKind == pool.KindNotReady:
 			offline++
 		case item.AccountDownUntil().After(now):
 			cooling++
-		case item.Ready != nil && !*item.Ready:
-			offline++
 		default:
 			ready++
+			for _, until := range item.ModelDownUntil {
+				if until.After(now) {
+					modelCooling++
+					break
+				}
+			}
 		}
 	}
 
 	return map[string]any{
-		"accounts_total":   len(items),
-		"accounts_enabled": enabled,
-		"accounts_ready":   ready,
-		"accounts_cooling": cooling,
-		"accounts_offline": offline,
-		"in_flight":        inFlight,
-		"models":           len(models),
-		"providers":        providerAccounts,
-		"routing":          s.pool.Strategy(),
-		"session_affinity": s.sessions.Stats(),
+		"accounts_total":         total,
+		"accounts_enabled":       enabled,
+		"accounts_ready":         ready,
+		"accounts_cooling":       cooling,
+		"accounts_model_cooling": modelCooling,
+		"accounts_offline":       offline,
+		"in_flight":              inFlight,
+		"models":                 len(models),
+		"core_models":            len(coreModels),
+		"providers":              providerAccounts,
+		"routing":                strategy,
+		"session_affinity":       s.sessions.Stats(),
 	}
 }

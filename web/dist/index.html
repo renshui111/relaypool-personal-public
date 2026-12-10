@@ -345,15 +345,17 @@
               <span class="telemetry-title">{{ overview.serviceTitle }}</span>
             </div>
             <div class="telemetry-metrics">
-              <span class="telemetry-chip">就绪节点 <b>{{ overview.lastUpdated ? overview.counts.ready+' / '+overview.counts.total : '—' }}</b></span>
+              <span class="telemetry-chip">就绪节点 <b>{{ overview.lastUpdated ? overview.counts.ready+' / '+overview.counts.total : '—' }}</b><small v-if="overview.stats?.health?.accounts_model_cooling"> · {{ overview.stats.health.accounts_model_cooling }} 局部冷却</small></span>
               <span class="telemetry-sep" aria-hidden="true"></span>
-              <span class="telemetry-chip">汇聚模型 <b>{{ overview.lastUpdated ? (overview.modelRoutes.length || overview.counts.models) : '—' }}</b></span>
+              <span class="telemetry-chip">汇聚模型 <b>{{ overview.lastUpdated ? (overview.modelRoutes.length || overview.stats?.health?.core_models || overview.counts.models) : '—' }}</b></span>
               <span class="telemetry-sep" aria-hidden="true"></span>
               <span class="telemetry-chip">在途并发 <b>{{ overview.lastUpdated ? overview.counts.inflight : '—' }}</b></span>
               <span class="telemetry-sep" aria-hidden="true"></span>
               <span class="telemetry-chip">路由策略 <b>{{ overview.routingLabel }}</b> <small>{{ overview.sessionHitText }}</small></span>
               <span class="telemetry-sep" aria-hidden="true"></span>
-              <span class="telemetry-chip">破甲预设 <b>{{ overview.armorLabel }}</b></span>
+              <span class="telemetry-chip">破甲预设 <b>{{ overview.armorLabel }}</b><small v-if="overview.failoverSummary.armor"> · 本窗 {{ overview.failoverSummary.armor }} 次</small></span>
+              <span v-if="overview.failoverSummary.recovered" class="telemetry-sep" aria-hidden="true"></span>
+              <span v-if="overview.failoverSummary.recovered" class="telemetry-chip">换号兜底 <b>{{ overview.failoverSummary.recovered }}</b> 次</span>
             </div>
             <div class="telemetry-actions">
               <button v-if="overview.coolingItems.length" class="btn small btn-quick-warn" :disabled="!!overview.actionBusy" @click="overview.clearAllCooldowns()">{{ overview.actionBusy==='cooldown-all' ? '解冻中…' : '一键解冻 ('+overview.coolingItems.length+')' }}</button>
@@ -361,6 +363,10 @@
               <a href="#/chat" class="btn small primary">开始对话 →</a>
             </div>
           </section>
+
+          <div v-if="overview.alertDiagnostics.length" class="ov-diag-strip" role="status" aria-label="系统诊断预警">
+            <span v-for="d in overview.alertDiagnostics" :key="d.kind+'|'+(d.account_id||d.provider||d.model)" class="ov-diag-pill" :class="'is-'+d.severity" :title="d.detail">{{ d.title }}</span>
+          </div>
 
           <!-- Layer 2：精雕五联核心 KPI 舱 + 通栏高清光谱趋势图 -->
           <section class="kpi-grid" id="overview-kpis" aria-label="核心性能指标">
@@ -375,7 +381,8 @@
               </div>
               <div class="kpi-foot">
                 <span>成功 <b>{{ overview.stats ? (overview.summary.successes || 0) : '—' }}</b> · 失败 <b>{{ overview.stats ? (overview.summary.failures || 0) : '—' }}</b></span>
-                <span v-if="overview.summary.in_flight">进行中 <b>{{ overview.summary.in_flight }}</b></span>
+                <span v-if="overview.kpiDeltas.requests" class="kpi-delta" :class="'is-'+overview.kpiDeltas.requests.tone">{{ overview.kpiDeltas.requests.text }}</span>
+                <span v-else-if="overview.summary.in_flight">进行中 <b>{{ overview.summary.in_flight }}</b></span>
               </div>
             </article>
 
@@ -394,6 +401,7 @@
               <div class="kpi-foot">
                 <span>已完结 <b>{{ overview.stats ? overview.completed : '—' }}</b> 次</span>
                 <a v-if="overview.summary.failures" href="#/logs?status=error">排查失败 →</a>
+                <span v-else-if="overview.kpiDeltas.success" class="kpi-delta" :class="'is-'+overview.kpiDeltas.success.tone">{{ overview.kpiDeltas.success.text }}</span>
               </div>
             </article>
 
@@ -409,7 +417,8 @@
               </div>
               <div class="kpi-foot">
                 <span>完成均耗 <b>{{ overview.summary.latency_samples ? overview.duration(overview.summary.latency_avg_ms) : '—' }}</b></span>
-                <span>{{ overview.summary.ttfb_samples || 0 }} 样本</span>
+                <span v-if="overview.kpiDeltas.latency" class="kpi-delta" :class="'is-'+overview.kpiDeltas.latency.tone">{{ overview.kpiDeltas.latency.text }}</span>
+                <span v-else>{{ overview.summary.ttfb_samples || 0 }} 样本</span>
               </div>
             </article>
 
@@ -423,8 +432,8 @@
                 <i v-for="part in overview.tokenParts" :key="part.label" :style="{width:part.share+'%',background:part.color}"></i>
               </div>
               <div class="kpi-foot">
-                <span>IN <b>{{ overview.summary.tokens_reported ? $fmt.compact(overview.summary.prompt_tokens) : '—' }}</b></span>
-                <span>OUT <b>{{ overview.summary.tokens_reported ? $fmt.compact(overview.summary.completion_tokens) : '—' }}</b></span>
+                <span>IN <b>{{ overview.summary.tokens_reported ? $fmt.compact(overview.summary.prompt_tokens) : '—' }}</b> · OUT <b>{{ overview.summary.tokens_reported ? $fmt.compact(overview.summary.completion_tokens) : '—' }}</b></span>
+                <span v-if="overview.kpiDeltas.tokens" class="kpi-delta" :class="'is-'+overview.kpiDeltas.tokens.tone">{{ overview.kpiDeltas.tokens.text }}</span>
               </div>
             </article>
 
@@ -440,6 +449,7 @@
               <div class="kpi-foot">
                 <span v-if="overview.cacheTotals.samples">命中 <b>{{ $fmt.compact(overview.cacheTotals.read) }}</b> / {{ $fmt.compact(overview.cacheTotals.input) }}</span>
                 <span v-else>暂无缓存用量上报</span>
+                <span v-if="overview.kpiDeltas.cache" class="kpi-delta" :class="'is-'+overview.kpiDeltas.cache.tone">{{ overview.kpiDeltas.cache.text }}</span>
               </div>
             </article>
           </section>
