@@ -1,0 +1,366 @@
+/* ==========================================================================
+   AI-Tech Accounts Pool & Node Detail — 算力节点矩阵与单号诊断面板
+   ========================================================================== */
+
+.accounts-page,.account-page { display:flex; flex-direction:column; gap:14px; }
+
+/* ---------- 顶部指挥栏 ---------- */
+.acc-page-head {
+  display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between;
+  gap:12px 18px; margin-bottom:2px;
+}
+.acc-head-left { display:flex; flex-direction:column; gap:5px; }
+.acc-eyebrow {
+  display:inline-flex; align-items:center; gap:7px;
+  font-family:var(--mono); font-size:10.5px; font-weight:700; letter-spacing:1.3px;
+  color:var(--accent-cyan); text-transform:uppercase;
+}
+.acc-eyebrow i {
+  width:7px; height:7px; border-radius:50%;
+  background:var(--accent-cyan); box-shadow:0 0 8px rgba(56,189,248,.65);
+}
+.acc-page-head h1 { margin:0; font-size:24px; font-weight:700; letter-spacing:-.4px; }
+.acc-page-head .desc { margin:0; font-size:12.5px; color:var(--text-dim); }
+.acc-head-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+
+/* ---------- 四联可点击 HUD 节点状态卡 ---------- */
+.acc-hud-grid {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;
+}
+.acc-hud-card {
+  position:relative; display:flex; flex-direction:column; gap:8px;
+  padding:14px 16px; border-radius:14px; text-align:left; cursor:pointer;
+  border:1px solid var(--border); background:var(--panel);
+  backdrop-filter:blur(14px); box-shadow:var(--shadow); color:var(--text);
+  overflow:hidden; transition:border-color .16s ease, transform .14s ease, box-shadow .16s ease;
+}
+.acc-hud-card::before {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(240px 100px at 100% 0%, rgba(56,189,248,.09), transparent 72%);
+}
+.acc-hud-card:hover { border-color:rgba(56,189,248,.42); transform:translateY(-1px); }
+.acc-hud-card.is-active {
+  border-color:rgba(56,189,248,.68);
+  box-shadow:0 0 0 1px rgba(56,189,248,.25), 0 10px 28px rgba(6,182,212,.14);
+}
+.acc-hud-card.is-ready::before { background:radial-gradient(240px 100px at 100% 0%, rgba(16,185,129,.12), transparent 72%); }
+.acc-hud-card.is-warn::before { background:radial-gradient(240px 100px at 100% 0%, rgba(245,158,11,.13), transparent 72%); }
+.acc-hud-top {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  font-size:12px; color:var(--text-dim); font-weight:600;
+}
+.acc-hud-tag {
+  font-family:var(--mono); font-size:10px; letter-spacing:.8px;
+  padding:1px 7px; border-radius:999px;
+  border:1px solid var(--border); background:var(--panel-elevated); color:var(--text-faint);
+}
+.acc-hud-val {
+  display:flex; align-items:baseline; gap:6px;
+  font-family:var(--mono); font-size:26px; font-weight:700; letter-spacing:-.5px;
+  font-variant-numeric:tabular-nums;
+}
+.acc-hud-val small { font-family:var(--sans); font-size:12px; font-weight:500; color:var(--text-dim); }
+.acc-hud-rail {
+  height:4px; border-radius:999px; background:var(--surface); overflow:hidden;
+}
+.acc-hud-rail i { display:block; height:100%; border-radius:999px; transition:width .25s ease; }
+.acc-hud-foot {
+  font-size:11.5px; color:var(--text-dim); line-height:1.45;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+
+/* ---------- 统一接入向导面板（浏览器登录 / API 直连 / 手工导入） ---------- */
+.acc-onboard-panel {
+  border-radius:15px; border:1px solid rgba(56,189,248,.38);
+  background:var(--panel); backdrop-filter:blur(16px);
+  box-shadow:0 16px 40px rgba(2,6,23,.28); overflow:hidden;
+}
+.acc-onboard-head {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 14px;
+  padding:12px 16px; border-bottom:1px solid var(--border); background:var(--panel-elevated);
+}
+.acc-onboard-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.acc-onboard-tab {
+  padding:6px 13px; border-radius:9px; border:1px solid transparent;
+  background:transparent; color:var(--text-dim); font-size:12.5px; font-weight:600;
+  cursor:pointer; transition:all .14s ease;
+}
+.acc-onboard-tab:hover { color:var(--text); background:var(--surface); }
+.acc-onboard-tab.active {
+  background:linear-gradient(135deg,rgba(37,99,235,.2),rgba(6,182,212,.14));
+  border-color:rgba(56,189,248,.45); color:var(--text);
+}
+.acc-onboard-body { padding:16px 18px; }
+
+/* ---------- 渠道胶囊轨 + 筛选与视图切换坞 ---------- */
+.acc-toolbar-panel {
+  display:flex; flex-direction:column; gap:11px;
+  padding:13px 16px; border-radius:14px;
+  border:1px solid var(--border); background:var(--panel);
+  backdrop-filter:blur(12px); box-shadow:var(--shadow);
+}
+.acc-provider-rail {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px;
+  padding-bottom:10px; border-bottom:1px solid var(--border);
+}
+.acc-prov-pill {
+  display:inline-flex; align-items:center; gap:6px;
+  padding:5px 11px; border-radius:999px;
+  border:1px solid var(--border); background:var(--panel-elevated);
+  color:var(--text-dim); font-size:12px; font-weight:550; cursor:pointer;
+  transition:all .14s ease;
+}
+.acc-prov-pill:hover { border-color:var(--border-strong); color:var(--text); }
+.acc-prov-pill.active {
+  background:linear-gradient(135deg,rgba(37,99,235,.2),rgba(6,182,212,.15));
+  border-color:rgba(56,189,248,.5); color:var(--text); font-weight:650;
+}
+.acc-prov-pill small { font-family:var(--mono); font-size:10.5px; color:var(--text-faint); }
+.acc-prov-pill.active small { color:var(--accent-cyan); }
+
+.acc-filter-row {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+}
+.acc-filter-row input[type="search"] { flex:1 1 220px; min-height:35px; }
+.acc-filter-row select { min-height:35px; width:auto; }
+.acc-view-switch {
+  display:inline-flex; padding:3px; border-radius:9px;
+  border:1px solid var(--border); background:var(--panel-elevated);
+  margin-left:auto;
+}
+.acc-view-btn {
+  padding:4px 10px; border:0; border-radius:7px; background:transparent;
+  color:var(--text-dim); font-size:12px; font-weight:600; cursor:pointer;
+}
+.acc-view-btn.active { background:var(--accent-weak); color:var(--accent-hover); }
+.acc-filter-foot {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;
+  font-size:11.5px; color:var(--text-dim);
+}
+
+/* ---------- 算力节点刀片卡片矩阵 ---------- */
+.acc-blade-grid {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(338px,1fr));
+  gap:13px;
+}
+.acc-blade {
+  position:relative; display:flex; flex-direction:column; gap:11px;
+  padding:15px 16px 13px; border-radius:14px;
+  border:1px solid var(--border); border-left:3px solid var(--border-strong);
+  background:var(--panel); backdrop-filter:blur(12px); box-shadow:var(--shadow);
+  transition:border-color .16s ease, transform .14s ease, box-shadow .16s ease;
+}
+.acc-blade:hover { border-color:rgba(56,189,248,.42); transform:translateY(-1px); }
+.acc-blade.is-ready { border-left-color:var(--ok); }
+.acc-blade.is-cooldown { border-left-color:var(--warn); }
+.acc-blade.is-error { border-left-color:var(--danger); }
+.acc-blade.is-disabled { border-left-color:var(--text-faint); opacity:.82; }
+
+.acc-blade-head {
+  display:flex; align-items:flex-start; justify-content:space-between; gap:10px;
+}
+.acc-blade-id { display:flex; flex-direction:column; gap:5px; min-width:0; flex:1 1 auto; }
+.acc-blade-title {
+  display:flex; align-items:center; gap:7px; min-width:0;
+}
+.acc-blade-dot {
+  width:8px; height:8px; border-radius:50%; flex:0 0 8px; background:var(--text-faint);
+}
+.acc-blade.is-ready .acc-blade-dot { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+.acc-blade.is-cooldown .acc-blade-dot { background:var(--warn); box-shadow:0 0 8px var(--warn); }
+.acc-blade.is-error .acc-blade-dot { background:var(--danger); box-shadow:0 0 8px var(--danger); }
+.acc-blade-name {
+  font-size:14.5px; font-weight:700; color:var(--text); cursor:pointer;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  background:transparent; border:0; padding:0; text-align:left;
+}
+.acc-blade-name:hover { color:var(--accent-cyan); }
+.acc-blade-tags {
+  display:flex; flex-wrap:wrap; align-items:center; gap:5px; font-size:11px;
+}
+.acc-tag-pill {
+  padding:1px 7px; border-radius:999px; font-size:10.5px; font-weight:600;
+  border:1px solid var(--border); background:var(--panel-elevated); color:var(--text-dim);
+}
+.acc-blade-switch { display:inline-flex; align-items:center; gap:8px; flex:0 0 auto; }
+
+/* 额度视觉进度条区 */
+.acc-quota-box {
+  display:flex; flex-direction:column; gap:6px;
+  padding:9px 11px; border-radius:10px;
+  border:1px solid var(--border); background:var(--panel-elevated);
+}
+.acc-quota-head {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  font-size:11.5px;
+}
+.acc-quota-head span { color:var(--text-dim); }
+.acc-quota-head b { font-family:var(--mono); font-size:12px; color:var(--text); }
+.acc-quota-bar {
+  height:5px; border-radius:999px; background:var(--surface); overflow:hidden;
+}
+.acc-quota-bar i { display:block; height:100%; border-radius:999px; background:var(--ok); transition:width .25s ease; }
+.acc-quota-bar i.is-warn { background:var(--warn); }
+.acc-quota-bar i.is-err { background:var(--danger); }
+.acc-quota-sub {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  font-size:10.5px; color:var(--text-faint);
+}
+
+/* 三格遥测条：调度 / 并发槽位 / 凭证与型号 */
+.acc-tel-grid {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px;
+}
+.acc-tel-cell {
+  display:flex; flex-direction:column; gap:4px;
+  padding:7px 9px; border-radius:9px;
+  border:1px solid var(--border); background:var(--surface);
+}
+.acc-tel-cell span { font-size:10px; color:var(--text-faint); }
+.acc-tel-cell b {
+  font-family:var(--mono); font-size:12px; color:var(--text); font-weight:650;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.acc-slot-leds { display:inline-flex; align-items:center; gap:3px; }
+.acc-slot-led {
+  width:8px; height:8px; border-radius:2px; background:var(--border-strong);
+}
+.acc-slot-led.is-on { background:var(--accent-cyan); box-shadow:0 0 6px rgba(56,189,248,.6); }
+
+/* 签到与福利栏 */
+.acc-checkin-row {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:6px 10px; border-radius:9px; background:var(--surface);
+  font-size:11.5px; color:var(--text-dim);
+}
+.acc-checkin-left { display:flex; align-items:center; gap:7px; min-width:0; }
+.acc-checkin-left span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.acc-probe-pill {
+  padding:4px 9px; border-radius:8px; font-family:var(--mono); font-size:11px;
+  border:1px solid var(--border); background:var(--panel-elevated);
+}
+.acc-probe-pill.is-ok { border-color:rgba(16,185,129,.35); color:var(--ok); background:rgba(16,185,129,.09); }
+.acc-probe-pill.is-err { border-color:rgba(244,63,94,.35); color:var(--danger); background:rgba(244,63,94,.09); }
+
+.acc-cooldown-note {
+  font-size:11px; color:var(--warn); line-height:1.45;
+  padding:5px 9px; border-radius:8px;
+  border:1px solid rgba(245,158,11,.28); background:rgba(245,158,11,.08);
+}
+
+/* 卡片底部快捷动作栏 */
+.acc-blade-foot {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px;
+  padding-top:9px; border-top:1px dashed var(--border); margin-top:auto;
+}
+.acc-blade-foot .spacer { flex:1 1 auto; }
+
+/* 表格视图玻璃容器 */
+.acc-table-panel {
+  border-radius:14px; border:1px solid var(--border);
+  background:var(--panel); backdrop-filter:blur(12px);
+  box-shadow:var(--shadow); overflow:hidden;
+}
+
+/* ---------- 账号详情页 (#/account/{id}) ---------- */
+.accd-hero {
+  display:flex; flex-direction:column; gap:14px;
+  padding:18px 20px; border-radius:16px;
+  border:1px solid var(--border); background:var(--panel);
+  backdrop-filter:blur(14px); box-shadow:var(--shadow);
+}
+.accd-hero-top {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px;
+}
+.accd-hero-id { display:flex; flex-wrap:wrap; align-items:center; gap:10px; min-width:0; }
+.accd-back {
+  display:inline-flex; align-items:center; gap:4px;
+  padding:4px 10px; border-radius:999px; text-decoration:none;
+  border:1px solid var(--border); background:var(--panel-elevated);
+  color:var(--text-dim); font-size:12px;
+}
+.accd-back:hover { color:var(--text); border-color:var(--border-strong); }
+.accd-hero-id h1 { margin:0; font-size:21px; font-weight:700; }
+.accd-hero-actions {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+  padding-top:10px; border-top:1px solid var(--border);
+}
+.accd-stat-strip {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px;
+}
+.accd-stat-cell {
+  display:flex; flex-direction:column; gap:5px;
+  padding:10px 13px; border-radius:11px;
+  border:1px solid var(--border); background:var(--panel-elevated);
+}
+.accd-stat-cell span { font-size:11px; color:var(--text-faint); }
+.accd-stat-cell strong { font-size:14px; font-weight:650; }
+
+.accd-grid {
+  display:grid; grid-template-columns:minmax(0,1.35fr) minmax(300px,.85fr);
+  gap:14px; align-items:start;
+}
+.accd-col { display:flex; flex-direction:column; gap:14px; min-width:0; }
+
+.accd-quota-cards {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:10px;
+}
+.accd-quota-card {
+  display:flex; flex-direction:column; gap:7px;
+  padding:12px 13px; border-radius:11px;
+  border:1px solid var(--border); background:var(--panel-elevated);
+}
+.accd-quota-card b { font-size:12px; color:var(--text-dim); }
+.accd-quota-card strong { font-family:var(--mono); font-size:20px; font-weight:700; color:var(--text); }
+.accd-quota-card strong small { font-size:12px; color:var(--text-dim); font-weight:500; }
+
+/* 详情页分组模型目录 */
+.accd-model-head {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px;
+}
+.accd-model-head input[type="search"] { flex:1 1 200px; min-height:34px; font-size:12.5px; }
+.accd-model-groups {
+  display:flex; flex-direction:column; gap:12px;
+  max-height:420px; overflow-y:auto; overscroll-behavior:contain; padding-right:3px;
+}
+.accd-model-group {
+  display:flex; flex-direction:column; gap:7px; flex:0 0 auto;
+  padding:10px 12px; border-radius:11px;
+  border:1px solid var(--border); background:var(--panel-elevated);
+}
+.accd-model-group-title {
+  display:flex; align-items:center; justify-content:space-between;
+  font-size:12px; font-weight:650; color:var(--text);
+}
+.accd-model-group-title small {
+  font-family:var(--mono); font-size:10.5px; color:var(--accent-cyan);
+}
+.accd-model-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.accd-model-chip {
+  padding:3px 9px; border-radius:999px;
+  border:1px solid var(--border); background:var(--panel);
+  font-family:var(--mono); font-size:11.5px; color:var(--text);
+}
+
+/* ---------- Light 主题微调 ---------- */
+[data-theme="light"] .acc-blade,
+[data-theme="light"] .acc-hud-card,
+[data-theme="light"] .acc-toolbar-panel,
+[data-theme="light"] .accd-hero {
+  background:#ffffff;
+  box-shadow:0 4px 18px rgba(15,23,42,.06);
+}
+[data-theme="light"] .acc-blade-name:hover { color:#0284c7; }
+[data-theme="light"] .acc-onboard-panel { background:#ffffff; box-shadow:0 16px 38px rgba(15,23,42,.12); }
+
+/* ---------- 响应式断点 ---------- */
+@media(max-width:1180px) {
+  .acc-hud-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .accd-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:740px) {
+  .acc-hud-grid { grid-template-columns:minmax(0,1fr); }
+  .acc-blade-grid { grid-template-columns:minmax(0,1fr); }
+  .accd-stat-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .acc-tel-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}

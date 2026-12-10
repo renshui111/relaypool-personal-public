@@ -94,4 +94,97 @@ check('自动轮询跳过已加载的静态元数据接口',()=>{assert.equal(ve
 autoVM.accounts.push({id:'idle',name:'空闲',enabled:true,has_credential:true,status:'ready'});
 autoVM.hideIdleAccounts=true;
 check('支持隐藏零调用账号但保留有记录账号',()=>{assert.equal(autoVM.hasIdleAccounts,true);assert.equal(autoVM.visibleAccountActivity.length,1);assert.equal(autoVM.visibleAccountActivity[0].account_id,'a');});
+
+// Phase 1 新增概览功能回归测试：7 档窗口、全局筛选回滚、高清图表几何、模型拓扑与快捷操作。
+const p1=create();
+check('默认支持 7 档时间窗口含全部与今日',()=>{
+  const keys=p1.windowOptions.map(w=>w.key);
+  for(const k of ['1h','6h','today','24h','7d','30d','all'])assert.ok(keys.includes(k),k);
+});
+let filterCalls=[];
+scope.RP={
+  ...scope.RP,
+  stats:async(key,filter)=>{
+    filterCalls.push({key,filter:filter||null});
+    if(filter?.provider==='bad')throw new Error('过滤失败');
+    return {window:key,window_label:key,summary:{requests:4,successes:3,failures:1,in_flight:0,tokens_reported:2,total_tokens:100,prompt_tokens:70,completion_tokens:30},series:[
+      {start:'2026-12-09T01:00:00Z',requests:2,successes:2,failures:0,in_flight:0,total_tokens:60,prompt_tokens:40,completion_tokens:20,tokens_reported:1,avg_latency_ms:400,latency_samples:2,avg_ttfb_ms:120,ttfb_samples:2},
+      {start:'2026-12-09T02:00:00Z',requests:1,successes:1,failures:0,in_flight:0,total_tokens:0,prompt_tokens:0,completion_tokens:0,tokens_reported:0,avg_latency_ms:0,latency_samples:0,avg_ttfb_ms:0,ttfb_samples:0},
+      {start:'2026-12-09T03:00:00Z',requests:1,successes:0,failures:1,in_flight:0,total_tokens:40,prompt_tokens:30,completion_tokens:10,tokens_reported:1,avg_latency_ms:800,latency_samples:1,avg_ttfb_ms:0,ttfb_samples:0}
+    ],models:[{model:'claude-sonnet-4.5',requests:4,successes:3,failures:1,total_tokens:100}],providers:[],accounts:[],errors:[]};
+  },
+  clearAccountCooldown:async()=>({ok:true}),
+  checkinAccount:async()=>({status:'success'}),
+  getAccountQuota:async(id)=>({supported:true,status:'ok',quota:{remaining:800,total:1000,unit:'积分'}})
+};
+await p1.setWindow('all');
+check('支持切换全部时间窗口',()=>assert.equal(p1.window,'all'));
+await p1.setFilterScope('p:workbuddy');
+check('按渠道筛选透传参数并更新状态',()=>{
+  assert.equal(p1.filterScope,'p:workbuddy');
+  assert.equal(filterCalls.at(-1).filter.provider,'workbuddy');
+});
+await p1.setFilterScope('p:bad');
+check('筛选失败时保留原筛选条件',()=>assert.equal(p1.filterScope,'p:workbuddy'));
+await p1.clearFilter();
+check('高清 chartView 在缺少样本处正确断开且无 NaN',()=>{
+  p1.selectChartMode('tokens');
+  const cv=p1.chartView;
+  assert.equal((cv.paths[0].d.match(/M/g)||[]).length,2);
+  assert.ok(!/NaN|Infinity/.test(cv.paths[0].d+cv.paths[0].areaD));
+  p1.selectChartMode('requests');
+  const cvReq=p1.chartView;
+  assert.ok(cvReq.paths[0].d.includes('C'),'3 点连续数据应生成三次平滑样条');
+  assert.equal(cvReq.paths[2].mutedZero,true,'0 值的在途系列应抑制底线渲染');
+  p1.chartIndex=2;p1.cursorPct=99;
+  assert.equal(p1.chartView.popoverLeftPct,86);
+  p1.selectChartStyle('bar');
+  assert.ok(p1.chartView.bars.length>0);
+});
+p1.accounts=[
+  {id:'wb1',name:'WorkBuddy 主力',provider:'workbuddy',region:'cn',enabled:true,has_credential:true,status:'ready',priority:20,weight:100,in_flight:1,effective_max_inflight:4,quota_supported:true,models:['claude-sonnet-4.5','deepseek-v4.1-flash','hy4flash','hy4flash-free','kling-video-v3','auto'],checkin:{supported:true,timezone:'UTC+8'}},
+  {id:'ca1',name:'华为云码道',provider:'codearts',region:'cn',enabled:true,has_credential:true,status:'ready',priority:10,weight:50,in_flight:0,effective_max_inflight:2,models:['claude-sonnet-4.5','deepseek-v4.1-flash-1017'],model_cooldowns:{'claude-sonnet-4.5':'2026-12-10T00:00:00Z'}}
+];
+check('跨平台同源模型自动归并且大分类→小分类层次清晰',()=>{
+  const routes=p1.modelRoutes;
+  const sonnet=routes.find(r=>r.model==='claude-sonnet-4.5');
+  assert.ok(sonnet && sonnet.accounts_total===2 && sonnet.accounts_ready===1 && sonnet.accounts_cooling===1);
+  assert.equal(sonnet.matches[1].state,'model_cooldown');
+  const ds=routes.find(r=>r.model==='deepseek-v4.1-flash');
+  assert.ok(ds && ds.accounts_total===2 && ds.aliases.length===2,'deepseek-v4.1-flash 与 -1017 应归并为同一核心模型');
+  assert.equal(ds.category_label,'DeepSeek');
+  assert.equal(ds.subcategory,'DeepSeek V4.1 系列');
+  const hy=routes.find(r=>r.model==='hunyuan-4-flash');
+  assert.ok(hy && hy.accounts_total===1 && hy.aliases.length===2,'hy4flash 与 hy4flash-free 应合并且不重复计数账号');
+  assert.equal(hy.category_id,'hunyuan');
+  const kling=routes.find(r=>r.model==='kling-video-v3');
+  assert.equal(kling.category_id,'media');
+  const autoRoute=routes.find(r=>r.model==='auto');
+  assert.equal(autoRoute.category_id,'routing');
+  assert.ok(p1.groupedModelTree.some(c=>c.id==='deepseek' && c.subcategories.some(s=>s.name==='DeepSeek V4.1 系列')));
+  p1.selectCategory('media');
+  assert.equal(p1.activeModelRoute.category_id,'media');
+  p1.selectCategory('all');
+  assert.equal(p1.allCategoriesCollapsed,false,'初始应处于展开状态');
+  p1.toggleAllCategories();
+  assert.equal(p1.allCategoriesCollapsed,true,'首次切换应全部折叠');
+  assert.ok(p1.groupedModelTree.every(c=>c.collapsed===true));
+  p1.toggleAllCategories();
+  assert.equal(p1.allCategoriesCollapsed,false,'再次切换应全部展开');
+  assert.ok(p1.groupedModelTree.every(c=>c.collapsed===false));
+});
+check('能识别冷却账号与当日待领福利账号',()=>{
+  assert.equal(p1.coolingItems.length,1);
+  assert.equal(p1.pendingClaimAccounts.length,1);
+});
+await p1.refreshQuotas(true);
+check('刷新额度写入格式化剩余额度',()=>assert.ok(p1.accountQuotaView(p1.accounts[0]).text.includes('800 / 1,000')));
+await p1.claimPendingBenefits();
+check('一键领取福利产生状态通知',()=>assert.ok(p1.actionNotice.includes('已一键领取')));
+check('仪表盘圆环弧长、10段LED矩阵与并发块辅助计算准确',()=>{
+  assert.ok(p1.reliabilityArc.offset>=0 && p1.reliabilityArc.offset<113.1);
+  assert.equal(p1.cacheSegments.length,10);
+  assert.equal(p1.slotBlocks({in_flight:1,max_inflight:4}).filter(b=>b.on).length,1);
+  assert.ok(p1.chartView.latestDot && p1.chartView.latestDot.xPct>0);
+});
 console.log(JSON.stringify({passed:true,checks:checked,real_upstream_called:false}));

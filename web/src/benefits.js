@@ -10,6 +10,13 @@
   const statusNames={active:"活动中",claimable:"开放领取",ending:"即将结束",standing:"常驻福利",open:"开放申请",upcoming:"尚未开始",ended:"已结束",stale:"待重新核实",withdrawn:"已撤回"};
   const requirementNames={none:"目录未列额外门槛",phone:"海外手机号",card:"海外支付方式",net:"海外网络",student:"学生认证",biz:"企业认证",invite:"邀请码",realname:"实名认证",pay:"需付费或充值",targeted:"定向资格",newUser:"新用户",member:"会员身份"};
   const typeNames={new:"新人福利",trial:"试用额度",free:"免费使用",perk:"会员权益",topup:"充值赠送",gift:"赠送额度",standing:"周期福利",apply:"申请制"};
+  const modalityOptions=[
+    {id:"",label:"全部用途"},{id:"text",label:"文本模型"},{id:"code",label:"编程工具"},
+    {id:"image",label:"图像生成"},{id:"video",label:"视频生成"},{id:"audio",label:"语音音频"}
+  ];
+  const statusOptions=[
+    {id:"all",label:"全部活动"},{id:"claimable",label:"可领取"},{id:"stale",label:"待核实"}
+  ];
   function safeURL(value) {
     try { const u=new URL(value);return u.protocol==="https:"&&!u.username&&!u.password?u.href:""; } catch { return ""; }
   }
@@ -32,14 +39,16 @@
     let loadRevision=0,feedRevision=0,detailRevision=0,lifecycle=0;
     const identity=()=>RP.baseUrl()+"\n"+RP.key.value;
     const vm=reactive({
-      tab:"discover",accounts:[],accountsError:"",accountsLoading:false,accountsLoaded:false,
-      offers:[],feed:null,feedError:"",feedLoading:false,feedLoaded:false,query:"",modality:"",status:"all",offset:0,previousOffsets:[],
-      busy:{},claimingAll:false,results:{},now:new Date().toISOString(),
+      tab:"mine",accounts:[],accountsError:"",accountsLoading:false,accountsLoaded:false,
+      offers:[],feed:null,feedError:"",feedLoading:false,feedLoadingMore:false,feedLoaded:false,query:"",modality:"",status:"all",offset:0,previousOffsets:[],
+      modalityOptions,statusOptions,
+      busy:{},autoSaving:{},claimingAll:false,results:{},now:new Date().toISOString(),
       detail:null,detailID:"",detailLoading:false,detailError:"",detailStale:false,
       get detailView(){return this.detail||{requirements:[],steps:[],eligibilityNotes:[]};},
       get claimAccounts(){return this.accounts.filter(a=>a.checkin?.supported);},
       get pendingAccounts(){return this.claimAccounts.filter(a=>a.enabled&&a.has_credential&&!completed(a,this.now));},
       get completedCount(){return this.claimAccounts.filter(a=>completed(a,this.now)).length;},
+      get autoCheckinCount(){return this.claimAccounts.filter(a=>!!a.auto_checkin).length;},
       get total(){return Number(this.feed?.data?.total)||0;},
       get nextOffset(){return this.feed?.data?.nextOffset??null;},
       get feedWarning(){
@@ -78,9 +87,28 @@
       next(){if(!this.feedLoading&&this.nextOffset!==null)this.loadOffers(this.nextOffset,[...this.previousOffsets,this.offset]);},
       previous(){if(!this.feedLoading&&this.previousOffsets.length){const p=[...this.previousOffsets],offset=p.pop();this.loadOffers(offset,p);}},
       resetFilters(){this.query="";this.modality="";this.status="all";this.loadOffers();},
+      selectModality(val){this.modality=val||"";this.loadOffers(0,[]);},
+      selectStatus(val){this.status=val||"all";this.loadOffers(0,[]);},
+      async toggleAutoCheckin(acc,ev){
+        const prev=!!acc.auto_checkin;
+        if(!acc?.checkin?.supported || this.autoSaving[acc.id] || typeof RP.patchAccount!=="function"){
+          if(ev?.target)ev.target.checked=prev;
+          return;
+        }
+        this.autoSaving={...this.autoSaving,[acc.id]:true};
+        try{
+          const updated=await RP.patchAccount(acc.id,{auto_checkin:!!ev?.target?.checked});
+          acc.auto_checkin=!!updated?.auto_checkin;
+          if(typeof toast==="function")toast(acc.auto_checkin?"每日自动领取已开启":"每日自动领取已关闭");
+        }catch(e){
+          if(ev?.target)ev.target.checked=prev;
+          if(typeof toast==="function")toast("保存失败："+e.message,false);
+        }finally{
+          this.autoSaving={...this.autoSaving,[acc.id]:false};
+        }
+      },
       async showDetail(o){
         const rev=++detailRevision,who=identity();this.detailID=o.id;this.detail=null;this.detailError="";this.detailLoading=true;this.detailStale=false;
-        if(window.requestAnimationFrame)window.requestAnimationFrame(()=>{if(rev===detailRevision)document.querySelector('.benefits-detail')?.scrollIntoView({behavior:'smooth',block:'start'});});
         try{const r=await RP.benefitDetail(o.id);if(rev!==detailRevision||who!==identity())return;
           if(!r.data?.offer||r.data.offer.id!==o.id)throw Error("福利详情不匹配，请重试");
           const raw=r.data.offer;

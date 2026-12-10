@@ -117,4 +117,99 @@ const importedCount=vm.mergeBackupText(backupText);
 check('可从 JSON 备份导入会话并忽略重复项',()=>{assert.equal(importedCount,1);assert.equal(vm.mergeBackupText(backupText),0);assert.ok(vm.conversations.some(c=>c.id==='imported_1'));});
 vm.select('imported_1');vm.editLast();
 check('编辑重发将上一条提问退回输入框并移出本轮问答',()=>{assert.equal(vm.input,'问题');assert.equal(vm.current.messages.length,0);});
+const rich=scope.window.RPChat.parseRichBlocks('# 标题一\n\n普通 **加粗** 与 `行内代码` 还有 <script>alert(1)</script>\n\n> 引用行\n\n- 列表甲\n- 列表乙\n\n1. 第一步\n2. 第二步\n\n| 模型 | 渠道 |\n| --- | --- |\n| deepseek | workbuddy |\n\n---\n\n```python\nprint("ok")\n```');
+check('纯文本结构化 AST 安全解析标题、行内格式、列表、引用、表格与代码块',()=>{
+  assert.equal(rich[0].kind,'heading');
+  assert.equal(rich[1].kind,'p');
+  assert.ok(rich[1].spans.some(s=>s.t==='bold' && s.v==='加粗'));
+  assert.ok(rich[1].spans.some(s=>s.t==='code' && s.v==='行内代码'));
+  assert.ok(rich[1].spans.some(s=>s.t==='text' && s.v.includes('<script>alert(1)</script>')));
+  assert.equal(rich[2].kind,'quote');
+  assert.equal(rich[3].kind,'ul');
+  assert.equal(rich[4].kind,'ol');
+  assert.equal(rich[5].kind,'table');
+  assert.equal(rich[5].rows[0].cells[0].spans[0].v,'deepseek');
+  assert.equal(rich[6].kind,'hr');
+  assert.equal(rich[7].kind,'code');
+});
+vm.keyPolicy={all_models:true,all_accounts:true,models:[],account_ids:[]};
+vm.accounts=[{id:'a1',name:'测试号',provider:'workbuddy',enabled:true,has_credential:true,models:['deepseek-v4.1-flash','hy4flash','kling-video-v3']}];
+vm.accountsLoaded=true;
+vm.models=[{id:'deepseek-v4.1-flash',owned_by:'workbuddy',providers:['workbuddy','officeace'],variants:[]},{id:'hy4flash',owned_by:'workbuddy',providers:['workbuddy'],variants:[]},{id:'kling-video-v3',owned_by:'workbuddy',providers:['workbuddy'],variants:[]}];
+vm.current.account='';
+check('模型分类选择器按家族归类且搜索覆盖全部分类',()=>{
+  assert.ok(vm.modelPickerCategories.some(c=>c.id==='deepseek') && vm.modelPickerCategories.some(c=>c.id==='hunyuan') && vm.modelPickerCategories.some(c=>c.id==='media'));
+  vm.modelCategory='media';vm.modelQuery='';
+  assert.equal(vm.pickerFilteredModels.length,1);
+  assert.equal(vm.pickerFilteredModels[0].id,'kling-video-v3');
+  vm.modelQuery='deepseek';
+  assert.equal(vm.pickerFilteredModels.length,1);
+  vm.pickModel('deepseek-v4.1-flash');
+  assert.equal(vm.current.model,'deepseek-v4.1-flash');
+  assert.equal(vm.modelPickerOpen,false);
+  vm.modelQuery='';vm.modelCategory='all';
+});
+api.stream=async(path,body,onEvent)=>{
+  calls.push({path,body});
+  onEvent({choices:[{delta:{content:'首字响应'},finish_reason:null}]});
+  onEvent({choices:[{delta:{content:'完成'},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:20,total_tokens:120,prompt_tokens_details:{cached_tokens:64}}});
+};
+vm.input='测首字与缓存';await vm.send();flush();
+check('流式对话记录首字耗时与缓存命中且支持已完成回复重新生成',()=>{
+  const m=vm.current.messages.at(-1);
+  assert.equal(m.status,'complete');
+  assert.equal(vm.canRetry,false);
+  assert.equal(vm.canRegenerate,true);
+  assert.ok(vm.ttfbLabel(m).startsWith('首字 '));
+  assert.ok(vm.usageLabel(m).includes('缓存命中 64'));
+});
+api.stream=async(path,body,onEvent)=>{calls.push({path,body});onEvent({choices:[{delta:{content:'重新生成的新回答'},finish_reason:'stop'}]});};
+await vm.regenerate();flush();
+check('重新生成替换最后回复但不重复追加提问',()=>{
+  assert.equal(vm.current.messages.length,2);
+  assert.equal(vm.current.messages.at(-1).content,'重新生成的新回答');
+});
+vm.toggleEnterToSend();
+check('Enter 发送开关可切换并持久化且清空消息安全生效',()=>{
+  assert.equal(vm.enterToSend,true);
+  assert.equal(create().enterToSend,true);
+  vm.toggleEnterToSend();
+  assert.equal(vm.enterToSend,false);
+  vm.clearMessages();
+  assert.equal(vm.current.messages.length,0);
+});
+const armorHeaders=[];
+api.resolveArmor=async(model,account,extraHeaders)=>{
+  armorHeaders.push({model,account,extraHeaders});
+  return {model,account,effective:!(extraHeaders && extraHeaders['X-RelayPool-Armor']==='0'),active_status:extraHeaders?.['X-RelayPool-Armor']==='0'?'request_disabled':'injected'};
+};
+const streamHeaders=[];
+api.stream=async(path,body,onEvent,signal,onHeaders,extraHeaders)=>{
+  streamHeaders.push(extraHeaders||null);
+  onEvent({choices:[{delta:{content:'不注破甲测试'},finish_reason:'stop'}]});
+};
+let keyArmorCalled=null;
+api.setCurrentKeyArmor=async enabled=>{keyArmorCalled=enabled;return {enabled};};
+vm.current.model='deepseek-v4.1-flash';
+assert.equal(vm.injectArmor,true,'新会话默认应允许注入破甲预设');
+vm.toggleInjectArmor();
+await vm.inspectArmor();
+vm.input='关闭破甲发消息';await vm.send();flush();
+check('关闭本会话破甲注入时诊断与对话请求均附带 X-RelayPool-Armor: 0 且可持久化',()=>{
+  assert.equal(vm.injectArmor,false);
+  assert.equal(armorHeaders.at(-1).extraHeaders['X-RelayPool-Armor'],'0');
+  assert.equal(vm.armorPreview.active_status,'request_disabled');
+  assert.equal(streamHeaders.at(-1)['X-RelayPool-Armor'],'0');
+  assert.equal(create().injectArmor,false);
+  vm.create();
+  assert.equal(vm.injectArmor,false,'新建会话应继承当前破甲注入设置');
+});
+vm.keyPolicy={all_models:true,all_accounts:true,models:[],account_ids:[],armor_allowed:true,armor_enabled:false};
+await vm.enableKeyArmor();
+check('开启当前密钥破甲总开关更新权限并刷新本会话诊断',()=>{
+  assert.equal(keyArmorCalled,true);
+  assert.equal(vm.keyPolicy.armor_enabled,true);
+  assert.equal(vm.injectArmor,true);
+  assert.equal(vm.armorPreview.effective,true);
+});
 console.log(JSON.stringify({passed:true,checks:checked,real_upstream_called:false}));

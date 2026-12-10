@@ -319,3 +319,58 @@ func TestOverviewStatsUsesRequestedModelWhenUnmapped(t *testing.T) {
 		t.Errorf("an unmapped request must fall back to requested_model: %+v", stats.Models)
 	}
 }
+
+func TestOverviewStatsFilteredAndAllTimeDynamicSpan(t *testing.T) {
+	st := openTestStore(t)
+	ctx := t.Context()
+
+	seedRequest(t, st, RequestLog{
+		ID: "req_old45", Status: StatusOK, Protocol: "messages",
+		AccountID: "acc_wb", Provider: "workbuddy",
+		RequestedModel: "claude-sonnet-4.5", MappedModel: "claude-sonnet-4.5",
+		LatencyMs: intp(400), TTFBMs: intp(120), TotalTokens: intp(80),
+	})
+	old := time.Now().UTC().Add(-45 * 24 * time.Hour)
+	if _, err := st.db.ExecContext(ctx, `UPDATE request_logs SET created_at = ? WHERE id = 'req_old45'`, formatTime(old)); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+	seedRequest(t, st, RequestLog{
+		ID: "req_recent_wb", Status: StatusOK, Protocol: "messages",
+		AccountID: "acc_wb", Provider: "workbuddy",
+		RequestedModel: "claude-sonnet-4.5", MappedModel: "claude-sonnet-4.5",
+		LatencyMs: intp(300), TTFBMs: intp(90), TotalTokens: intp(40),
+	})
+	seedRequest(t, st, RequestLog{
+		ID: "req_recent_qd", Status: StatusError, Protocol: "messages",
+		AccountID: "acc_qd", Provider: "qoder",
+		RequestedModel: "claude-sonnet-4.5", MappedModel: "claude-sonnet-4.5",
+		ErrorKind: "rate_limit", ErrorCode: "429",
+		LatencyMs: intp(200), TTFBMs: intp(180), TotalTokens: intp(10),
+	})
+
+	all, err := st.OverviewStatsFiltered(ctx, time.Time{}, 30, 0, StatsFilter{})
+	if err != nil {
+		t.Fatalf("all-time stats: %v", err)
+	}
+	if all.Summary.Requests != 3 {
+		t.Fatalf("expected 3 total requests across 45d history, got %d", all.Summary.Requests)
+	}
+	var bucketSum int64
+	for _, b := range all.Series {
+		bucketSum += b.Requests
+	}
+	if bucketSum != 3 {
+		t.Fatalf("all-time dynamic series sum=%d, want 3 (old request missed)", bucketSum)
+	}
+	if len(all.ModelAccounts) != 2 {
+		t.Fatalf("expected 2 model_accounts cross rows, got %+v", all.ModelAccounts)
+	}
+
+	qd, err := st.OverviewStatsFiltered(ctx, time.Time{}, 30, 0, StatsFilter{Provider: "qoder"})
+	if err != nil {
+		t.Fatalf("filtered stats: %v", err)
+	}
+	if qd.Summary.Requests != 1 || qd.Summary.Failures != 1 || len(qd.Accounts) != 1 || qd.Accounts[0].AccountID != "acc_qd" {
+		t.Fatalf("unexpected qoder filtered stats: %+v", qd)
+	}
+}

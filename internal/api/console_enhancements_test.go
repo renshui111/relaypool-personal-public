@@ -199,3 +199,153 @@ func TestRequestLogExtendedFiltersAndFields(t *testing.T) {
 		t.Fatalf("account stats missing token totals: %d %s", statsW.Code, statsW.Body.String())
 	}
 }
+
+func TestOverviewStatsAllToday6hFilterAndModelRoutes(t *testing.T) {
+	s := newTestServerNoAdapter(t)
+
+	// 创建两个共享同一个统一模型 claude-sonnet-4.5 的账号（跨渠道主备优先级）+ 一个正在单模型冷却的账号。
+	a1, err := s.store.CreateAccount(t.Context(), store.Account{
+		Name: "主力 WorkBuddy", Provider: "workbuddy", Region: "cn", AuthType: "oauth",
+		Enabled: true, Priority: 20, Weight: 100, MaxInflight: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, err := s.store.CreateAccount(t.Context(), store.Account{
+		Name: "备用 Qoder", Provider: "qoder", Region: "global", AuthType: "oauth",
+		Enabled: true, Priority: 10, Weight: 50, MaxInflight: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, acc := range []store.Account{a1, a2} {
+		if err := s.store.UpsertCredential(t.Context(), store.Credential{
+			AccountID: acc.ID, Format: "json", Payload: []byte(`{"access_token":"tok"}`), AuthType: "oauth",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		models := []string{"claude_sonnet_4_5", "glm-5.2", "deepseek-v4.1-flash"}
+		if acc.ID == a2.ID {
+			models = []string{"claude-4-5-sonnet", "deepseek-v4.1-flash-1017"}
+		}
+		item := s.accountPoolItem(acc)
+		item.Models = models
+		s.pool.Upsert(item)
+	}
+	s.pool.MarkClassified(a2.ID, pool.Classified{Kind: pool.KindRateLimit, Model: "claude-4-5-sonnet", Cooldown: 3 * time.Minute}, 3)
+
+	// 插入三条最近调用（2 条属于 a1/workbuddy，1 条失败属于 a2/qoder），测试各窗口、维度过滤及 model_routes 聚合。
+	ttfb1, lat1, tok1 := 150, 500, 90
+	ttfb2, lat2, tok2 := 240, 800, 30
+	for _, item := range []struct {
+		id, acc, prov, model string
+		ttfb, lat, tok       int
+		status               string
+	}{
+		{"req_old", a1.ID, "workbuddy", "claude_sonnet_4_5", ttfb1, lat1, tok1, store.StatusOK},
+		{"req_now1", a1.ID, "workbuddy", "claude_sonnet_4_5", ttfb1, lat1, tok1, store.StatusOK},
+		{"req_now2", a2.ID, "qoder", "claude-4-5-sonnet", ttfb2, lat2, tok2, store.StatusError},
+	} {
+		tVal, lVal, tokVal := item.ttfb, item.lat, item.tok
+		if err := s.store.StartRequest(t.Context(), store.RequestLog{
+			ID: item.id, APIKeyID: "k1", Protocol: "messages",
+			RequestedModel: item.model, MappedModel: item.model,
+			Status: store.StatusStreaming,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		errKind := ""
+		if item.status == store.StatusError {
+			errKind = pool.KindRateLimit
+		}
+		if err := s.store.FinishRequest(t.Context(), store.RequestLog{
+			ID: item.id, Status: item.status, AccountID: item.acc, Provider: item.prov,
+			MappedModel: item.model, LatencyMs: &lVal, TTFBMs: &tVal, TotalTokens: &tokVal,
+			ErrorKind: errKind, ErrorCode: "429",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, win := range []string{"6h", "today"} {
+		w := loginTestRequest(s, "GET", "/admin/stats?window="+win, "")
+		if w.Code != 200 {
+			t.Fatalf("stats window=%s status=%d %s", win, w.Code, w.Body.String())
+		}
+	}
+
+	allW := loginTestRequest(s, "GET", "/admin/stats?window=all", "")
+	if allW.Code != 200 {
+		t.Fatalf("stats window=all status=%d %s", allW.Code, allW.Body.String())
+	}
+	var allPayload struct {
+		Window  string `json:"window"`
+		Windows []struct {
+			Key string `json:"key"`
+		} `json:"windows"`
+		Summary struct {
+			Requests int64 `json:"requests"`
+		} `json:"summary"`
+		Series []struct {
+			Requests int64 `json:"requests"`
+		} `json:"series"`
+		ModelRoutes []struct {
+			Model         string   `json:"model"`
+			CategoryID    string   `json:"category_id"`
+			Subcategory   string   `json:"subcategory"`
+			Aliases       []string `json:"aliases"`
+			AccountsTotal int      `json:"accounts_total"`
+			AccountsReady int      `json:"accounts_ready"`
+			AccountsCool  int      `json:"accounts_cooling"`
+			Requests      int64    `json:"requests"`
+			Matches       []struct {
+				AccountID string `json:"account_id"`
+				State     string `json:"state"`
+				Tier      int    `json:"tier"`
+				Primary   bool   `json:"primary"`
+				Requests  int64  `json:"requests"`
+			} `json:"matches"`
+		} `json:"model_routes"`
+	}
+	if err := json.Unmarshal(allW.Body.Bytes(), &allPayload); err != nil {
+		t.Fatal(err)
+	}
+	if len(allPayload.Windows) != 7 || allPayload.Summary.Requests != 3 {
+		t.Fatalf("unexpected all payload windows/requests: windows=%d requests=%d", len(allPayload.Windows), allPayload.Summary.Requests)
+	}
+	var seriesSum int64
+	for _, b := range allPayload.Series {
+		seriesSum += b.Requests
+	}
+	if seriesSum != 3 {
+		t.Fatalf("all-window series missed historical rows: seriesSum=%d want 3", seriesSum)
+	}
+	var foundSonnet, foundDeepSeek bool
+	for _, mr := range allPayload.ModelRoutes {
+		if mr.Model == "deepseek-v4.1-flash" {
+			foundDeepSeek = true
+			if mr.CategoryID != "deepseek" || mr.Subcategory != "DeepSeek V4.1 系列" || mr.AccountsTotal != 2 || len(mr.Aliases) != 2 {
+				t.Fatalf("expected cross-platform deepseek-v4.1-flash variants merged: %+v", mr)
+			}
+		}
+		if mr.Model != "claude-sonnet-4.5" {
+			continue
+		}
+		foundSonnet = true
+		if mr.CategoryID != "claude" || mr.Subcategory != "Claude 4.5+ 系列" || mr.AccountsTotal != 2 || mr.AccountsReady != 1 || mr.AccountsCool != 1 || mr.Requests != 3 {
+			t.Fatalf("unexpected sonnet route counts: %+v", mr)
+		}
+		if len(mr.Matches) != 2 || mr.Matches[0].AccountID != a1.ID || !mr.Matches[0].Primary || mr.Matches[0].Requests != 2 || mr.Matches[1].State != "model_cooldown" {
+			t.Fatalf("unexpected sonnet route matches: %+v", mr.Matches)
+		}
+	}
+	if !foundSonnet || !foundDeepSeek {
+		t.Fatalf("missing canonical claude-sonnet-4.5 or deepseek-v4.1-flash route in %+v", allPayload.ModelRoutes)
+	}
+
+	// 按渠道过滤应只统计 qoder 的 1 条失败请求。
+	filtW := loginTestRequest(s, "GET", "/admin/stats?window=all&provider=qoder", "")
+	if filtW.Code != 200 || !strings.Contains(filtW.Body.String(), `"requests":1`) || !strings.Contains(filtW.Body.String(), `"failures":1`) {
+		t.Fatalf("unexpected provider filter response: %d %s", filtW.Code, filtW.Body.String())
+	}
+}

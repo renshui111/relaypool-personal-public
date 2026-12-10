@@ -37,4 +37,24 @@ scope.RP.checkinAccount=async id=>{batchCalls++;return {status:'success',message
 await vm.loadAccounts();
 await vm.claimAll();
 check('一键领取全部仅提交未领账号且汇总更新状态',()=>{assert.equal(batchCalls,2);assert.equal(vm.results.p1.status,'success');assert.equal(vm.results.p2.status,'success');assert.equal(vm.results.done,undefined);assert.equal(vm.claimingAll,false);});
+let patched=[];
+scope.RP.patchAccount=async(id,body)=>{patched.push({id,body});return {id,...body};};
+await vm.selectModality('code');
+assert.equal(query.modality,'code');
+assert.equal(query.offset,0);
+await vm.selectStatus('claimable');
+assert.equal(query.status,'claimable');
+await vm.toggleAutoCheckin(accounts[0],{target:{checked:true}});
+check('用途与状态胶囊筛选重置分页且支持快捷切换自动领取',()=>{
+  assert.equal(accounts[0].auto_checkin,true);
+  assert.equal(patched.at(-1).id,'p1');
+  assert.equal(patched.at(-1).body.auto_checkin,true);
+});
+scope.RP.patchAccount=async()=>{throw Error('save err');};
+const ev={target:{checked:false}};
+await vm.toggleAutoCheckin(accounts[0],ev);
+check('自动领取保存失败时恢复开关原状态',()=>{
+  assert.equal(accounts[0].auto_checkin,true);
+  assert.equal(ev.target.checked,true);
+});
 console.log(JSON.stringify({passed:true,checks,real_claims:false}));

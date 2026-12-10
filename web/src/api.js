@@ -235,7 +235,7 @@
     getArmor: (name) => request("GET", "/admin/armor/" + encodeURIComponent(name)),
     // resolveArmor reports which preset a model would receive. Selection is by
     // model, so there is no account parameter any more.
-    resolveArmor: (model, account = "") => request("GET", "/admin/armor/resolve?model=" + encodeURIComponent(model) + (account ? "&account_id=" + encodeURIComponent(account) : "")),
+    resolveArmor: (model, account = "", extraHeaders = {}) => request("GET", "/admin/armor/resolve?model=" + encodeURIComponent(model) + (account ? "&account_id=" + encodeURIComponent(account) : ""), undefined, extraHeaders),
 
     // ---- 密钥 ----
     listKeys: () => request("GET", "/admin/keys"),
@@ -250,7 +250,13 @@
     // ---- 统计 ----
     // One call returns every aggregate the overview needs, so the cards and the
     // chart can never disagree about the same window.
-    stats: (window) => request("GET", "/admin/stats" + (window ? "?window=" + encodeURIComponent(window) : "")),
+    stats: (window, filter) => {
+      const q = [];
+      if (window) q.push("window=" + encodeURIComponent(window));
+      if (filter && filter.provider) q.push("provider=" + encodeURIComponent(filter.provider));
+      if (filter && filter.account_id) q.push("account_id=" + encodeURIComponent(filter.account_id));
+      return request("GET", "/admin/stats" + (q.length ? "?" + q.join("&") : ""));
+    },
 
     // ---- 日志 ----
     listRequests: (params) => {
@@ -267,9 +273,9 @@
   window.RP = api;
 
   // 共用流读取器：处理跨包中文、CRLF、多行事件及断线，取消会释放连接。
-  async function stream(path, body, onEvent, signal, onHeaders) {
+  async function stream(path, body, onEvent, signal, onHeaders, extraHeaders = {}) {
     if (!keyValue) key.reload();
-    const resp = await fetch(baseUrl() + path, {method:"POST", headers:{"Content-Type":"application/json", "Authorization":"Bearer " + keyValue}, body:JSON.stringify(body), signal, redirect:"error", cache:"no-store"});
+    const resp = await fetch(baseUrl() + path, {method:"POST", headers:{"Content-Type":"application/json", "Authorization":"Bearer " + keyValue, ...extraHeaders}, body:JSON.stringify(body), signal, redirect:"error", cache:"no-store"});
     // 错误响应同样带有请求与预设诊断，先读取头再处理错误。
     if (onHeaders) onHeaders(resp.headers);
     if (!resp.ok) {

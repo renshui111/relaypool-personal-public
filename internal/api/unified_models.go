@@ -24,6 +24,18 @@ func (s *Server) handleUnifiedModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": s.unifiedModelCatalog(p)})
 }
 
+func canonicalUnifiedModelID(provider, native string) string {
+	id := pool.CanonicalModelID(native)
+	// These names select an upstream policy, not a fixed shared model.
+	switch id {
+	case "auto", "default", "speed", "lite", "balanced-model", "fast-model", "deep-model":
+		if provider != "" {
+			id = provider + "/" + id
+		}
+	}
+	return id
+}
+
 func (s *Server) unifiedModelCatalog(p store.KeyPermissions) []map[string]any {
 	groups := map[string]map[string]modelVariant{}
 	for _, item := range s.pool.Items() {
@@ -34,12 +46,7 @@ func (s *Server) unifiedModelCatalog(p store.KeyPermissions) []map[string]any {
 			if strings.TrimSpace(native) == "" || !s.keyAllowsModel(p, native, item.Provider) {
 				continue
 			}
-			id := pool.CanonicalModelID(native)
-			// These names select an upstream policy, not a fixed shared model.
-			switch id {
-			case "auto", "default", "speed", "lite", "balanced-model", "fast-model", "deep-model":
-				id = item.Provider + "/" + id
-			}
+			id := canonicalUnifiedModelID(item.Provider, native)
 			if groups[id] == nil {
 				groups[id] = map[string]modelVariant{}
 			}

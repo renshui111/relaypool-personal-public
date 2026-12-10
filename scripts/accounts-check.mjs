@@ -15,4 +15,19 @@ check(()=>{
   assert.equal(a.filter(ranked,{sort:'priority'}).map(r=>r.id).join(','),'off,high,low');
   assert.equal(a.filter(ranked,{sort:'state'}).map(r=>r.id).join(','),'low,high,off');
 });
+check(()=>{
+  assert.equal(a.filter(rows,{state:'attention'}).map(r=>r.id).join(','),'three,four');
+  const s=a.summary([...rows,{id:'five',enabled:true,has_credential:true,status:'ready',ready:true,checkin:{supported:true},auto_checkin:true}]);
+  assert.equal(s.cooldown,1);
+  assert.equal(s.attention,2);
+  assert.equal(s.autoCheckin,1);
+  assert.equal(a.quotaProgress(null),null);
+  assert.equal(a.quotaProgress({state:'unsupported'}),null);
+  const qp=a.quotaProgress({state:'ok',amounts:[{label:'月度积分',remaining:120,total:1000,unit:'pts'}]});
+  assert.equal(qp.pct,12);
+  assert.equal(qp.tone,'err');
+  const groups=a.groupModels(['deepseek-v4.1-flash','hy4flash','kling-video-v3','claude-sonnet-4.5']);
+  assert.equal(groups.length,4);
+  assert.equal(a.groupModels(['deepseek-v4.1-flash','hy4flash'],'hy4')[0].id,'hunyuan');
+});
 console.log(JSON.stringify({passed:true,checks}));

@@ -209,11 +209,59 @@
 
   // ---------- 应用状态 ----------
 
+  const LS_THEME = "relaypool.theme";
+  const themeOrder = ["dark", "light", "system"];
+  const themeLabels = { dark: "深空暗色", light: "冰川浅色", system: "跟随系统" };
+  function readThemeMode() {
+    try {
+      const v = localStorage.getItem(LS_THEME);
+      return themeOrder.includes(v) ? v : "dark";
+    } catch {
+      return "dark";
+    }
+  }
+  function resolveTheme(mode) {
+    if (mode === "light" || mode === "dark") return mode;
+    try {
+      return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  }
+  function applyDocumentTheme(mode) {
+    const resolved = resolveTheme(mode);
+    try {
+      if (document && document.documentElement) {
+        document.documentElement.dataset.theme = resolved;
+      }
+      const meta = document && document.querySelector ? document.querySelector('meta[name="theme-color"]') : null;
+      if (meta) meta.setAttribute("content", resolved === "dark" ? "#080c14" : "#f3f6fc");
+    } catch {}
+    return resolved;
+  }
+  const initialThemeMode = readThemeMode();
+  const initialResolvedTheme = applyDocumentTheme(initialThemeMode);
+
   const app = reactive({
     // 路由
     route: "overview",
     routeParam: null,
     get pageTitle() { return ({overview:'概览',chat:'聊天',accounts:'账号池',account:'账号详情',benefits:'福利中心',armor:'破甲预设',logs:'请求日志',keys:'API 密钥',settings:'连接设置'})[this.route] || '工作台'; },
+
+    // 主题
+    themeMode: initialThemeMode,
+    resolvedTheme: initialResolvedTheme,
+    get themeLabel() { return themeLabels[this.themeMode] || "深空暗色"; },
+    setTheme(mode) {
+      const next = themeOrder.includes(mode) ? mode : "dark";
+      this.themeMode = next;
+      try { localStorage.setItem(LS_THEME, next); } catch {}
+      this.resolvedTheme = applyDocumentTheme(next);
+    },
+    cycleTheme() {
+      const idx = themeOrder.indexOf(this.themeMode);
+      this.setTheme(themeOrder[(idx + 1) % themeOrder.length]);
+    },
 
     // 连接状态
     authed: false,
@@ -539,12 +587,26 @@
       };
     }
 
+    function readViewMode() {
+      try { return localStorage.getItem("relaypool.accounts.viewMode") === "table" ? "table" : "cards"; }
+      catch { return "cards"; }
+    }
+
     return reactive({
       loading: true,
       error: "",
       list: [],
       createOpen: false,
       creating: false,
+      onboardTab: "login",
+      testPanelOpen: false,
+      cooldownBusyMap: {},
+      viewMode: readViewMode(),
+      setViewMode(mode) {
+        this.viewMode = mode === "table" ? "table" : "cards";
+        try { localStorage.setItem("relaypool.accounts.viewMode", this.viewMode); } catch {}
+      },
+      get onboardOpen() { return this.login.open || this.createOpen; },
       form: blankForm(),
       providers: [],
       query: "",
@@ -555,6 +617,30 @@
       get visibleList(){return RPAccounts.filter(this.list,{query:this.query,provider:this.providerFilter,region:this.regionFilter,state:this.stateFilter,sort:this.sortMode});},
       get summary(){return RPAccounts.summary(this.list);},
       get availableProviders(){return this.providers.filter(p=>this.list.some(a=>a.provider===p.id));},
+      providerCount(providerId){return this.list.filter(a=>a.provider===providerId).length;},
+      toggleStateCard(target){this.stateFilter = this.stateFilter === target ? "" : target;},
+      quotaProgress(acc){return RPAccounts.quotaProgress(acc?.quota);},
+      slotBlocks(acc){
+        const max = Math.max(1, Math.min(6, Number(acc?.effective_max_inflight || acc?.max_inflight) || 4));
+        const used = Math.max(0, Math.min(max, Number(acc?.in_flight) || 0));
+        return Array.from({length:max}, (_, idx) => ({ idx, on: idx < used }));
+      },
+      resultByAccount(id){
+        for(let i=this.testResults.length-1; i>=0; i--){
+          if(this.testResults[i]?.id === id) return this.testResults[i];
+        }
+        return null;
+      },
+      async clearCooldown(acc){
+        if(!acc || this.cooldownBusyMap[acc.id])return;
+        this.cooldownBusyMap = { ...this.cooldownBusyMap, [acc.id]: true };
+        try{
+          await RP.clearAccountCooldown(acc.id, "");
+          toast("已解除 " + (acc.name || acc.id) + " 的冷却状态");
+          await this.reload();
+        }catch(e){reportErr(e,"解除冷却失败");}
+        finally{this.cooldownBusyMap = { ...this.cooldownBusyMap, [acc.id]: false };}
+      },
       clearFilters(){this.query="";this.providerFilter="";this.regionFilter="";this.stateFilter="";this.sortMode="created";},
       quotaBusy: false,
       quotaPending: false,
@@ -591,6 +677,7 @@
         if(this.testBusy)return;
         const ids=id?[id]:filtered?this.visibleList.map(a=>a.id):[];
         if(filtered && !ids.length)return;
+        this.testPanelOpen=true;
         this.testBusy=true;this.testError="";this.testResults=[];this.testTotal=0;this.testController=new AbortController();
         try {
           await RP.stream("/admin/accounts/test",{ids,model:this.testModel.trim()},event=>{
@@ -689,6 +776,8 @@
       openCreate() {
         // Always start from defaults so a previous attempt's values or a stale
         // half-filled form cannot leak into a new account.
+        this.login.close();
+        this.onboardTab = "manual";
         this.form = blankForm();
         this.createOpen = true;
       },
@@ -700,9 +789,25 @@
 
       // API 接入提供独立入口，直接展示中转地址、密钥和模型表单。
       openAPICreate() {
-        this.openCreate();
+        this.login.close();
+        this.form = blankForm();
+        this.onboardTab = "api";
+        this.createOpen = true;
         this.form.provider = "openai-compatible";
         this.selectProvider();
+      },
+
+      openOnboard(tab = "login") {
+        if (tab === "api") { this.openAPICreate(); return; }
+        if (tab === "manual") { this.openCreate(); return; }
+        this.resetForm();
+        this.onboardTab = "login";
+        this.openLogin();
+      },
+
+      closeOnboard() {
+        this.login.close();
+        this.resetForm();
       },
 
       async create() {
@@ -852,7 +957,7 @@
           finally{if(this._epoch===epoch)this._polling=false;}
         },
       },
-      async openLogin(){if(!this.providers.length)await this.reload();this.login.openPanel();},
+      async openLogin(){this.resetForm();this.onboardTab="login";if(!this.providers.length)await this.reload();this.login.openPanel();},
       closeLogin(){this.login.close();},
       async completeLogin() {
         const L=this.login,id=L.loginId,epoch=L._epoch;if(L.completing||!L.callbackInput.trim())return;L.completing=true;L.callbackError="";
@@ -927,6 +1032,14 @@
       modelsEdit: false,
       modelsText: "",
       modelsSaving: false,
+      modelQuery: "",
+      get groupedModels() {
+        return RPAccounts.groupModels(vm.acc?.models || [], vm.modelQuery);
+      },
+      amountPct(q) {
+        if (!q || typeof q.remaining !== "number" || typeof q.total !== "number" || !Number.isFinite(q.remaining) || !Number.isFinite(q.total) || q.total <= 0) return null;
+        return Math.max(0, Math.min(100, Math.round(q.remaining / q.total * 100)));
+      },
       get browserLoginSupported(){
         return ["workbuddy","claude","gemini","codearts","officeace","qoder","trae","trae-intl"].includes(vm.acc?.provider);
       },
@@ -1104,7 +1217,7 @@
         vm.acc = null;
         vm.armorList = null;
         vm.quota=null;vm.catalog=null;
-        vm.probeResult=null;vm.probeError="";vm.modelsEdit=false;
+        vm.probeResult=null;vm.probeError="";vm.modelsEdit=false;vm.modelQuery="";
         vm.resolveResult = null;
         try {
           // The account is required; the preset list is optional (armor may be
@@ -1200,6 +1313,11 @@
       error: "",
       info: null, // {enabled, default, families, data}
       openPreset: null, // 当前查看正文的预设
+      tab: "presets", // "presets" | "bindings"
+      query: "",
+      familyFilter: "", // "" | "__custom__" | "__none__" | <family>
+      createOpen: false,
+      packOpen: false,
 
       importBusy: false,
       importForm: {name:"", family:"", description:"", body:""},
@@ -1242,7 +1360,7 @@
           // 提交前下载现有配置；服务器仍以指纹检查防止另一窗口同时修改。
           this.downloadPack(previous,'relaypool-armor-before-import');
           await RP.importArmorPack(this.pack,this.packMode,previous.state_sha256);
-          this.pack=null;this.packPreview=null;await this.reload();toast('预设包已导入，原配置备份已下载；密钥权限未改变');
+          this.pack=null;this.packPreview=null;this.packOpen=false;await this.reload();toast('预设包已导入，原配置备份已下载；密钥权限未改变');
         }catch(e){this.packError=e.message;this.packPreview=null;}finally{this.packBusy=false;}
       },
       bindingForm: {model:"", preset:""},
@@ -1251,20 +1369,163 @@
       previewModel: "",
       previewResult: null,
       previewBusy: false,
-      get curated() { return (this.info?.data || []).filter(p=>p.auto_selectable); },
-      get customPresets() { return (this.info?.data || []).filter(p=>p.imported); },
+      get allPresets() { return this.info?.data || []; },
+      get curated() { return this.allPresets.filter(p=>p.auto_selectable); },
+      get customPresets() { return this.allPresets.filter(p=>p.imported); },
+      get bindings() { return Object.entries(this.info?.model_bindings || {}).map(([model,preset])=>({model,preset})); },
+      get summary() {
+        const bindings = this.bindings;
+        const disabledBindings = bindings.filter(b => b.preset === "off").length;
+        return {
+          total: this.allPresets.length,
+          curated: this.curated.length,
+          custom: this.customPresets.length,
+          families: (this.info?.families || []).length,
+          bindings: bindings.length,
+          disabledBindings,
+          assignedBindings: bindings.length - disabledBindings,
+          allowPerRequest: !!this.info?.allow_per_request,
+        };
+      },
+      get familyOptions() {
+        const list = this.allPresets;
+        const counts = new Map();
+        for (const p of list) {
+          const key = p.family || "__none__";
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        const out = [
+          { value: "", label: "全部预设", count: list.length },
+          { value: "__custom__", label: "自定义", count: this.customPresets.length },
+        ];
+        const fams = Array.from(counts.keys()).sort((a, b) => {
+          if (a === "__none__") return 1;
+          if (b === "__none__") return -1;
+          return a.localeCompare(b);
+        });
+        for (const fam of fams) {
+          out.push({
+            value: fam,
+            label: fam === "__none__" ? "仅手动绑定" : fam,
+            count: counts.get(fam),
+          });
+        }
+        return out;
+      },
+      get visiblePresets() {
+        const q = String(this.query || "").trim().toLowerCase();
+        const fam = this.familyFilter;
+        const filtered = this.allPresets.filter(p => {
+          if (fam === "__custom__" && !p.imported) return false;
+          if (fam === "__none__" && p.family) return false;
+          if (fam && fam !== "__custom__" && fam !== "__none__" && p.family !== fam) return false;
+          if (!q) return true;
+          const hay = [
+            p.name,
+            p.description,
+            p.family,
+            p.coverage,
+            p.selection_note,
+            (p.model_prefixes || []).join(" "),
+          ].filter(Boolean).join(" ").toLowerCase();
+          return hay.includes(q);
+        });
+        return filtered.sort((a, b) =>
+          (Number(!!b.auto_selectable) - Number(!!a.auto_selectable)) ||
+          (Number(!!b.imported) - Number(!!a.imported)) ||
+          a.name.localeCompare(b.name)
+        );
+      },
+      get quickSampleModels() {
+        const matrix = this.info?.coverage_matrix || [];
+        const out = [];
+        for (const row of matrix) {
+          const hit = (row.models || []).find(m => m.available) || (row.models || [])[0];
+          if (hit && hit.model && !out.includes(hit.model)) out.push(hit.model);
+          if (out.length >= 6) break;
+        }
+        return out;
+      },
+      selectPresetsFilter(fam) {
+        this.tab = "presets";
+        this.familyFilter = fam || "";
+      },
+      testModel(model) {
+        this.previewModel = String(model || "").trim();
+        if (this.previewModel) this.resolveModel();
+      },
+      startBindPreset(presetName) {
+        this.closeDrawers();
+        this.tab = "bindings";
+        this.bindingForm.preset = presetName || "";
+      },
+      editBinding(b) {
+        this.tab = "bindings";
+        this.bindingForm.model = b?.model || "";
+        this.bindingForm.preset = b?.preset || "";
+      },
+      async clearBinding(model) {
+        if (this.bindingBusy || !model) return;
+        this.bindingBusy = true;
+        this.bindingResult = null;
+        try {
+          await RP.bindArmor(model, "");
+          await this.reload();
+          toast("已恢复该模型的自动匹配");
+        } catch (e) {
+          reportErr(e, "解除模型绑定失败");
+        } finally {
+          this.bindingBusy = false;
+        }
+      },
+      openCreate() {
+        this.openPreset = null;
+        this.packOpen = false;
+        this.createOpen = true;
+      },
+      openPack() {
+        this.openPreset = null;
+        this.createOpen = false;
+        this.packOpen = true;
+      },
+      closeDrawers() {
+        this.openPreset = null;
+        this.createOpen = false;
+        this.packOpen = false;
+      },
+      async copyText(text, label) {
+        try {
+          await navigator.clipboard.writeText(String(text || ""));
+          toast((label || "内容") + "已复制");
+        } catch {
+          toast("复制失败，请手动选中复制", false);
+        }
+      },
+      selectionKindLabel(kind) {
+        if (kind === "binding") return "模型专属绑定";
+        if (kind === "version") return "版本专用预设";
+        if (kind === "family") return "系列默认预设";
+        if (kind === "default") return "全局兜底预设";
+        return kind || "自动匹配";
+      },
+      shortHash(h) {
+        return h ? String(h).slice(0, 12) : "—";
+      },
+      byteLength(s) {
+        return new Blob([String(s || "")]).size;
+      },
       async resolveModel() {
         if(!this.previewModel.trim() || this.previewBusy)return;
         this.previewResult=null;
         this.previewBusy=true;
         try { this.previewResult=await RP.resolveArmor(this.previewModel.trim()); } catch(e){reportErr(e,'预览匹配失败');} finally{this.previewBusy=false;}
       },
-      get bindings() { return Object.entries(this.info?.model_bindings || {}).map(([model,preset])=>({model,preset})); },
       async readLocalFile(ev) {
         const vm=this;const file=ev.target.files?.[0];if(!file)return;
-        if(file.size>1048576){toast("提示文件不能超过 1 MB",false);return;}
+        if(file.size>1048576){toast("提示文件不能超过 1 MB",false);ev.target.value='';return;}
         vm.importForm.body=await file.text();
         vm.importForm.name=file.name.replace(/\.[^.]+$/,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70) || 'custom-preset';
+        ev.target.value='';
       },
       async importPreset() {
         const vm=this;if(vm.importBusy)return;vm.importBusy=true;
@@ -1272,7 +1533,10 @@
           const body={family:vm.importForm.family.trim(),description:vm.importForm.description.trim()};
           body.body=vm.importForm.body;
           const result=await RP.importArmor(vm.importForm.name.trim(),body);
+          vm.importForm={name:"", family:"", description:"", body:""};
           vm.bindingForm.preset=result.name;
+          vm.createOpen=false;
+          vm.tab="bindings";
           await vm.reload();toast("预设已导入，请绑定到实际模型后使用");
         } catch(e){reportErr(e,"导入失败");}
         finally {vm.importBusy=false;}
@@ -1324,6 +1588,8 @@
 
       async open(name) {
         const vm = this;
+        vm.createOpen = false;
+        vm.packOpen = false;
         try {
           const p = await RP.getArmor(name);
           vm.openPreset = p;
@@ -1336,10 +1602,51 @@
 
   // ===== 密钥 =====
   function newKeysVM() {
+    function readKeyViewMode() {
+      try { return localStorage.getItem("relaypool.keys.viewMode") === "table" ? "table" : "cards"; }
+      catch { return "cards"; }
+    }
     return reactive({
       loading: true,
       error: "",
       list: [],
+      editorOpen: false,
+      query: "",
+      scopeFilter: "",
+      viewMode: readKeyViewMode(),
+      setViewMode(mode) {
+        this.viewMode = mode === "table" ? "table" : "cards";
+        try { localStorage.setItem("relaypool.keys.viewMode", this.viewMode); } catch {}
+      },
+      get summary() {
+        const list = this.list || [];
+        const admin = list.filter(k => k.scope === "admin").length;
+        const inference = list.length - admin;
+        const enabled = list.filter(k => k.enabled).length;
+        const armorEnabled = list.filter(k => k.permissions?.armor_allowed && k.permissions?.armor_enabled).length;
+        return { total: list.length, admin, inference, enabled, armorEnabled };
+      },
+      get visibleList() {
+        const q = String(this.query || "").trim().toLowerCase();
+        return (this.list || []).filter(k => {
+          if (this.scopeFilter === "admin" && k.scope !== "admin") return false;
+          if (this.scopeFilter === "inference" && k.scope === "admin") return false;
+          if (this.scopeFilter === "armor" && !(k.permissions?.armor_allowed && k.permissions?.armor_enabled)) return false;
+          if (!q) return true;
+          return [k.name, k.id, k.key_prefix].some(v => String(v || "").toLowerCase().includes(q));
+        });
+      },
+      toggleFilter(kind) { this.scopeFilter = this.scopeFilter === kind ? "" : kind; },
+      openCreate() { this.resetForm(); this.editorOpen = true; },
+      closeEditor() { this.resetForm(); this.editorOpen = false; },
+      selectAllAccounts() { this.permissions.account_ids = (this.options.accounts || []).map(a => a.id); },
+      clearAccounts() { this.permissions.account_ids = []; },
+      selectFilteredModels() {
+        const cur = new Set(this.permissions.models || []);
+        for (const m of this.filteredModels) cur.add(m.id);
+        this.permissions.models = [...cur];
+      },
+      clearModels() { this.permissions.models = []; },
       newName: "",
       newScope: "inference",
       permissions: {armor_allowed:false,armor_enabled:false,all_accounts:true,account_ids:[],all_models:true,models:[]},
@@ -1358,7 +1665,7 @@
       get missingAccounts(){return this.permissions.account_ids.filter(id=>!this.options.accounts.some(a=>a.id===id));},
       resetForm(){this.editID="";this.editOriginal=null;this.newName="";this.newScope="inference";this.permissions={armor_allowed:false,armor_enabled:false,all_accounts:true,account_ids:[],all_models:true,models:[]};this.extraModels="";this.modelQuery="";this.formError="";},
       armorPermissionChanged(){if(!this.permissions.armor_allowed)this.permissions.armor_enabled=false;},
-      edit(k){this.editID=k.id;this.editOriginal={name:k.name,scope:k.scope,permissions:JSON.parse(JSON.stringify(k.permissions))};this.newName=k.name;this.newScope=k.scope;this.permissions=JSON.parse(JSON.stringify(k.permissions));this.extraModels=this.permissions.models.filter(id=>!this.options.models.some(m=>m.id===id)).join("\n");this.permissions.models=this.permissions.models.filter(id=>this.options.models.some(m=>m.id===id));this.modelQuery="";this.formError="";document.getElementById("key-editor")?.scrollIntoView({behavior:"smooth",block:"start"});},
+      edit(k){this.editID=k.id;this.editOriginal={name:k.name,scope:k.scope,permissions:JSON.parse(JSON.stringify(k.permissions))};this.newName=k.name;this.newScope=k.scope;this.permissions=JSON.parse(JSON.stringify(k.permissions));this.extraModels=this.permissions.models.filter(id=>!this.options.models.some(m=>m.id===id)).join("\n");this.permissions.models=this.permissions.models.filter(id=>this.options.models.some(m=>m.id===id));this.modelQuery="";this.formError="";this.editorOpen=true;},
       // 只比较有效授权集合，列表顺序和隐藏的旧选项不构成权限修改。
       permissionSignature(p){return JSON.stringify([!!p.armor_allowed,!!p.armor_enabled,!!p.all_accounts,p.all_accounts?[]:[...(p.account_ids||[])].sort(),!!p.all_models,p.all_models?[]:[...(p.models||[])].sort()]);},
       creating: false,
@@ -1396,7 +1703,7 @@
             toast(Object.keys(changes).length?"密钥修改已保存，下一次请求生效":"密钥配置没有变化");
           }
           else{vm.lastCreated=await RP.createKey(vm.newName.trim(),vm.newScope,p);}
-          vm.resetForm();await vm.reload();
+          vm.resetForm();vm.editorOpen=false;await vm.reload();
           if(app.chat)await app.chat.reload();
         }catch(e){vm.formError=e.message;}finally{vm.creating=false;}
       },
@@ -1464,6 +1771,7 @@
 
   // ===== 请求日志 =====
   function newLogsVM() {
+    const statusLabels = { ok: "成功", error: "失败", streaming: "进行中" };
     return reactive({
       loading: true,
       error: "",
@@ -1471,6 +1779,8 @@
       total: 0,
       limit: 50,
       offset: 0,
+      advancedOpen: false,
+      selectedReq: null,
       filter: { request_id: "", account_id: "", provider: "", status: "", model: "", error_kind: "", api_key_id: "" },
       pendingAutoExpand: "",
       expanded: null, // 展开的请求 id
@@ -1479,6 +1789,67 @@
       providers: [], accounts: [], keysList: [], optionsError: "",
       get providerOptions(){const items=new Map(this.providers.map(p=>[p.id,{id:p.id,label:p.name||p.label||providerName(p.id)}]));for(const a of this.accounts)if(!items.has(a.provider))items.set(a.provider,{id:a.provider,label:providerName(a.provider)});for(const r of this.list)if(r.provider&&!items.has(r.provider))items.set(r.provider,{id:r.provider,label:providerName(r.provider)});return [...items.values()];},
       get hasActiveFilter(){return Object.values(this.filter).some(v=>String(v||"").trim()!=="");},
+      get pageSummary() {
+        const rows = this.list || [];
+        let ok = 0, error = 0, streaming = 0, failovers = 0;
+        let latSum = 0, latCnt = 0, ttfbSum = 0, ttfbCnt = 0;
+        let totalTokens = 0, tokensReported = 0, cacheSamples = 0, cacheHits = 0;
+        for (const r of rows) {
+          if (r.status === "ok") ok++;
+          else if (r.status === "streaming") streaming++;
+          else error++;
+          if (Number(r.attempt_count) > 1) failovers++;
+          if (Number.isFinite(r.latency_ms) && r.latency_ms >= 0) { latSum += r.latency_ms; latCnt++; }
+          if (Number.isFinite(r.ttfb_ms) && r.ttfb_ms >= 0) { ttfbSum += r.ttfb_ms; ttfbCnt++; }
+          if (Number.isFinite(r.total_tokens) && r.total_tokens >= 0) { totalTokens += r.total_tokens; tokensReported++; }
+          if (Number(r.cache_sample_input_tokens) > 0) {
+            cacheSamples++;
+            if (Number(r.cached_input_tokens) > 0) cacheHits++;
+          }
+        }
+        return {
+          count: rows.length, ok, error, streaming, failovers,
+          avgLatencyMs: latCnt ? Math.round(latSum / latCnt) : null,
+          avgTtfbMs: ttfbCnt ? Math.round(ttfbSum / ttfbCnt) : null,
+          totalTokens, tokensReported, cacheSamples, cacheHits,
+        };
+      },
+      get activeFilterChips() {
+        const chips = [];
+        const f = this.filter || {};
+        if (String(f.status || "").trim()) chips.push({ key: "status", label: "状态", value: statusLabels[f.status] || f.status });
+        if (String(f.request_id || "").trim()) chips.push({ key: "request_id", label: "请求编号", value: f.request_id.trim() });
+        if (String(f.model || "").trim()) chips.push({ key: "model", label: "模型", value: f.model.trim() });
+        if (String(f.provider || "").trim()) chips.push({ key: "provider", label: "渠道", value: providerName(f.provider) });
+        if (String(f.account_id || "").trim()) chips.push({ key: "account_id", label: "账号", value: this.accountName(f.account_id.trim()) });
+        if (String(f.error_kind || "").trim()) chips.push({ key: "error_kind", label: "错误", value: errKind(f.error_kind) });
+        if (String(f.api_key_id || "").trim()) chips.push({ key: "api_key_id", label: "密钥", value: this.keyName(f.api_key_id) });
+        return chips;
+      },
+      removeFilter(key) { this.filter[key] = ""; return this.reload(true); },
+      setQuickStatus(status) { this.filter.status = status || ""; return this.reload(true); },
+      filterBy(field, value) {
+        this.filter[field] = value || "";
+        if (["account_id", "error_kind", "api_key_id"].includes(field) && value) this.advancedOpen = true;
+        this.closeTrace();
+        return this.reload(true);
+      },
+      cachePct(r) {
+        if (!r || !(Number(r.cache_sample_input_tokens) > 0) || !Number.isFinite(r.cached_input_tokens)) return null;
+        return Math.max(0, Math.min(100, Math.round(r.cached_input_tokens / r.cache_sample_input_tokens * 100)));
+      },
+      async copyText(text, label = "已复制") {
+        try { await copyPlainText(text); toast(label); }
+        catch (e) { toast(e.message || "复制失败", false); }
+      },
+      closeTrace() {
+        this.detailRevision++;
+        this.expanded = null;
+        this.selectedReq = null;
+        this.attempts = null;
+        this.attemptsLoading = false;
+        this.attemptsError = "";
+      },
       accountName(id){if(!id)return "—";return this.accounts.find(a=>a.id===id)?.name || id;},
       hasAccount(id){return !!id && this.accounts.some(a=>a.id===id);},
       keyName(id){if(!id)return "未记录";const k=this.keysList.find(item=>item.id===id);return k?(k.name || k.key_prefix+"…"):id;},
@@ -1502,6 +1873,7 @@
           api_key_id: query.api_key_id || "",
         };
         this.offset=0;
+        this.advancedOpen = Boolean(query.account_id || query.error_kind || query.api_key_id);
         this.pendingAutoExpand=query.request_id || "";
       },
       clearFilters(){
@@ -1537,7 +1909,7 @@
           if(results[2].status==='fulfilled')vm.accounts=results[2].value.data||[];
           if(results[3].status==='fulfilled')vm.keysList=results[3].value.data||[];
           vm.list = r.data || [];
-          vm.offset=offset;vm.detailRevision++;vm.expanded=null;vm.attempts=null;vm.attemptsLoading=false;vm.attemptsError='';
+          vm.offset=offset;vm.detailRevision++;vm.expanded=null;vm.selectedReq=null;vm.attempts=null;vm.attemptsLoading=false;vm.attemptsError='';
           vm.total = vm.list.length; // 后端不回总数，用本页条数判断翻页
           if(vm.pendingAutoExpand && vm.list.length===1){
             const only=vm.list[0];
@@ -1557,12 +1929,11 @@
         const vm = this;
         const revision=++vm.detailRevision;
         if (vm.expanded === req.id) {
-          vm.expanded = null;
-          vm.attempts = null;
-          vm.attemptsLoading=false;vm.attemptsError='';
+          vm.closeTrace();
           return;
         }
         vm.expanded = req.id;
+        vm.selectedReq = req;
         vm.attempts = null;
         vm.attemptsLoading=true;vm.attemptsError='';
         try {
@@ -1588,8 +1959,12 @@
   function newSettingsVM() {
     return reactive({
       saved:false,saving:false,error:'',baseVal:RP.base.value,keyVal:RP.key.value,
+      showKey:false,
       routing:null,routingLoading:false,routingSaving:false,routingError:'',selectedStrategy:'round-robin',
       snippetTab:'endpoints',
+      snippetModel:'glm-5.2',
+      probeBusy:false,
+      probe:null,
       get healthURL(){return RP.baseUrl()+'/healthz';},
       get readyURL(){return RP.baseUrl()+'/readyz';},
       get sessionStats(){return this.routing?.session_affinity || null;},
@@ -1598,10 +1973,53 @@
         const total=(Number(s.hits)||0)+(Number(s.misses)||0);
         return total>0 ? (Number(s.hits)/total*100) : null;
       },
-      snippetFor(){return buildClientSnippet(this.snippetTab, RP.baseUrl(), "", "glm-5.2");},
+      get sessionCapPct(){
+        const s=this.sessionStats;
+        if(!s || !(Number(s.capacity)>0))return 0;
+        return Math.min(100, Math.round((Number(s.bindings)||0)/Number(s.capacity)*100));
+      },
+      get activeStrategyLabel(){
+        const id=this.routing?.strategy;
+        const found=(this.routing?.strategies || []).find(s=>s.id===id);
+        return found ? found.label : (id || '读取中…');
+      },
+      get routingDirty(){
+        return Boolean(this.routing && this.selectedStrategy!==this.routing.strategy);
+      },
+      get baseDisplay(){
+        return RP.base.value || (RP.baseUrl()+'（同源）');
+      },
+      snippetFor(){return buildClientSnippet(this.snippetTab, RP.baseUrl(), "", (this.snippetModel || "").trim() || "glm-5.2");},
       async copySnippet(){
         try{await copyPlainText(this.snippetFor());toast("接入配置已复制到剪贴板");}
         catch(e){toast(e.message || "复制失败，请手动复制",false);}
+      },
+      async runProbe(){
+        if(this.probeBusy)return;
+        this.probeBusy=true;
+        const t0=(typeof performance!=='undefined' && performance.now) ? performance.now() : Date.now();
+        let health=null, healthErr='', ready=null, readyErr='';
+        await Promise.all([
+          RP.healthz().then(v=>{health=v;}).catch(e=>{healthErr=e?.message || 'healthz 失败';}),
+          RP.readyz().then(v=>{ready=v;}).catch(e=>{readyErr=e?.message || 'readyz 失败';}),
+        ]);
+        const now=(typeof performance!=='undefined' && performance.now) ? performance.now() : Date.now();
+        const latencyMs=Math.max(1, Math.round(now-t0));
+        if(health)app.conn.health=health;
+        const healthOk=Boolean(health && health.ok!==false);
+        const readyOk=Boolean(ready && ready.ok!==false && !readyErr);
+        const error=[healthErr,readyErr].filter(Boolean).join('；');
+        this.probe={
+          checkedAt:Date.now(),
+          latencyMs,
+          healthOk,
+          readyOk,
+          readyDetail:ready?.reason || ready?.status || (readyOk ? '就绪' : (readyErr || '未就绪')),
+          error,
+        };
+        this.probeBusy=false;
+        if(error)toast('探针自检发现异常：'+error,false);
+        else toast(`探针自检正常（${latencyMs} ms）`);
       },
       async reload(){
         this.routingLoading=true;this.routingError='';
@@ -1622,7 +2040,7 @@
         }catch(e){this.routingError='保存调度策略失败：'+e.message;}
         finally{this.routingSaving=false;}
       },
-      reset(){if(this.saving)return;this.baseVal=RP.base.value;this.keyVal=RP.key.value;this.error='';this.saved=false;},
+      reset(){if(this.saving)return;this.baseVal=RP.base.value;this.keyVal=RP.key.value;this.showKey=false;this.error='';this.saved=false;},
       async save() {
         if(this.saving)return;this.saving=true;this.error='';this.saved=false;
         try{
@@ -1782,6 +2200,13 @@
     };
     return m[kind] || kind || "未分类";
   };
+
+  try {
+    const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+    mq?.addEventListener?.("change", () => {
+      if (app.themeMode === "system") app.resolvedTheme = applyDocumentTheme("system");
+    });
+  } catch {}
 
   createApp(app).mount("#app");
 

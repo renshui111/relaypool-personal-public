@@ -138,18 +138,44 @@ type AccountStat struct {
 	CacheSamples      int64  `json:"cache_samples"`
 }
 
+// StatsFilter narrows overview statistics to a specific channel or account.
+type StatsFilter struct {
+	Provider  string `json:"provider,omitempty"`
+	AccountID string `json:"account_id,omitempty"`
+}
+
+// ModelAccountStat summarizes per-(model, account) traffic and latency inside a window.
+type ModelAccountStat struct {
+	Model          string  `json:"model"`
+	AccountID      string  `json:"account_id"`
+	Provider       string  `json:"provider"`
+	Requests       int64   `json:"requests"`
+	Successes      int64   `json:"successes"`
+	Failures       int64   `json:"failures"`
+	InFlight       int64   `json:"in_flight"`
+	SuccessPct     float64 `json:"success_pct"`
+	LatencyAvg     float64 `json:"latency_avg_ms"`
+	LatencySamples int64   `json:"latency_samples"`
+	TTFBAvg        float64 `json:"ttfb_avg_ms"`
+	TTFBSamples    int64   `json:"ttfb_samples"`
+	TotalTokens    int64   `json:"total_tokens"`
+	TokensReported int64   `json:"tokens_reported"`
+}
+
 // Stats is the whole overview payload.
 type Stats struct {
-	Window   string         `json:"window"`
-	Since    time.Time      `json:"since"`
-	Until    time.Time      `json:"until"`
-	Bucketed string         `json:"bucket"`
-	Summary  SummaryTotals  `json:"summary"`
-	Series   []Bucket       `json:"series"`
-	Models   []ModelStat    `json:"models"`
-	Provider []ProviderStat `json:"providers"`
-	Accounts []AccountStat  `json:"accounts"`
-	Errors   []ErrorStat    `json:"errors"`
+	Window        string             `json:"window"`
+	Filter        StatsFilter        `json:"filter,omitempty"`
+	Since         time.Time          `json:"since"`
+	Until         time.Time          `json:"until"`
+	Bucketed      string             `json:"bucket"`
+	Summary       SummaryTotals      `json:"summary"`
+	Series        []Bucket           `json:"series"`
+	Models        []ModelStat        `json:"models"`
+	Provider      []ProviderStat     `json:"providers"`
+	Accounts      []AccountStat      `json:"accounts"`
+	ModelAccounts []ModelAccountStat `json:"model_accounts"`
+	Errors        []ErrorStat        `json:"errors"`
 }
 
 // OverviewStats computes every overview aggregate in one call.
@@ -158,22 +184,33 @@ type Stats struct {
 // them together, and letting them drift apart across separate requests would
 // show a summary that disagrees with its own chart.
 func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int, bucketDur time.Duration) (*Stats, error) {
+	return s.OverviewStatsFiltered(ctx, since, buckets, bucketDur, StatsFilter{})
+}
+
+// OverviewStatsFiltered computes overview aggregates in one read transaction with optional provider/account scoping.
+func (s *Store) OverviewStatsFiltered(ctx context.Context, since time.Time, buckets int, bucketDur time.Duration, filter StatsFilter) (*Stats, error) {
+	filter.Provider = strings.TrimSpace(filter.Provider)
+	filter.AccountID = strings.TrimSpace(filter.AccountID)
+
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 	until := time.Now().UTC()
-	reader := overviewReader{tx: tx, since: since, until: until}
+	reader := overviewReader{tx: tx, since: since, until: until, filter: filter}
 
 	stats := &Stats{
-		Since:    since,
-		Until:    until,
-		Bucketed: bucketDur.String(),
-		Series:   []Bucket{},
-		Models:   []ModelStat{},
-		Provider: []ProviderStat{},
-		Errors:   []ErrorStat{},
+		Filter:        filter,
+		Since:         since,
+		Until:         until,
+		Bucketed:      bucketDur.String(),
+		Series:        []Bucket{},
+		Models:        []ModelStat{},
+		Provider:      []ProviderStat{},
+		Accounts:      []AccountStat{},
+		ModelAccounts: []ModelAccountStat{},
+		Errors:        []ErrorStat{},
 	}
 
 	summary, err := reader.summaryTotals(ctx)
@@ -182,7 +219,33 @@ func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int,
 	}
 	stats.Summary = *summary
 
-	series, err := reader.seriesBuckets(ctx, buckets, bucketDur, summary.Requests)
+	seriesReader := reader
+	seriesBucketsCount := buckets
+	seriesWidth := bucketDur
+	if since.IsZero() && bucketDur <= 0 {
+		if seriesBucketsCount <= 0 {
+			seriesBucketsCount = 30
+		}
+		if summary.Requests > 0 {
+			if oldest := parseTime(summary.OldestRequestAt); !oldest.IsZero() && oldest.Before(until) {
+				span := until.Sub(oldest)
+				if span <= time.Duration(seriesBucketsCount)*time.Minute {
+					seriesWidth = time.Minute
+				} else {
+					seriesWidth = ((span + time.Duration(seriesBucketsCount) - 1) / time.Duration(seriesBucketsCount)).Truncate(time.Second) + time.Second
+				}
+			}
+		}
+		if seriesWidth <= 0 {
+			seriesWidth = time.Hour
+		}
+		seriesStart := until.Add(-time.Duration(seriesBucketsCount) * seriesWidth)
+		seriesReader.since = seriesStart
+		stats.Since = seriesStart
+		stats.Bucketed = seriesWidth.String()
+	}
+
+	series, err := seriesReader.seriesBuckets(ctx, seriesBucketsCount, seriesWidth, summary.Requests)
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +266,10 @@ func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int,
 	if err != nil {
 		return nil, err
 	}
+	stats.ModelAccounts, err = reader.modelAccountStats(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	errs, err := reader.errorStats(ctx)
 	if err != nil {
@@ -217,7 +284,7 @@ func (s *Store) OverviewStats(ctx context.Context, since time.Time, buckets int,
 }
 
 func (r overviewReader) accountStats(ctx context.Context) ([]AccountStat, error) {
-	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
+	where, args := r.window(r.since, r.until.Add(time.Nanosecond))
 	rows, err := r.tx.QueryContext(ctx, `SELECT COALESCE(account_id,''), COUNT(*),
 		COALESCE(SUM(status='ok'),0), COALESCE(SUM(status='error'),0),
 		COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(total_tokens),0), COUNT(total_tokens),
@@ -243,6 +310,25 @@ func (r overviewReader) accountStats(ctx context.Context) ([]AccountStat, error)
 type overviewReader struct {
 	tx           *sql.Tx
 	since, until time.Time
+	filter       StatsFilter
+}
+
+func (r overviewReader) window(start, end time.Time, extra ...string) (string, []any) {
+	clauses := append([]string{}, extra...)
+	where, args := windowClause(start, end, clauses...)
+	if r.filter.Provider != "" {
+		if r.filter.Provider == UnattributedProvider {
+			where += " AND (provider IS NULL OR provider = '')"
+		} else {
+			where += " AND provider = ?"
+			args = append(args, r.filter.Provider)
+		}
+	}
+	if r.filter.AccountID != "" {
+		where += " AND account_id = ?"
+		args = append(args, r.filter.AccountID)
+	}
+	return where, args
 }
 
 // Log timestamps are UTC RFC3339Nano with variable fractional precision. The
@@ -264,7 +350,7 @@ func windowClause(start, end time.Time, extra ...string) (string, []any) {
 }
 
 func (r overviewReader) summaryTotals(ctx context.Context) (*SummaryTotals, error) {
-	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
+	where, args := r.window(r.since, r.until.Add(time.Nanosecond))
 
 	var (
 		out                                          SummaryTotals
@@ -339,7 +425,7 @@ FROM rows_in_window`
 // a streaming row still in flight has no latency yet, and counting it as zero
 // would drag the percentile down misleadingly.
 func (r overviewReader) latencyPercentiles(ctx context.Context, total int64) (p50, p95 float64, err error) {
-	where, args := windowClause(r.since, r.until.Add(time.Nanosecond), "latency_ms IS NOT NULL")
+	where, args := r.window(r.since, r.until.Add(time.Nanosecond), "latency_ms IS NOT NULL")
 
 	if total == 0 {
 		return 0, 0, nil
@@ -406,7 +492,7 @@ func (r overviewReader) seriesBuckets(ctx context.Context, buckets int, width ti
 		if i == buckets-1 || end.After(stop) {
 			end = stop
 		}
-		where, args := windowClause(b.Start, end)
+		where, args := r.window(b.Start, end)
 		if stmt == nil {
 			var err error
 			stmt, err = r.tx.PrepareContext(ctx, `SELECT COUNT(*),
@@ -449,7 +535,7 @@ func (r overviewReader) modelStats(ctx context.Context) ([]ModelStat, error) {
 	//
 	// The window predicate is built separately because it must reference the
 	// base column names, which are not visible through the CTE's alias.
-	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
+	where, args := r.window(r.since, r.until.Add(time.Nanosecond))
 	query := `
 WITH rows_in_window AS (
   SELECT COALESCE(NULLIF(mapped_model, ''), requested_model) AS model,
@@ -542,6 +628,65 @@ ORDER BY COUNT(*) DESC`
 	return out, nil
 }
 
+func (r overviewReader) modelAccountStats(ctx context.Context) ([]ModelAccountStat, error) {
+	where, args := r.window(r.since, r.until.Add(time.Nanosecond))
+	query := `
+WITH rows_in_window AS (
+  SELECT COALESCE(NULLIF(mapped_model, ''), requested_model) AS model,
+         COALESCE(account_id, '') AS account_id,
+         COALESCE(provider, '') AS provider,
+         status, latency_ms, ttfb_ms, total_tokens
+  FROM request_logs` + where + `
+)
+SELECT model, account_id, provider, COUNT(*),
+       COALESCE(SUM(status = 'ok'), 0),
+       COALESCE(SUM(status = 'error'), 0),
+       COALESCE(SUM(status = 'streaming'), 0),
+       AVG(latency_ms), COUNT(latency_ms),
+       AVG(ttfb_ms), COUNT(ttfb_ms),
+       COALESCE(SUM(total_tokens), 0), COUNT(total_tokens)
+FROM rows_in_window
+WHERE model <> ''
+GROUP BY model, account_id, provider
+ORDER BY COUNT(*) DESC, model, account_id`
+
+	rows, err := r.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: model account stats: %w", err)
+	}
+	defer rows.Close()
+
+	out := []ModelAccountStat{}
+	for rows.Next() {
+		var (
+			m                ModelAccountStat
+			avgLat, avgTTFB  sqlNullFloat
+			latSamp, ttfbSam sqlNullInt
+			totTok, tokRep   sqlNullInt
+		)
+		if err := rows.Scan(&m.Model, &m.AccountID, &m.Provider, &m.Requests,
+			&m.Successes, &m.Failures, &m.InFlight,
+			&avgLat, &latSamp, &avgTTFB, &ttfbSam,
+			&totTok, &tokRep); err != nil {
+			return nil, fmt.Errorf("store: scan model account stat: %w", err)
+		}
+		m.LatencyAvg = avgLat.Float64
+		m.LatencySamples = latSamp.Int64
+		m.TTFBAvg = avgTTFB.Float64
+		m.TTFBSamples = ttfbSam.Int64
+		m.TotalTokens = totTok.Int64
+		m.TokensReported = tokRep.Int64
+		if completed := m.Successes + m.Failures; completed > 0 {
+			m.SuccessPct = float64(m.Successes) / float64(completed) * 100
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate model account stats: %w", err)
+	}
+	return out, nil
+}
+
 // UnattributedProvider is the bucket for requests that failed before an account
 // was chosen, so they carry no provider.
 //
@@ -560,7 +705,7 @@ const UnattributedProvider = "unattributed"
 // accounts are deleted (a live deployment reported 8 while 3 existed). The
 // caller overrides that field from the live pool; see handleStats.
 func (r overviewReader) providerStats(ctx context.Context) ([]ProviderStat, error) {
-	where, args := windowClause(r.since, r.until.Add(time.Nanosecond))
+	where, args := r.window(r.since, r.until.Add(time.Nanosecond))
 
 	rows, err := r.tx.QueryContext(ctx, `
 SELECT CASE WHEN provider IS NULL OR provider = '' THEN '`+UnattributedProvider+`' ELSE provider END AS chan,
@@ -615,7 +760,7 @@ ORDER BY COUNT(*) DESC`, args...)
 // decision table, so "22 invalid_request" tells an operator the requests are
 // malformed while "13 rate_limit" says the pool is being throttled.
 func (r overviewReader) errorStats(ctx context.Context) ([]ErrorStat, error) {
-	where, args := windowClause(r.since, r.until.Add(time.Nanosecond), "status = 'error'")
+	where, args := r.window(r.since, r.until.Add(time.Nanosecond), "status = 'error'")
 
 	rows, err := r.tx.QueryContext(ctx, `
 SELECT COALESCE(NULLIF(error_kind,''), 'unknown'), COUNT(*),
