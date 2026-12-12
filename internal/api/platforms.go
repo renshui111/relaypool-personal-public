@@ -8,6 +8,10 @@ import (
 
 // 能力清单只展示已经注册的渠道，登录态与官方 API 分开说明。
 func (s *Server) handlePlatforms(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"data": s.providerEntries()})
+}
+
+func (s *Server) providerEntries() []map[string]any {
 	entries := []map[string]any{
 		{"id": "codearts", "name": "华为云码道 CodeArts", "auth_types": []string{"oauth"}, "default_region": "cn", "regions": []string{"cn"}, "note": "接入码道自身模型服务；导入本人临时 AK/SK、security_token、expires_at，或显式 credential_kind=aksk 的永久 AK/SK。模型目录从上游查询；与华为云 MaaS API Key 不通用。", "documentation": "https://codearts.huaweicloud.com/"},
 		{"id": "officeace", "name": "华为云果办 OfficeAce", "auth_types": []string{"oauth"}, "default_region": "cn", "regions": []string{"cn"}, "note": "接入果办自身模型网关；导入本人 model_app_key、model_app_secret 及下发的 model_base_url。聊天使用 Basic 应用鉴权，不接受码道 AK/SK 代替；模型目录不代表每个型号均有推理权限。", "documentation": "https://www.huaweicloud.com/product/officeace.html"},
@@ -48,5 +52,5 @@ func (s *Server) handlePlatforms(w http.ResponseWriter, r *http.Request) {
 			out = append(out, entry)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	return out
 }

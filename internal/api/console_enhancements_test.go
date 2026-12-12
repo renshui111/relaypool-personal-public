@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/relaypool/relaypool/internal/pool"
+	"github.com/relaypool/relaypool/internal/provider"
 	"github.com/relaypool/relaypool/internal/store"
 )
 
@@ -588,5 +589,172 @@ func TestUnifiedOverviewEndpointDiagnosticsAndAuthStatusConsistency(t *testing.T
 		if _, exists := raw0[omitted]; exists {
 			t.Fatalf("expected include_static=0 to omit %q, got %+v", omitted, raw0[omitted])
 		}
+	}
+}
+
+func TestAccountsBackendOverhaul(t *testing.T) {
+	s := newTestServerNoAdapter(t)
+	quotaStub := &inspectionProvider{stubProvider: &stubProvider{family: "qoder"}}
+	s.registry.Register(quotaStub)
+
+	// 1. Validation rejects control chars / oversized account names.
+	longName := strings.Repeat("n", 129)
+	if w := loginTestRequest(s, "POST", "/admin/accounts", `{"name":"`+longName+`","provider":"openai-compatible","region":"global","auth_type":"api_key","credential":"{\"base_url\":\"https://api.example.com/v1\",\"api_key\":\"sk-val\",\"models\":[\"m1\"]}"}`); w.Code != 400 {
+		t.Fatalf("expected 400 for >128 rune name, got %d", w.Code)
+	}
+	if w := loginTestRequest(s, "POST", "/admin/accounts", `{"name":"bad\nname","provider":"openai-compatible","region":"global"}`); w.Code != 400 {
+		t.Fatalf("expected 400 for newline in name, got %d", w.Code)
+	}
+
+	// 2. Credential identity extraction + masking + token rejection.
+	uid, nick, dom, ent := extractCredentialIdentity([]byte(`{
+		"uid":"u_987",
+		"email":"alice.bob@Example.COM",
+		"domain":"https://api.example.com/v1/chat?secret=dropme",
+		"enterprise_id":"sk-should-not-leak"
+	}`), provider.Credential{})
+	if uid != "u_987" || nick != "al***@example.com" || dom != "api.example.com" || ent != "" {
+		t.Fatalf("unexpected sanitized credential identity: uid=%q nick=%q dom=%q ent=%q", uid, nick, dom, ent)
+	}
+
+	// 3. Create Qoder account with group sharing + sanitized credential metadata, plus compatible account.
+	w1 := loginTestRequest(s, "POST", "/admin/accounts", `{
+		"name":"Qoder 主力",
+		"provider":"qoder",
+		"region":"cn",
+		"quota_scope":"shared",
+		"quota_group":"grp-alpha",
+		"credential":"{\"access_token\":\"tok-qoder-1\",\"uid\":\"q_uid_1\",\"email\":\"owner@corp.cn\",\"domain\":\"https://qoder.cn/api?token=secret\",\"enterprise_id\":\"ent-42\",\"models\":[\"glm-5.2\"]}"
+	}`)
+	if w1.Code != 201 {
+		t.Fatalf("create qoder account: %d %s", w1.Code, w1.Body.String())
+	}
+	var acc1 struct {
+		ID                 string   `json:"id"`
+		RemoteUID          string   `json:"remote_uid"`
+		CredentialNick     string   `json:"credential_nickname"`
+		CredentialDomain   string   `json:"credential_domain"`
+		CredentialEnt      string   `json:"credential_enterprise_id"`
+		QuotaSupported     bool     `json:"quota_supported"`
+		BrowserLoginSup    bool     `json:"browser_login_supported"`
+		Models             []string `json:"models"`
+		EffectiveMaxIn     int      `json:"effective_max_inflight"`
+	}
+	_ = json.Unmarshal(w1.Body.Bytes(), &acc1)
+	if acc1.RemoteUID != "q_uid_1" || acc1.CredentialNick != "ow***@corp.cn" || acc1.CredentialDomain != "qoder.cn" || acc1.CredentialEnt != "ent-42" || !acc1.QuotaSupported || !acc1.BrowserLoginSup || acc1.EffectiveMaxIn <= 0 {
+		t.Fatalf("unexpected created account metadata/runtime: %+v", acc1)
+	}
+
+	w2 := loginTestRequest(s, "POST", "/admin/accounts", `{
+		"name":"Qoder 备号",
+		"provider":"qoder",
+		"region":"cn",
+		"quota_scope":"shared",
+		"quota_group":"grp-alpha",
+		"credential":"{\"access_token\":\"tok-qoder-2\",\"uid\":\"q_uid_2\",\"models\":[\"glm-5.2\"]}"
+	}`)
+	if w2.Code != 201 {
+		t.Fatalf("create second qoder account: %d %s", w2.Code, w2.Body.String())
+	}
+	var acc2 struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(w2.Body.Bytes(), &acc2)
+
+	// Verify metadata survives PUT /models and toggle /enabled preserves live runtime & capability flags.
+	putM := loginTestRequest(s, "PUT", "/admin/accounts/"+acc1.ID+"/models", `{"models":["glm-5.2","claude-sonnet-4"]}`)
+	if putM.Code != 200 || !strings.Contains(putM.Body.String(), `"credential_nickname":"ow***@corp.cn"`) {
+		t.Fatalf("PUT models failed or dropped metadata: %d %s", putM.Code, putM.Body.String())
+	}
+	s.pool.MarkOK(acc1.ID, "glm-5.2")
+
+	disW := loginTestRequest(s, "POST", "/admin/accounts/"+acc1.ID+"/enabled", `{"enabled":false}`)
+	if disW.Code != 200 || !strings.Contains(disW.Body.String(), `"quota_supported":true`) || !strings.Contains(disW.Body.String(), `"browser_login_supported":true`) || !strings.Contains(disW.Body.String(), `"glm-5.2"`) || !strings.Contains(disW.Body.String(), `"proven_models"`) {
+		t.Fatalf("handleSetAccountEnabled lost runtime/model/capability fields: %d %s", disW.Code, disW.Body.String())
+	}
+	_ = loginTestRequest(s, "POST", "/admin/accounts/"+acc1.ID+"/enabled", `{"enabled":true}`)
+
+	// 4. Quota group cooldown & per-model failure details + traffic + checkin record -> GET /detail + GET /overview + POST /quotas.
+	s.pool.MarkClassified(acc1.ID, pool.Classified{Kind: pool.KindRateLimit, Model: "claude-sonnet-4", Cooldown: 3 * time.Minute}, 3)
+	s.pool.MarkClassified(acc1.ID, pool.Classified{Kind: pool.KindQuota, Cooldown: 5 * time.Minute}, 3)
+
+	if err := s.store.StartRequest(t.Context(), store.RequestLog{
+		ID: "req_acc_detail_1", Protocol: "chat.completions", RequestedModel: "glm-5.2", Status: store.StatusStreaming, AttemptCount: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lat := 240
+	tok := 420
+	if err := s.store.FinishRequest(t.Context(), store.RequestLog{
+		ID: "req_acc_detail_1", Status: store.StatusOK, AccountID: acc1.ID, Provider: "qoder",
+		MappedModel: "glm-5.2", AttemptCount: 2, TotalTokens: &tok, LatencyMs: &lat,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.RecordCheckin(t.Context(), acc1.ID, "success", "今日领取 +100"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fetch batch quotas -> populates cache; verify cache invalidation on credential update.
+	bq := loginTestRequest(s, "POST", "/admin/accounts/quotas", `{"ids":["`+acc1.ID+`","`+acc2.ID+`"]}`)
+	if bq.Code != 200 || !strings.Contains(bq.Body.String(), `"remaining":0`) || quotaStub.calls.Load() != 2 {
+		t.Fatalf("batch quotas failed: code=%d calls=%d body=%s", bq.Code, quotaStub.calls.Load(), bq.Body.String())
+	}
+	ov := loginTestRequest(s, "GET", "/admin/accounts/overview?window=24h", "")
+	if ov.Code != 200 {
+		t.Fatalf("GET /admin/accounts/overview failed: %d %s", ov.Code, ov.Body.String())
+	}
+	var ovBody struct {
+		Window    string           `json:"window"`
+		Accounts  []map[string]any `json:"accounts"`
+		Providers []map[string]any `json:"providers"`
+		Schedule  map[string]any   `json:"schedule"`
+		Routing   map[string]any   `json:"routing"`
+	}
+	if err := json.Unmarshal(ov.Body.Bytes(), &ovBody); err != nil {
+		t.Fatal(err)
+	}
+	if ovBody.Window != "24h" || len(ovBody.Accounts) != 2 || len(ovBody.Providers) == 0 || ovBody.Schedule == nil || ovBody.Routing == nil {
+		t.Fatalf("unexpected overview payload: %+v", ovBody)
+	}
+	ovJSON := ov.Body.String()
+	if !strings.Contains(ovJSON, `"total_tokens":420`) || !strings.Contains(ovJSON, `"cached_quota"`) {
+		t.Fatalf("overview missing traffic or cached_quota: %s", ovJSON)
+	}
+
+	// Verify peer acc2 inherited cooldown_scope = "quota_group" in detail endpoint, and acc1 shows recent request & checkin history.
+	det2 := loginTestRequest(s, "GET", "/admin/accounts/"+acc2.ID+"/inspect/detail", "")
+	if det2.Code != 200 || !strings.Contains(det2.Body.String(), `"cooldown_scope":"quota_group"`) {
+		t.Fatalf("expected peer acc2 cooldown_scope=quota_group: %d %s", det2.Code, det2.Body.String())
+	}
+	det1 := loginTestRequest(s, "GET", "/admin/accounts/"+acc1.ID+"/inspect/detail", "")
+	if det1.Code != 200 || !strings.Contains(det1.Body.String(), `"req_acc_detail_1"`) || !strings.Contains(det1.Body.String(), `"今日领取 +100"`) || !strings.Contains(det1.Body.String(), `"model_failure_details"`) {
+		t.Fatalf("unexpected detail1 payload: %d %s", det1.Code, det1.Body.String())
+	}
+
+	// Credential replacement clears stale quota cache.
+	putCred := loginTestRequest(s, "PUT", "/admin/accounts/"+acc1.ID+"/credential", `{"payload":{"access_token":"tok-qoder-new","uid":"q_uid_1"}}`)
+	if putCred.Code != 200 || !strings.Contains(putCred.Body.String(), `"account"`) {
+		t.Fatalf("PUT credential failed: %d %s", putCred.Code, putCred.Body.String())
+	}
+	if s.cachedAccountQuota(acc1.ID) != nil {
+		t.Fatal("expected quota cache invalidated after credential update")
+	}
+
+	// 5. Batch operations: 404 guard on unknown ID, clear_cooldown, patch, disable, enable, delete.
+	if missingBatch := loginTestRequest(s, "POST", "/admin/accounts/batch", `{"ids":["`+acc1.ID+`","acc_missing"],"action":"disable"}`); missingBatch.Code != 404 {
+		t.Fatalf("expected 404 when batch includes missing id, got %d", missingBatch.Code)
+	}
+	if bc := loginTestRequest(s, "POST", "/admin/accounts/batch", `{"ids":["`+acc1.ID+`","`+acc2.ID+`"],"action":"clear_cooldown"}`); bc.Code != 200 || !strings.Contains(bc.Body.String(), `"affected":2`) {
+		t.Fatalf("batch clear_cooldown failed: %d %s", bc.Code, bc.Body.String())
+	}
+	if bp := loginTestRequest(s, "POST", "/admin/accounts/batch", `{"ids":["`+acc1.ID+`","`+acc2.ID+`"],"action":"patch","priority":77,"weight":150}`); bp.Code != 200 || !strings.Contains(bp.Body.String(), `"priority":77`) {
+		t.Fatalf("batch patch failed: %d %s", bp.Code, bp.Body.String())
+	}
+	if bd := loginTestRequest(s, "POST", "/admin/accounts/batch", `{"ids":["`+acc2.ID+`"],"action":"delete"}`); bd.Code != 200 || !strings.Contains(bd.Body.String(), `"affected":1`) {
+		t.Fatalf("batch delete failed: %d %s", bd.Code, bd.Body.String())
+	}
+	if _, ok := s.pool.ByID(acc2.ID); ok {
+		t.Fatal("deleted account still present in memory pool")
 	}
 }

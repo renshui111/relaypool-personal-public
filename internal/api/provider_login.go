@@ -168,7 +168,7 @@ func (s *Server) pollProviderLogin(w http.ResponseWriter, r *http.Request, p pen
 		}
 		return
 	}
-	writeJSON(w, 200, map[string]any{"status": loginDone, "account": accountView(account)})
+	writeJSON(w, 200, map[string]any{"status": loginDone, "account": s.buildAccountView(account)})
 }
 
 // 调用者持有本次授权锁，取消和过期清理不能删除刚保存的凭证。
@@ -177,10 +177,21 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 	if err != nil || (decoded.Region != "" && string(decoded.Region) != p.account.Region) {
 		return store.Account{}, errProviderLoginCredential
 	}
+	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity(raw, decoded)
 	targetID := p.account.ID
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
-	if err := s.store.UpsertCredential(ctx, store.Credential{AccountID: targetID, Format: p.provider + "-oauth-v1", Payload: raw, AuthType: "oauth", ExpiresAt: decoded.ExpiresAt}); err != nil {
+	if err := s.store.UpsertCredential(ctx, store.Credential{
+		AccountID:    targetID,
+		RemoteUID:    remoteUID,
+		Format:       p.provider + "-oauth-v1",
+		Payload:      raw,
+		Nickname:     nickname,
+		Domain:       domain,
+		EnterpriseID: enterpriseID,
+		AuthType:     "oauth",
+		ExpiresAt:    decoded.ExpiresAt,
+	}); err != nil {
 		return store.Account{}, fmt.Errorf("授权成功，但保存登录态失败，请重试")
 	}
 	if err := s.store.SetAccountEnabled(ctx, targetID, true); err != nil {
@@ -190,6 +201,7 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 	if err != nil {
 		return store.Account{}, fmt.Errorf("无法读取已保存账号")
 	}
+	s.invalidateQuotaCache(targetID)
 	s.pool.ResetCredentialHealth(targetID)
 	s.pool.Upsert(s.accountPoolItem(account))
 	if len(p.flow.session.Options.Models) > 0 {
@@ -271,7 +283,7 @@ func (s *Server) replyCompletedClaudeLogin(w http.ResponseWriter, ctx context.Co
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"status": loginDone, "account": accountView(account)})
+	writeJSON(w, http.StatusOK, map[string]any{"status": loginDone, "account": s.buildAccountView(account)})
 	return true
 }
 

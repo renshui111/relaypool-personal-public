@@ -50,6 +50,10 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid_request", "账号名称不能为空")
 			return
 		}
+		if err := validateAccountName(account.Name); err != nil {
+			writeError(w, 400, "invalid_request", err.Error())
+			return
+		}
 	}
 	if req.MaxInflight != nil {
 		account.MaxInflight = *req.MaxInflight
@@ -62,6 +66,8 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.QuotaScope != nil {
 		account.QuotaScope = *req.QuotaScope
+	} else if account.QuotaScope == "" {
+		account.QuotaScope = "shared"
 	}
 	if req.QuotaGroup != nil {
 		account.QuotaGroup = strings.TrimSpace(*req.QuotaGroup)
@@ -92,12 +98,7 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.pool.Upsert(s.accountPoolItem(account))
-	view := accountView(account)
-	view["quota_supported"] = s.quotaSupported(account.Provider)
-	if live, ok := s.pool.ByID(account.ID); ok {
-		applyLiveRuntime(view, live)
-	}
-	writeJSON(w, http.StatusOK, view)
+	writeJSON(w, http.StatusOK, s.buildAccountView(account))
 }
 
 // handleClearAccountCooldown 主动解除账号或其中单个模型的冷却与连续退避状态。
@@ -145,12 +146,7 @@ func (s *Server) handleClearAccountCooldown(w http.ResponseWriter, r *http.Reque
 	if refreshed, err := s.store.GetAccount(r.Context(), id); err == nil {
 		account = refreshed
 	}
-	view := accountView(account)
-	view["quota_supported"] = s.quotaSupported(account.Provider)
-	if live, ok := s.pool.ByID(id); ok {
-		applyLiveRuntime(view, live)
-	}
-	writeJSON(w, http.StatusOK, view)
+	writeJSON(w, http.StatusOK, s.buildAccountView(account))
 }
 
 // handlePutAccountModels 更新账号手动配置的型号清单，并同步已有加密凭证中的 models 字段。
@@ -225,11 +221,15 @@ func (s *Server) handlePutAccountModels(w http.ResponseWriter, r *http.Request) 
 					return
 				}
 				if err := s.store.UpsertCredential(r.Context(), store.Credential{
-					AccountID: id,
-					Format:    record.Format,
-					Payload:   updated,
-					AuthType:  record.AuthType,
-					ExpiresAt: decoded.ExpiresAt,
+					AccountID:    id,
+					RemoteUID:    account.RemoteUID,
+					Format:       record.Format,
+					Payload:      updated,
+					Nickname:     record.Nickname,
+					Domain:       record.Domain,
+					EnterpriseID: record.EnterpriseID,
+					AuthType:     record.AuthType,
+					ExpiresAt:    decoded.ExpiresAt,
 				}); err != nil {
 					writeError(w, 500, "internal_error", "保存模型清单失败")
 					return
@@ -238,12 +238,7 @@ func (s *Server) handlePutAccountModels(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	s.pool.SetConfiguredModels(id, cleaned)
-	view := accountView(account)
-	view["quota_supported"] = s.quotaSupported(account.Provider)
-	if live, ok := s.pool.ByID(id); ok {
-		applyLiveRuntime(view, live)
-	}
-	writeJSON(w, http.StatusOK, view)
+	writeJSON(w, http.StatusOK, s.buildAccountView(account))
 }
 
 func (s *Server) poolRoutingView() map[string]any {

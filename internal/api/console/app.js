@@ -601,10 +601,64 @@
       onboardTab: "login",
       testPanelOpen: false,
       cooldownBusyMap: {},
+      selectedIds: [],
+      batchBusy: false,
       viewMode: readViewMode(),
       setViewMode(mode) {
         this.viewMode = mode === "table" ? "table" : "cards";
         try { localStorage.setItem("relaypool.accounts.viewMode", this.viewMode); } catch {}
+      },
+      isSelected(id) { return this.selectedIds.includes(id); },
+      toggleSelect(id) {
+        this.selectedIds = this.selectedIds.includes(id)
+          ? this.selectedIds.filter(x => x !== id)
+          : [...this.selectedIds, id];
+      },
+      get allVisibleSelected() {
+        return this.visibleList.length > 0 && this.visibleList.every(a => this.selectedIds.includes(a.id));
+      },
+      toggleSelectVisible() {
+        if (this.allVisibleSelected) {
+          const vis = new Set(this.visibleList.map(a => a.id));
+          this.selectedIds = this.selectedIds.filter(id => !vis.has(id));
+        } else {
+          const set = new Set(this.selectedIds);
+          for (const a of this.visibleList) set.add(a.id);
+          this.selectedIds = [...set];
+        }
+      },
+      clearSelection() { this.selectedIds = []; },
+      identityLabel(a) { return RPAccounts.identityLabel(a); },
+      async runBatch(action) {
+        if (this.batchBusy || !this.selectedIds.length) return;
+        this.batchBusy = true;
+        try {
+          const r = await RP.batchAccounts({ ids: this.selectedIds, action });
+          const labels = { enable: "批量启用", disable: "批量停用", clear_cooldown: "批量解除冷却", delete: "批量删除" };
+          const baseMsg = (labels[action] || "批量操作") + "完成：已处理 " + (r?.affected ?? 0) + " 个";
+          toast(r?.skipped ? baseMsg + "，跳过 " + r.skipped + " 个" : baseMsg);
+          if (action === "delete") this.selectedIds = [];
+          await this.reload();
+        } catch (e) { reportErr(e, "批量操作失败"); }
+        finally { this.batchBusy = false; }
+      },
+      confirmBatchDelete() {
+        if (!this.selectedIds.length || this.batchBusy) return;
+        const count = this.selectedIds.length;
+        app.modal.open = true;
+        app.modal.wide = false;
+        app.modal.title = "批量删除账号";
+        app.modal.html =
+          '<p class="mt0">确认删除已选中的 <b>' + count + '</b> 个账号？</p>' +
+          '<p class="dim" style="font-size:12.5px">关联凭证与运行状态将一并清除，不可恢复。</p>';
+        app.modal.footer = {
+          confirmText: "删除 " + count + " 个账号",
+          danger: true,
+          onConfirm: async () => {
+            closeModal();
+            await this.runBatch("delete");
+          },
+        };
       },
       get onboardOpen() { return this.login.open || this.createOpen; },
       form: blankForm(),
@@ -649,12 +703,39 @@
       quotaLabel(a){return RPQuota.label(a.quota || (!a.quota_supported ? {state:"unsupported"} : null));},
       async refreshQuotas(refresh=false){
         // 测试或保存期间已有查询在途时，合并下一次刷新，避免主动刷新被丢弃。
-        if(this.quotaBusy){this.quotaPending=true;this.quotaPendingForce ||= refresh;return;}this.quotaBusy=true;
-        const base=RP.baseUrl(),queue=this.list.filter(a=>a.quota_supported && a.has_credential).map(a=>a.id);
+        if(this.quotaBusy){this.quotaPending=true;this.quotaPendingForce ||= refresh;return;}
+        this.quotaBusy=true;
+        const base=RP.baseUrl();
         this.quotaBase=base;
         for(const a of this.list)if(a.quota_supported && !a.has_credential)a.quota={state:"unknown",message:"尚未配置凭证"};
-        const worker=async()=>{while(queue.length){const id=queue.shift();if(RP.baseUrl()!==base)break;let quota;try{quota=await RP.getAccountQuota(id,refresh);}catch{quota={state:"error",message:"额度读取失败，请刷新重试"};}if(RP.baseUrl()===base){const a=this.list.find(a=>a.id===id);if(a)a.quota=quota;}}};
-        try{await Promise.all([worker(),worker()]);}finally{this.quotaBusy=false;if(this.quotaPending){const force=this.quotaPendingForce;this.quotaPending=false;this.quotaPendingForce=false;this.refreshQuotas(force);}}
+        const queue=this.list.filter(a=>a.quota_supported && a.has_credential && (refresh || !a.quota)).map(a=>a.id);
+        try{
+          if(!queue.length)return;
+          if(typeof RP.batchAccountQuotas==="function"){
+            try{
+              const r=await RP.batchAccountQuotas(queue,refresh);
+              if(RP.baseUrl()===base && r && r.data){
+                for(const id of queue){
+                  const a=this.list.find(x=>x.id===id);
+                  if(a && r.data[id])a.quota=r.data[id];
+                }
+              }
+              return;
+            }catch(e){
+              if(e && (e.status===404 || e.status===405)){}else{
+                if(RP.baseUrl()===base){
+                  for(const id of queue){
+                    const a=this.list.find(x=>x.id===id);
+                    if(a)a.quota={state:"error",message:"额度读取失败，请刷新重试"};
+                  }
+                }
+                return;
+              }
+            }
+          }
+          const worker=async()=>{while(queue.length){const id=queue.shift();if(RP.baseUrl()!==base)break;let quota;try{quota=await RP.getAccountQuota(id,refresh);}catch{quota={state:"error",message:"额度读取失败，请刷新重试"};}if(RP.baseUrl()===base){const a=this.list.find(a=>a.id===id);if(a)a.quota=quota;}}};
+          await Promise.all([worker(),worker()]);
+        }finally{this.quotaBusy=false;if(this.quotaPending){const force=this.quotaPendingForce;this.quotaPending=false;this.quotaPendingForce=false;this.refreshQuotas(force);}}
       },
       checkinSaving: {},
       checkinSchedule: null,
@@ -756,18 +837,34 @@
         const vm = this;
         vm.loading = true;
         vm.error = "";
+        let scheduleLoaded = false;
         try {
-          const [r,p] = await Promise.all([RP.listAccounts(),RP.listProviders()]);
-          const savedQuota=new Map(vm.quotaBase===RP.baseUrl()?vm.list.map(a=>[a.id,a.quota]):[]);
-          vm.list = (r.data || []).map(a=>({...a,quota:savedQuota.get(a.id)}));
-          vm.providers=p.data || [];
+          const savedQuota = new Map(vm.quotaBase === RP.baseUrl() ? vm.list.map(a => [a.id, a.quota]) : []);
+          if (typeof RP.accountsOverview === "function") {
+            const ov = await RP.accountsOverview("24h");
+            vm.list = (ov.accounts || []).map(a => ({ ...a, quota: options.refreshQuota ? savedQuota.get(a.id) : (a.cached_quota || savedQuota.get(a.id)) }));
+            vm.providers = ov.providers || [];
+            if (ov.schedule) {
+              vm.checkinSchedule = ov.schedule;
+              vm.scheduleError = "";
+              scheduleLoaded = true;
+            }
+          } else {
+            const [r, p] = await Promise.all([RP.listAccounts(), RP.listProviders()]);
+            vm.list = (r.data || []).map(a => ({ ...a, quota: savedQuota.get(a.id) }));
+            vm.providers = p.data || [];
+          }
+          const validIDs = new Set(vm.list.map(a => a.id));
+          vm.selectedIds = vm.selectedIds.filter(id => validIDs.has(id));
         } catch (e) {
           vm.error = e.message;
         } finally {
           vm.loading = false;
         }
-        try {vm.checkinSchedule=await RP.checkinSchedule();vm.scheduleError="";}
-        catch {vm.checkinSchedule=null;vm.scheduleError="暂时无法读取后台领取计划，可刷新重试。";}
+        if (!scheduleLoaded) {
+          try { vm.checkinSchedule = await RP.checkinSchedule(); vm.scheduleError = ""; }
+          catch { vm.checkinSchedule = null; vm.scheduleError = "暂时无法读取后台领取计划，可刷新重试。"; }
+        }
         vm.refreshQuotas(!!options.refreshQuota);
       },
 
@@ -1020,6 +1117,10 @@
       acc: null,
       armorList: null,
       quota: null,
+      traffic24h: null,
+      traffic7d: null,
+      recentRequests: [],
+      checkinHistory: [],
       quotaBusy: false,
       catalog: null,
       catalogBusy: false,
@@ -1036,11 +1137,19 @@
       get groupedModels() {
         return RPAccounts.groupModels(vm.acc?.models || [], vm.modelQuery);
       },
+      isProvenModel(m) {
+        const w = String(m || "").toLowerCase();
+        return Array.isArray(vm.acc?.proven_models) && vm.acc.proven_models.some(p => String(p).toLowerCase() === w);
+      },
+      modelFailureInfo(m) {
+        return vm.acc?.model_failure_details?.[m] || null;
+      },
       amountPct(q) {
         if (!q || typeof q.remaining !== "number" || typeof q.total !== "number" || !Number.isFinite(q.remaining) || !Number.isFinite(q.total) || q.total <= 0) return null;
         return Math.max(0, Math.min(100, Math.round(q.remaining / q.total * 100)));
       },
       get browserLoginSupported(){
+        if (typeof vm.acc?.browser_login_supported === "boolean") return vm.acc.browser_login_supported;
         return ["workbuddy","claude","gemini","codearts","officeace","qoder","trae","trae-intl"].includes(vm.acc?.provider);
       },
       quotaLabel(){return RPQuota.label(vm.quota);},
@@ -1216,21 +1325,32 @@
         vm.error = "";
         vm.acc = null;
         vm.armorList = null;
-        vm.quota=null;vm.catalog=null;
-        vm.probeResult=null;vm.probeError="";vm.modelsEdit=false;vm.modelQuery="";
+        vm.quota = null;
+        vm.traffic24h = null;
+        vm.traffic7d = null;
+        vm.recentRequests = [];
+        vm.checkinHistory = [];
+        vm.catalog = null;
+        vm.probeResult = null; vm.probeError = ""; vm.modelsEdit = false; vm.modelQuery = "";
         vm.resolveResult = null;
         try {
-          // The account is required; the preset list is optional (armor may be
-          // unconfigured), so a failure there must not hide the account.
-          const account = await RP.getAccount(id);
-          vm.acc = account;
-          vm.refreshQuota();
-          vm.resolveModel = (account.models && account.models[0]) || "";
-          try {
-            vm.armorList = await RP.listArmor();
-          } catch {
-            vm.armorList = { enabled: false, data: [] };
+          if (typeof RP.getAccountDetail === "function") {
+            const detail = await RP.getAccountDetail(id);
+            vm.acc = detail.account;
+            vm.traffic24h = detail.traffic_24h || null;
+            vm.traffic7d = detail.traffic_7d || null;
+            vm.recentRequests = detail.recent_requests || [];
+            vm.checkinHistory = detail.checkin_history || [];
+            vm.quota = detail.cached_quota || null;
+          } else {
+            vm.acc = await RP.getAccount(id);
           }
+          if (!vm.quota) {
+            if (!vm.acc?.quota_supported) vm.quota = { state: "unsupported", message: "此渠道尚未接入余额接口；调用用量不能代替剩余额度" };
+            else if (!vm.acc?.has_credential) vm.quota = { state: "unknown", message: "尚未配置凭证" };
+            else vm.refreshQuota();
+          }
+          vm.resolveModel = (vm.acc?.models && vm.acc.models[0]) || "";
         } catch (e) {
           vm.error = e.message;
         } finally {
@@ -1246,6 +1366,7 @@
         try {
           vm.acc = await RP.setAccountEnabled(vm.acc.id, ev.target.checked);
           toast((vm.acc.name || vm.acc.id) + (vm.acc.enabled ? " 已启用" : " 已停用"));
+          if (app.accounts) app.accounts.reload();
         } catch (e) {
           ev.target.checked = !ev.target.checked;
           reportErr(e, "切换失败");
@@ -2149,9 +2270,9 @@
   app.$fmt = fmt;
   app.$esc = esc;
   app.$providerName = providerName;
-  app.$version = "ae1cf11";
-  app.$buildVersion = "ae1cf11";
-  app.$buildAt = "2026-12-10T08:33:03Z";
+  app.$version = "c254ac9";
+  app.$buildVersion = "c254ac9";
+  app.$buildAt = "2026-12-10T08:55:53Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

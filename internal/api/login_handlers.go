@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -273,35 +274,40 @@ func (s *Server) handleAccountLoginStatus(w http.ResponseWriter, r *http.Request
 	// A credential arrived. Store it, then enable the account: enabling last is
 	// what makes "the account exists and routes" a single observable event, so a
 	// request can never be routed to an account with no credential.
-	targetAccountID := pending.account.ID
-	if err := s.storeBrowserCredential(r, pending, cred); err != nil {
-		s.setLoginError(id, err.Error())
-		log.Printf("admin: login %s: store credential: %v", id, err)
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"the login succeeded but the credential could not be stored: "+err.Error())
+	account, saveErr := s.saveWorkBuddyLogin(r, pending, cred)
+	if saveErr != nil {
+		s.setLoginError(id, saveErr.Error())
+		log.Printf("admin: login %s: %v", id, saveErr)
+		writeError(w, http.StatusInternalServerError, "internal_error", saveErr.Error())
 		return
 	}
-
-	if err := s.store.SetAccountEnabled(r.Context(), targetAccountID, true); err != nil {
-		log.Printf("admin: login %s: enable: %v", id, err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "登录态已保存，但启用账号失败，请重试")
-		return
-	}
-	account, err := s.store.GetAccount(r.Context(), targetAccountID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "the account could not be read back")
-		return
-	}
-	s.pool.ResetCredentialHealth(targetAccountID)
-	s.pool.Upsert(s.accountPoolItem(account))
-	s.reloadAccounts()
 
 	s.finishLogin(id, true)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  loginDone,
-		"account": accountView(account),
+		"account": s.buildAccountView(account),
 	})
+}
+
+func (s *Server) saveWorkBuddyLogin(r *http.Request, pending pendingLogin, cred workbuddy.Credential) (store.Account, error) {
+	targetAccountID := pending.account.ID
+	s.accountMu.Lock()
+	defer s.accountMu.Unlock()
+	if err := s.storeBrowserCredential(r, pending, cred); err != nil {
+		return store.Account{}, errors.New("the login succeeded but the credential could not be stored: " + err.Error())
+	}
+	if err := s.store.SetAccountEnabled(r.Context(), targetAccountID, true); err != nil {
+		return store.Account{}, errors.New("登录态已保存，但启用账号失败，请重试")
+	}
+	account, err := s.store.GetAccount(r.Context(), targetAccountID)
+	if err != nil {
+		return store.Account{}, errors.New("the account could not be read back")
+	}
+	s.invalidateQuotaCache(targetAccountID)
+	s.pool.ResetCredentialHealth(targetAccountID)
+	s.pool.Upsert(s.accountPoolItem(account))
+	return account, nil
 }
 
 // handleCancelAccountLogin abandons a login in progress.
@@ -312,9 +318,7 @@ func (s *Server) handleCancelAccountLogin(w http.ResponseWriter, r *http.Request
 	// successful poll would destroy the freshly created account and its
 	// credential. The operator pressing "cancel" a moment too late must not lose
 	// the account they just signed into.
-	if s.discardLogin(r.Context(), r.PathValue("id")) {
-		s.reloadAccounts()
-	}
+	s.discardLogin(r.Context(), r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -324,12 +328,26 @@ func (s *Server) storeBrowserCredential(r *http.Request, pending pendingLogin, c
 	if err != nil {
 		return err
 	}
+	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity(payload, provider.Credential{
+		Provider: workbuddy.Family,
+		Region:   cred.Region(),
+		Fields: map[string]string{
+			"uid":           cred.UID,
+			"nickname":      cred.Nickname,
+			"domain":        cred.Domain,
+			"enterprise_id": cred.EnterpriseID,
+		},
+	})
 	return s.store.UpsertCredential(r.Context(), store.Credential{
-		AccountID: pending.account.ID,
-		Format:    workbuddy.CredentialFormat,
-		Payload:   payload,
-		AuthType:  "oauth",
-		ExpiresAt: cred.Expiry(),
+		AccountID:    pending.account.ID,
+		RemoteUID:    remoteUID,
+		Format:       workbuddy.CredentialFormat,
+		Payload:      payload,
+		Nickname:     nickname,
+		Domain:       domain,
+		EnterpriseID: enterpriseID,
+		AuthType:     "oauth",
+		ExpiresAt:    cred.Expiry(),
 	})
 }
 
@@ -345,7 +363,7 @@ func (s *Server) replyCompletedWorkBuddyLogin(w http.ResponseWriter, ctx context
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"status": loginDone, "account": accountView(account)})
+	writeJSON(w, http.StatusOK, map[string]any{"status": loginDone, "account": s.buildAccountView(account)})
 	return true
 }
 

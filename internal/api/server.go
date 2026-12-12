@@ -319,9 +319,24 @@ func (s *Server) reloadAccounts() {
 		log.Printf("api: load accounts into the pool: %v", err)
 		return
 	}
+	creds, err := s.store.ListCredentialsExcludingProvider(ctx, "workbuddy")
+	if err != nil {
+		log.Printf("api: batch load account credentials: %v", err)
+		creds = nil
+	}
 	items := make([]pool.Item, 0, len(accounts))
 	for _, account := range accounts {
-		items = append(items, s.accountPoolItem(account))
+		var rec *store.Credential
+		if creds != nil {
+			if c, ok := creds[account.ID]; ok {
+				rec = &c
+			}
+		} else if account.HasCredential && account.Provider != "workbuddy" {
+			if c, gErr := s.store.GetCredential(ctx, account.ID); gErr == nil {
+				rec = &c
+			}
+		}
+		items = append(items, s.accountPoolItemWithCred(account, rec))
 	}
 	s.pool.SyncFromStore(items)
 	log.Printf("api: pool loaded with %d accounts", len(items))
@@ -390,22 +405,30 @@ func poolItemFromAccount(account store.Account) pool.Item {
 
 // 账号零值继承全局上限；存储值保持零，之后调整全局配置仍能生效。
 func (s *Server) accountPoolItem(account store.Account) pool.Item {
+	var rec *store.Credential
+	if s.store != nil && account.Provider != "workbuddy" {
+		ctx, cancel := context.WithTimeout(context.Background(), credentialLoadTimeout)
+		if record, err := s.store.GetCredential(ctx, account.ID); err == nil {
+			rec = &record
+		}
+		cancel()
+	}
+	return s.accountPoolItemWithCred(account, rec)
+}
+
+func (s *Server) accountPoolItemWithCred(account store.Account, record *store.Credential) pool.Item {
 	item := poolItemFromAccount(account)
 	if item.MaxInflight == 0 {
 		item.MaxInflight = s.cfg.Pool.MaxInflight
 	}
 	// 主动填写的型号应立即可供客户端选择，不必等待下一次远端目录刷新。
-	if s.store != nil && account.Provider != "workbuddy" {
-		ctx, cancel := context.WithTimeout(context.Background(), credentialLoadTimeout)
-		defer cancel()
-		if record, err := s.store.GetCredential(ctx, account.ID); err == nil {
-			if adapter, err := s.registry.Lookup(account.Provider); err == nil {
-				if cred, err := adapter.DecodeCredential(record.Payload); err == nil {
-					var models []string
-					if json.Unmarshal([]byte(cred.Field("models")), &models) == nil && len(models) > 0 {
-						item.Models = models
-						item.ModelsAt = time.Now()
-					}
+	if record != nil && account.Provider != "workbuddy" {
+		if adapter, err := s.registry.Lookup(account.Provider); err == nil {
+			if cred, err := adapter.DecodeCredential(record.Payload); err == nil {
+				var models []string
+				if json.Unmarshal([]byte(cred.Field("models")), &models) == nil && len(models) > 0 {
+					item.Models = models
+					item.ModelsAt = time.Now()
 				}
 			}
 		}
@@ -452,10 +475,14 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/benefits", s.auth(http.HandlerFunc(s.handleBenefits)))
 	s.mux.Handle("GET /admin/benefits/{id}", s.auth(http.HandlerFunc(s.handleBenefitDetail)))
 	s.mux.Handle("GET /admin/accounts", s.auth(http.HandlerFunc(s.handleListAccounts)))
+	s.mux.Handle("GET /admin/accounts/overview", s.auth(http.HandlerFunc(s.handleAccountsOverview)))
+	s.mux.Handle("POST /admin/accounts/quotas", s.auth(http.HandlerFunc(s.handleBatchAccountQuotas)))
+	s.mux.Handle("POST /admin/accounts/batch", s.auth(http.HandlerFunc(s.handleBatchAccounts)))
 	s.mux.Handle("POST /admin/accounts/test", s.auth(http.HandlerFunc(s.handleTestAccounts)))
 	s.mux.Handle("POST /admin/accounts/{id}/chat/completions", s.auth(http.HandlerFunc(s.handleAccountChat)))
 	s.mux.Handle("POST /admin/accounts", s.auth(http.HandlerFunc(s.handleCreateAccount)))
 	s.mux.Handle("GET /admin/accounts/{id}", s.auth(http.HandlerFunc(s.handleGetAccount)))
+	s.mux.Handle("GET /admin/accounts/{id}/inspect/detail", s.auth(http.HandlerFunc(s.handleGetAccountDetail)))
 	s.mux.Handle("GET /admin/accounts/{id}/inspect/quota", s.auth(http.HandlerFunc(s.handleAccountQuota)))
 	s.mux.Handle("GET /admin/accounts/{id}/inspect/catalog", s.auth(http.HandlerFunc(s.handleAccountCatalog)))
 	s.mux.Handle("PATCH /admin/accounts/{id}", s.auth(http.HandlerFunc(s.handlePatchAccount)))

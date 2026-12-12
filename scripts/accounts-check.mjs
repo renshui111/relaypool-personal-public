@@ -30,4 +30,19 @@ check(()=>{
   assert.equal(groups.length,4);
   assert.equal(a.groupModels(['deepseek-v4.1-flash','hy4flash'],'hy4')[0].id,'hunyuan');
 });
+check(()=>{
+  assert.equal(a.classifyModel('us.anthropic.claude-sonnet-4-5-20250929-v1:0').id,'claude');
+  assert.equal(a.classifyModel('accounts/fireworks/models/deepseek-v3').id,'deepseek');
+  assert.equal(a.classifyModel('bge-m3').id,'embedding');
+  assert.equal(a.classifyModel('llama-3.3-70b:free').id,'llama');
+  const trafficRows=[
+    {id:'a1',name:'Alpha',provider:'workbuddy',region:'cn',enabled:true,has_credential:true,credential_nickname:'al***@example.com',credential_domain:'codebuddy.cn',remote_uid:'u100',traffic:{requests:3,total_tokens:500}},
+    {id:'a2',name:'Beta',provider:'claude',region:'global',enabled:true,has_credential:true,traffic:{requests:19,total_tokens:8000}}
+  ];
+  assert.equal(a.filter(trafficRows,{sort:'traffic'}).map(r=>r.id).join(','),'a2,a1');
+  assert.equal(a.filter(trafficRows,{query:'al***@example.com'}).map(r=>r.id).join(','),'a1');
+  assert.equal(a.filter(trafficRows,{query:'u100'}).map(r=>r.id).join(','),'a1');
+  assert.equal(a.identityLabel(trafficRows[0]),'al***@example.com · codebuddy.cn');
+  assert.equal(a.summary(trafficRows).traffic24hRequests,22);
+});
 console.log(JSON.stringify({passed:true,checks}));

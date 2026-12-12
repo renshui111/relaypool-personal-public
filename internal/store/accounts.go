@@ -30,9 +30,14 @@ type Account struct {
 	Region    string // cn | global
 	AuthType  string
 	// 只读凭证元数据；查询账号不解密、不返回凭证正文。
-	HasCredential       bool
-	CredentialExpiresAt time.Time
-	Enabled             bool
+	HasCredential          bool
+	CredentialExpiresAt    time.Time
+	CredentialFormat       string
+	CredentialNickname     string
+	CredentialDomain       string
+	CredentialEnterpriseID string
+	CredentialUpdatedAt    time.Time
+	Enabled                bool
 	// MaxInflight caps concurrent requests routed to this account. Zero
 	// means "use the pool default".
 	MaxInflight int
@@ -69,6 +74,7 @@ type Account struct {
 // to display it. Format tells the provider package how to decode payload.
 type Credential struct {
 	AccountID    string
+	RemoteUID    string
 	Provider     string
 	Region       string
 	Format       string
@@ -95,8 +101,17 @@ const accountColumns = `id, name, remote_uid, provider, provider_region, auth_ty
   drop_system_prompt, auto_checkin, last_checkin_at, last_checkin_status, last_checkin_msg,
   armor_preset, created_at, updated_at, pool_runtime, quota_scope, quota_group, quota_expires_at`
 
-const accountSelectColumns = accountColumns + `, EXISTS(SELECT 1 FROM account_credentials WHERE account_id=accounts.id),
-  (SELECT expires_at FROM credential_metadata WHERE account_id=accounts.id)`
+const accountJoinedColumns = `accounts.id, accounts.name, accounts.remote_uid, accounts.provider, accounts.provider_region, accounts.auth_type, accounts.enabled,
+  accounts.max_inflight, accounts.priority, accounts.weight, accounts.status, accounts.last_error, accounts.last_error_kind, accounts.cooldown_until,
+  accounts.drop_system_prompt, accounts.auto_checkin, accounts.last_checkin_at, accounts.last_checkin_status, accounts.last_checkin_msg,
+  accounts.armor_preset, accounts.created_at, accounts.updated_at, accounts.pool_runtime, accounts.quota_scope, accounts.quota_group, accounts.quota_expires_at,
+  (ac.account_id IS NOT NULL), COALESCE(cm.expires_at, ''), COALESCE(ac.format, ''),
+  COALESCE(cm.nickname, ''), COALESCE(cm.domain, ''), COALESCE(cm.enterprise_id, ''),
+  COALESCE(NULLIF(ac.updated_at, ''), COALESCE(cm.updated_at, ''))`
+
+const accountJoinedFrom = ` FROM accounts
+  LEFT JOIN account_credentials ac ON ac.account_id = accounts.id
+  LEFT JOIN credential_metadata cm ON cm.account_id = accounts.id`
 
 // CreateAccount inserts a new account row and returns it as stored.
 //
@@ -222,7 +237,7 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 
 // GetAccount loads one account by ID.
 func (s *Store) GetAccount(ctx context.Context, id string) (Account, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+accountSelectColumns+` FROM accounts WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+accountJoinedColumns+accountJoinedFrom+` WHERE accounts.id = ?`, id)
 	a, err := scanAccount(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -236,7 +251,7 @@ func (s *Store) GetAccount(ctx context.Context, id string) (Account, error) {
 // ListAccounts returns every account, enabled and disabled alike, ordered so
 // the console shows a stable list.
 func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+accountSelectColumns+` FROM accounts ORDER BY provider, provider_region, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+accountJoinedColumns+accountJoinedFrom+` ORDER BY accounts.provider, accounts.provider_region, accounts.id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list accounts: %w", err)
 	}
@@ -278,12 +293,15 @@ func scanAccount(sc scanner) (Account, error) {
 		runtimeRaw           string
 		quotaExpiresRaw      string
 		credentialExpiresRaw sql.NullString
+		credentialUpdatedRaw string
 	)
 	if err := sc.Scan(
 		&a.ID, &a.Name, &a.RemoteUID, &a.Provider, &a.Region, &a.AuthType, &enabled,
 		&a.MaxInflight, &a.Priority, &a.Weight, &a.Status, &a.LastError, &a.LastErrorKind,
 		&cooldownRaw, &dropSystem, &autoCheckin, &lastCheckin, &a.LastCheckinStatus,
-		&a.LastCheckinMsg, &armorPreset, &createdRaw, &updatedRaw, &runtimeRaw, &a.QuotaScope, &a.QuotaGroup, &quotaExpiresRaw, &a.HasCredential, &credentialExpiresRaw,
+		&a.LastCheckinMsg, &armorPreset, &createdRaw, &updatedRaw, &runtimeRaw, &a.QuotaScope, &a.QuotaGroup, &quotaExpiresRaw,
+		&a.HasCredential, &credentialExpiresRaw, &a.CredentialFormat,
+		&a.CredentialNickname, &a.CredentialDomain, &a.CredentialEnterpriseID, &credentialUpdatedRaw,
 	); err != nil {
 		return Account{}, err
 	}
@@ -293,6 +311,7 @@ func scanAccount(sc scanner) (Account, error) {
 	a.Enabled = enabled != 0
 	a.QuotaExpiresAt = parseTime(quotaExpiresRaw)
 	a.CredentialExpiresAt = parseTime(credentialExpiresRaw.String)
+	a.CredentialUpdatedAt = parseTime(credentialUpdatedRaw)
 	a.DropSystemPrompt = dropSystem != 0
 	a.AutoCheckin = autoCheckin != 0
 	if cooldownRaw.Valid {
@@ -362,10 +381,19 @@ ON CONFLICT(account_id) DO UPDATE SET
 		c.AccountID, c.Nickname, c.Domain, c.EnterpriseID, formatTime(c.ExpiresAt), stamp); err != nil {
 		return fmt.Errorf("store: upsert credential metadata for %s: %w", c.AccountID, err)
 	}
-	// 凭证和类型同一事务保存，避免替换到一半导致管理页与真实鉴权方式不一致。
-	if c.AuthType != "" {
+	// 凭证和类型、远端标识同一事务保存，避免替换到一半导致管理页与真实鉴权方式不一致。
+	remoteUID := strings.TrimSpace(c.RemoteUID)
+	if c.AuthType != "" && remoteUID != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET auth_type=?, remote_uid=?, updated_at=? WHERE id=?`, c.AuthType, remoteUID, stamp, c.AccountID); err != nil {
+			return fmt.Errorf("更新凭证元数据失败：%w", err)
+		}
+	} else if c.AuthType != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET auth_type=?, updated_at=? WHERE id=?`, c.AuthType, stamp, c.AccountID); err != nil {
 			return fmt.Errorf("更新凭证类型失败：%w", err)
+		}
+	} else if remoteUID != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET remote_uid=?, updated_at=? WHERE id=?`, remoteUID, stamp, c.AccountID); err != nil {
+			return fmt.Errorf("更新远端标识失败：%w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -464,6 +492,96 @@ func (s *Store) LastCheckinAt(ctx context.Context, accountID string) (time.Time,
 		return time.Time{}, nil
 	}
 	return parseTime(raw.String), nil
+}
+
+// ListCredentialsExcludingProvider batch-loads all credentials except excludeProvider
+// in a single SQL query so pool reloads avoid N+1 per-account database queries.
+func (s *Store) ListCredentialsExcludingProvider(ctx context.Context, excludeProvider string) (map[string]Credential, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT c.account_id, c.format, c.payload, c.updated_at,
+       COALESCE(m.nickname,''), COALESCE(m.domain,''), COALESCE(m.enterprise_id,''), COALESCE(m.expires_at,''),
+       a.provider, a.provider_region
+FROM account_credentials c
+JOIN accounts a ON a.id = c.account_id
+LEFT JOIN credential_metadata m ON m.account_id = c.account_id
+WHERE a.provider <> ?`, excludeProvider)
+	if err != nil {
+		return nil, fmt.Errorf("store: list credentials: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string]Credential{}
+	for rows.Next() {
+		var (
+			cred       Credential
+			updatedRaw string
+			expiresRaw string
+		)
+		if err := rows.Scan(
+			&cred.AccountID, &cred.Format, &cred.Payload, &updatedRaw,
+			&cred.Nickname, &cred.Domain, &cred.EnterpriseID, &expiresRaw,
+			&cred.Provider, &cred.Region,
+		); err != nil {
+			return nil, fmt.Errorf("store: scan credential batch: %w", err)
+		}
+		plain, decErr := s.decryptCredential(cred.AccountID, cred.Payload)
+		if decErr != nil {
+			continue
+		}
+		cred.Payload = plain
+		cred.UpdatedAt = parseTime(updatedRaw)
+		cred.ExpiresAt = parseTime(expiresRaw)
+		out[cred.AccountID] = cred
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate credentials: %w", err)
+	}
+	return out, nil
+}
+
+// CheckinRecord represents one persisted daily claim / check-in attempt.
+type CheckinRecord struct {
+	ID        string    `json:"id"`
+	AccountID string    `json:"account_id"`
+	Status    string    `json:"status"`
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ListCheckinRecords returns the most recent check-in records for an account.
+func (s *Store) ListCheckinRecords(ctx context.Context, accountID string, limit int) ([]CheckinRecord, error) {
+	if limit <= 0 {
+		limit = 10
+	} else if limit > 50 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, account_id, status, message, created_at
+FROM checkin_records
+WHERE account_id = ?
+ORDER BY created_at DESC, id DESC
+LIMIT ?`, accountID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: list checkin records for %s: %w", accountID, err)
+	}
+	defer rows.Close()
+
+	out := []CheckinRecord{}
+	for rows.Next() {
+		var (
+			rec        CheckinRecord
+			createdRaw string
+		)
+		if err := rows.Scan(&rec.ID, &rec.AccountID, &rec.Status, &rec.Message, &createdRaw); err != nil {
+			return nil, fmt.Errorf("store: scan checkin record: %w", err)
+		}
+		rec.CreatedAt = parseTime(createdRaw)
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate checkin records: %w", err)
+	}
+	return out, nil
 }
 
 func boolToInt(v bool) int {

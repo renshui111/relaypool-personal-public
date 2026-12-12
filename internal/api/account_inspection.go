@@ -30,6 +30,48 @@ func (s *Server) quotaSupported(family string) bool {
 	return ok && quota.SupportsQuota()
 }
 
+func (s *Server) invalidateQuotaCache(accountID string) {
+	if accountID == "" {
+		return
+	}
+	s.inspectionMu.Lock()
+	if s.quotaCache != nil {
+		delete(s.quotaCache, accountID)
+	}
+	s.inspectionMu.Unlock()
+}
+
+func (s *Server) cachedAccountQuota(accountID string) *provider.QuotaSnapshot {
+	if accountID == "" {
+		return nil
+	}
+	now := time.Now()
+	s.inspectionMu.Lock()
+	defer s.inspectionMu.Unlock()
+	if s.quotaCache == nil {
+		return nil
+	}
+	entry := s.quotaCache[accountID]
+	if entry == nil || entry.done != nil || !entry.expires.After(now) {
+		return nil
+	}
+	val := entry.value
+	return &val
+}
+
+func (s *Server) cachedQuotaSnapshots() map[string]provider.QuotaSnapshot {
+	now := time.Now()
+	s.inspectionMu.Lock()
+	defer s.inspectionMu.Unlock()
+	out := map[string]provider.QuotaSnapshot{}
+	for id, entry := range s.quotaCache {
+		if entry != nil && entry.done == nil && entry.expires.After(now) {
+			out[id] = entry.value
+		}
+	}
+	return out
+}
+
 // 只缓存非敏感显示数据，凭证指纹参与校验；余额查询不调用健康报告或启停接口。
 func (s *Server) queryQuota(ctx context.Context, id string, cred provider.Credential, adapter provider.QuotaProvider, force bool) provider.QuotaSnapshot {
 	sum := sha256.Sum256(cred.Raw)
@@ -102,31 +144,33 @@ func (s *Server) handleAccountQuota(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	value := s.inspectAccountQuota(r.Context(), account, r.URL.Query().Get("refresh") == "1")
+	writeJSON(w, http.StatusOK, value)
+}
+
+func (s *Server) inspectAccountQuota(parent context.Context, account store.Account, force bool) provider.QuotaSnapshot {
 	if !s.quotaSupported(account.Provider) {
-		writeJSON(w, http.StatusOK, provider.QuotaSnapshot{State: "unsupported", Message: "此渠道尚未接入余额接口；调用用量不能代替剩余额度"})
-		return
+		return provider.QuotaSnapshot{State: "unsupported", Message: "此渠道尚未接入余额接口；调用用量不能代替剩余额度"}
 	}
 	if !account.HasCredential {
-		writeJSON(w, http.StatusOK, provider.QuotaSnapshot{State: "unknown", Message: "尚未配置凭证"})
-		return
+		return provider.QuotaSnapshot{State: "unknown", Message: "尚未配置凭证"}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	// Only providers with a quota-specific policy renew expiring credentials.
 	// No health reset, account enablement, or reward claim is performed here.
-	cred, err := (credentialSource{store: s.store, registry: s.registry}).loadCredentialWithPolicy(ctx, id, true, true)
+	cred, err := (credentialSource{store: s.store, registry: s.registry}).loadCredentialWithPolicy(ctx, account.ID, true, true)
 	if err != nil {
-		writeJSON(w, http.StatusOK, provider.QuotaSnapshot{State: "error", Message: "无法读取或续期积分登录态，请检查网络；持续失败时请重新进行浏览器授权"})
-		return
+		return provider.QuotaSnapshot{State: "error", Message: "无法读取或续期积分登录态，请检查网络；持续失败时请重新进行浏览器授权"}
 	}
 	adapter, _ := s.registry.Lookup(account.Provider)
 	quota := adapter.(provider.QuotaProvider)
-	value := s.queryQuota(ctx, id, cred, quota, r.URL.Query().Get("refresh") == "1")
-	current, currentErr := s.store.GetCredential(ctx, id)
+	value := s.queryQuota(ctx, account.ID, cred, quota, force)
+	current, currentErr := s.store.GetCredential(ctx, account.ID)
 	if currentErr != nil || !bytes.Equal(current.Payload, cred.Raw) {
 		value = provider.QuotaSnapshot{State: "unknown", Message: "账号凭证已变化，请重新查询额度"}
 	}
-	writeJSON(w, http.StatusOK, value)
+	return value
 }
 
 // 直接查询上游目录，不把手填型号伪装成上游返回；失败保留原目录与调度状态。

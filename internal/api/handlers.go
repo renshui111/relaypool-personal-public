@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/relaypool/relaypool/internal/pool"
+	"github.com/relaypool/relaypool/internal/provider"
 	"github.com/relaypool/relaypool/internal/store"
 )
 
@@ -120,14 +121,32 @@ func (s *Server) buildAccountViews(accounts []store.Account, poolItems []pool.It
 	// avoids stale cooldowns and eliminates N per-account pool locks.
 	out := make([]map[string]any, 0, len(accounts))
 	for _, account := range accounts {
-		view := accountView(account)
-		view["quota_supported"] = s.quotaSupported(account.Provider)
-		if item, ok := byID[account.ID]; ok {
-			applyLiveRuntime(view, item)
-		}
-		out = append(out, view)
+		item, ok := byID[account.ID]
+		out = append(out, s.buildAccountViewFromPool(account, item, ok))
 	}
 	return out
+}
+
+func (s *Server) buildAccountView(account store.Account) map[string]any {
+	item, ok := s.pool.ByID(account.ID)
+	return s.buildAccountViewFromPool(account, item, ok)
+}
+
+func (s *Server) buildAccountViewFromPool(account store.Account, item pool.Item, hasLive bool) map[string]any {
+	view := accountView(account)
+	view["quota_supported"] = s.quotaSupported(account.Provider)
+	view["browser_login_supported"] = provider.BrowserLoginSupported(account.Provider)
+	if hasLive {
+		applyLiveRuntime(view, item)
+	}
+	return view
+}
+
+func validateAccountName(name string) error {
+	if strings.ContainsAny(name, "\r\n\x00") || len([]rune(name)) > 128 {
+		return fmt.Errorf("账号名称不能超过 128 个字符或包含控制字符")
+	}
+	return nil
 }
 
 // applyLiveRuntime overlays the pool's live runtime state onto an account view.
@@ -156,6 +175,19 @@ func applyLiveRuntime(view map[string]any, item pool.Item) {
 		view["cooldown_until"] = deadline
 		view["status"] = "cooldown"
 		view["retry_after_seconds"] = int(deadline.Sub(now).Seconds())
+		groupCooling := item.GroupDownUntil.After(now)
+		accountCooling := item.DownUntil.After(now)
+		switch {
+		case groupCooling && accountCooling:
+			view["cooldown_scope"] = "account+quota_group"
+		case groupCooling:
+			view["cooldown_scope"] = "quota_group"
+		default:
+			view["cooldown_scope"] = "account"
+		}
+		if groupCooling {
+			view["group_cooldown_until"] = item.GroupDownUntil
+		}
 	} else {
 		if _, present := view["cooldown_until"]; present {
 			// The cooldown expired, so the stored value must not be reported: a
@@ -178,16 +210,52 @@ func applyLiveRuntime(view map[string]any, item pool.Item) {
 	// Model-scoped cooldowns explain a single model failing while the account
 	// is otherwise healthy, so they are surfaced explicitly.
 	cooling := map[string]string{}
+	details := map[string]map[string]any{}
 	for model, until := range item.ModelDownUntil {
 		if until.After(now) {
 			cooling[model] = until.UTC().Format(time.RFC3339)
+			entry := map[string]any{
+				"cooldown_until":      until.UTC().Format(time.RFC3339),
+				"retry_after_seconds": int(until.Sub(now).Seconds()),
+			}
+			if level := item.ModelBackoff[model]; level > 0 {
+				entry["backoff_level"] = level
+			}
+			if kind := item.ModelLastKind[model]; kind != "" {
+				entry["last_error_kind"] = kind
+			}
+			details[model] = entry
 		}
+	}
+	for model, level := range item.ModelBackoff {
+		if level <= 0 {
+			continue
+		}
+		if _, exists := details[model]; exists {
+			continue
+		}
+		entry := map[string]any{
+			"backoff_level": level,
+		}
+		if kind := item.ModelLastKind[model]; kind != "" {
+			entry["last_error_kind"] = kind
+		}
+		details[model] = entry
 	}
 	if len(cooling) > 0 {
 		view["model_cooldowns"] = cooling
 	}
+	if len(details) > 0 {
+		view["model_failure_details"] = details
+	}
 	if len(item.Models) > 0 {
 		view["models"] = item.Models
+	}
+	if len(item.ProvenModels) > 0 {
+		view["proven_models"] = item.ProvenModels
+	}
+	if !item.ModelsAt.IsZero() {
+		view["models_at"] = item.ModelsAt
 	}
 }
 
@@ -268,6 +336,12 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		DropSystemPrompt: dropSystem,
 		AutoCheckin:      autoCheckin,
 	}
+	if account.Name != "" {
+		if err := validateAccountName(account.Name); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+	}
 	// 保存之前校验，避免导入失败却留下一个缺少凭证的启用账号。
 	if strings.TrimSpace(req.Credential) != "" {
 		adapter, _ := s.registry.Lookup(provider)
@@ -310,7 +384,11 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "internal_error", "保存凭证失败")
 			return
 		}
-		created.HasCredential = true
+		if refreshed, getErr := s.store.GetAccount(r.Context(), created.ID); getErr == nil {
+			created = refreshed
+		} else {
+			created.HasCredential = true
+		}
 	}
 
 	// The store is only half the picture: the executor routes through the
@@ -319,11 +397,7 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	// immediately usable instead of requiring a restart.
 	s.pool.Upsert(s.accountPoolItem(created))
 
-	view := accountView(created)
-	if live, ok := s.pool.ByID(created.ID); ok {
-		applyLiveRuntime(view, live)
-	}
-	writeJSON(w, http.StatusCreated, view)
+	writeJSON(w, http.StatusCreated, s.buildAccountView(created))
 }
 
 func (s *Server) attachCredential(r *http.Request, account store.Account, req createAccountRequest) error {
@@ -342,12 +416,17 @@ func (s *Server) attachCredential(r *http.Request, account store.Account, req cr
 	if format == "" {
 		format = account.Provider + "-" + credentialAuthType(credential) + "-v1"
 	}
+	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity([]byte(req.Credential), credential)
 	return s.store.UpsertCredential(r.Context(), store.Credential{
-		AccountID: account.ID,
-		Format:    format,
-		Payload:   []byte(req.Credential),
-		AuthType:  credentialAuthType(credential),
-		ExpiresAt: credential.ExpiresAt,
+		AccountID:    account.ID,
+		RemoteUID:    remoteUID,
+		Format:       format,
+		Payload:      []byte(req.Credential),
+		Nickname:     nickname,
+		Domain:       domain,
+		EnterpriseID: enterpriseID,
+		AuthType:     credentialAuthType(credential),
+		ExpiresAt:    credential.ExpiresAt,
 	})
 }
 
@@ -362,13 +441,7 @@ func (s *Server) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to read account")
 		return
 	}
-	view := accountView(account)
-	// Overlay the live runtime state, for the same reason the list does.
-	view["quota_supported"] = s.quotaSupported(account.Provider)
-	if item, ok := s.pool.ByID(id); ok {
-		applyLiveRuntime(view, item)
-	}
-	writeJSON(w, http.StatusOK, view)
+	writeJSON(w, http.StatusOK, s.buildAccountView(account))
 }
 
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
@@ -389,6 +462,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	if s.stateWriter != nil {
 		s.stateWriter.forget(id)
 	}
+	s.invalidateQuotaCache(id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -423,7 +497,7 @@ func (s *Server) handleSetAccountEnabled(w http.ResponseWriter, r *http.Request)
 	// Enabling or disabling only takes effect once the pool agrees, so the
 	// in-memory entry is refreshed from the row we just wrote.
 	s.pool.Upsert(s.accountPoolItem(account))
-	writeJSON(w, http.StatusOK, accountView(account))
+	writeJSON(w, http.StatusOK, s.buildAccountView(account))
 }
 
 // handlePutCredential stores a credential for an account.
@@ -489,18 +563,28 @@ func (s *Server) handlePutCredential(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = account.Provider + "-" + credentialAuthType(decoded) + "-v1"
 	}
+	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity(payload, decoded)
 	if err := s.store.UpsertCredential(r.Context(), store.Credential{
-		AccountID: id,
-		Format:    format,
-		Payload:   payload,
-		AuthType:  credentialAuthType(decoded),
-		ExpiresAt: decoded.ExpiresAt,
+		AccountID:    id,
+		RemoteUID:    remoteUID,
+		Format:       format,
+		Payload:      payload,
+		Nickname:     nickname,
+		Domain:       domain,
+		EnterpriseID: enterpriseID,
+		AuthType:     credentialAuthType(decoded),
+		ExpiresAt:    decoded.ExpiresAt,
 	}); err != nil {
 		log.Printf("admin: store credential for %s: %v", id, err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to store credential")
 		return
 	}
-	account.AuthType = credentialAuthType(decoded)
+	s.invalidateQuotaCache(id)
+	if refreshed, err := s.store.GetAccount(r.Context(), id); err == nil {
+		account = refreshed
+	} else {
+		account.AuthType = credentialAuthType(decoded)
+	}
 	// 新凭证替换旧凭证后允许立即恢复；更新仍不代表上游已完成真实验收。
 	s.pool.ResetCredentialHealth(id)
 	s.pool.Upsert(s.accountPoolItem(account))
@@ -508,6 +592,7 @@ func (s *Server) handlePutCredential(w http.ResponseWriter, r *http.Request) {
 		"account_id": id,
 		"format":     format,
 		"stored":     true,
+		"account":    s.buildAccountView(account),
 	})
 }
 
@@ -551,6 +636,21 @@ func accountView(a store.Account) map[string]any {
 	}
 	if !a.LastCheckinAt.IsZero() {
 		view["last_checkin_at"] = a.LastCheckinAt
+	}
+	if a.CredentialFormat != "" {
+		view["credential_format"] = a.CredentialFormat
+	}
+	if a.CredentialNickname != "" {
+		view["credential_nickname"] = a.CredentialNickname
+	}
+	if a.CredentialDomain != "" {
+		view["credential_domain"] = a.CredentialDomain
+	}
+	if a.CredentialEnterpriseID != "" {
+		view["credential_enterprise_id"] = a.CredentialEnterpriseID
+	}
+	if !a.CredentialUpdatedAt.IsZero() {
+		view["credential_updated_at"] = a.CredentialUpdatedAt
 	}
 	return view
 }

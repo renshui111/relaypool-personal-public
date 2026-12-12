@@ -15,7 +15,11 @@ func accountCheckinCapability(a store.Account) provider.CheckinCapability {
 func (s *Server) handleAccountCheckin(w http.ResponseWriter, r *http.Request) {
 	a, err := s.store.GetAccount(r.Context(), r.PathValue("id"))
 	if err != nil {
-		writeError(w, 404, "not_found", "账号不存在")
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, 404, "not_found", "账号不存在")
+		} else {
+			writeError(w, 500, "internal_error", "读取账号失败")
+		}
 		return
 	}
 	if !a.Enabled {

@@ -191,6 +191,11 @@
 
     // ---- 账号 ----
     listAccounts: () => request("GET", "/admin/accounts"),
+    accountsOverview: (window = "24h") =>
+      request("GET", "/admin/accounts/overview" + (window ? "?window=" + encodeURIComponent(window) : "")),
+    batchAccountQuotas: (ids = [], refresh = false) =>
+      request("POST", "/admin/accounts/quotas", { ids, refresh: !!refresh }),
+    batchAccounts: (body) => request("POST", "/admin/accounts/batch", body),
     listProviders: () => request("GET", "/admin/providers"),
     listArmorSources: () => request("GET", "/admin/armor/sources"),
     listArmorSourceFiles: (id) => request("GET", "/admin/armor/sources/" + encodeURIComponent(id)),
@@ -203,6 +208,7 @@
     importArmorPack: (pack, mode, hash) => request("PUT", "/admin/armor/pack?mode=" + encodeURIComponent(mode), pack, {"If-Match": '"' + hash + '"'}),
     createAccount: (body) => request("POST", "/admin/accounts", body),
     getAccount: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id)),
+    getAccountDetail: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/detail"),
     getAccountQuota: (id, refresh=false) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/quota" + (refresh ? "?refresh=1" : "")),
     getAccountCatalog: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/catalog"),
     patchAccount: (id, body) => request("PATCH", "/admin/accounts/" + encodeURIComponent(id), body),

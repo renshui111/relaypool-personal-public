@@ -1346,7 +1346,7 @@
               <select id="accounts-provider-filter" v-model="accounts.providerFilter" aria-label="筛选渠道"><option value="">全部渠道</option><option v-for="p in accounts.availableProviders" :value="p.id">{{ p.name }}</option></select>
               <select id="accounts-region-filter" v-model="accounts.regionFilter" aria-label="筛选地区"><option value="">全部地区</option><option value="cn">国内</option><option value="global">国际</option></select>
               <select id="accounts-state-filter" v-model="accounts.stateFilter" aria-label="筛选状态"><option value="">全部状态</option><option value="ready">就绪</option><option value="attention">需要关注（冷却/缺凭证/异常）</option><option value="disabled">已停用</option><option value="missing">启用但缺凭证</option><option value="cooldown">冷却中</option><option value="unverified">待验证或故障</option></select>
-              <select id="accounts-sort" v-model="accounts.sortMode" aria-label="账号排序"><option value="created">最近添加</option><option value="priority">按优先级 / 权重</option><option value="state">按运行状态</option><option value="name">按名称</option></select>
+              <select id="accounts-sort" v-model="accounts.sortMode" aria-label="账号排序"><option value="created">最近添加</option><option value="traffic">按 24h 调用量</option><option value="priority">按优先级 / 权重</option><option value="state">按运行状态</option><option value="name">按名称</option></select>
               <button class="btn small" @click="accounts.clearFilters()">重置</button>
               <button id="accounts-reload" class="btn small" :disabled="accounts.loading" @click="accounts.reload()">刷新</button>
               <button id="accounts-test-filtered" class="btn small" :disabled="accounts.testBusy || !accounts.visibleList.length" @click="accounts.testAccounts(null,true)">测试当前筛选</button>
@@ -1356,8 +1356,21 @@
               </div>
             </div>
             <div class="acc-filter-foot">
-              <span>显示 <b>{{ accounts.visibleList.length }}</b> / {{ accounts.list.length }} 个算力节点</span>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <button type="button" class="btn small" v-if="accounts.visibleList.length" @click="accounts.toggleSelectVisible()">{{ accounts.allVisibleSelected ? '取消全选当前' : '全选当前筛选' }}</button>
+                <span>显示 <b>{{ accounts.visibleList.length }}</b> / {{ accounts.list.length }} 个算力节点 · 24h 累计 <b>{{ accounts.summary.traffic24hRequests }}</b> 次 / <b>{{ $fmt.compact(accounts.summary.traffic24hTokens) }}</b> Token</span>
+              </div>
               <span>提示：点击节点标题可进入详情配置；单号「测活」会发送短消息验证。</span>
+            </div>
+            <div v-if="accounts.selectedIds.length" class="acc-batch-bar" role="region" aria-label="批量运维动作">
+              <b>已选 {{ accounts.selectedIds.length }} 个节点</b>
+              <div class="acc-batch-actions">
+                <button type="button" class="btn small primary" :disabled="accounts.batchBusy" @click="accounts.runBatch('enable')">批量启用</button>
+                <button type="button" class="btn small" :disabled="accounts.batchBusy" @click="accounts.runBatch('disable')">批量停用</button>
+                <button type="button" class="btn small" :disabled="accounts.batchBusy" @click="accounts.runBatch('clear_cooldown')">批量解冻</button>
+                <button type="button" class="btn small danger" :disabled="accounts.batchBusy" @click="accounts.confirmBatchDelete()">批量删除</button>
+                <button type="button" class="btn link small" :disabled="accounts.batchBusy" @click="accounts.clearSelection()">取消选择</button>
+              </div>
             </div>
           </section>
 
@@ -1371,10 +1384,11 @@
 
           <!-- 默认视图：算力节点刀片卡片矩阵 -->
           <section v-if="!accounts.loading && !accounts.error && accounts.visibleList.length && accounts.viewMode==='cards'" class="acc-blade-grid" aria-label="算力节点卡片矩阵">
-            <article v-for="a in accounts.visibleList" :key="a.id" class="acc-blade" :class="!a.enabled ? 'is-disabled' : a.status==='ready' ? 'is-ready' : a.status==='cooldown' ? 'is-cooldown' : 'is-error'">
+            <article v-for="a in accounts.visibleList" :key="a.id" class="acc-blade" :class="[!a.enabled ? 'is-disabled' : a.status==='ready' ? 'is-ready' : a.status==='cooldown' ? 'is-cooldown' : 'is-error', {'is-selected': accounts.isSelected(a.id)}]">
               <div class="acc-blade-head">
                 <div class="acc-blade-id">
                   <div class="acc-blade-title">
+                    <input type="checkbox" class="acc-select-box" :checked="accounts.isSelected(a.id)" :aria-label="'选择节点 '+(a.name || a.id)" @click.stop @change="accounts.toggleSelect(a.id)">
                     <span class="acc-blade-dot" aria-hidden="true"></span>
                     <button type="button" class="acc-blade-name" :title="'查看详情：'+(a.name || a.id)+' ('+a.id+')'" @click="go('account', a.id)">{{ a.name || a.id }}</button>
                   </div>
@@ -1384,6 +1398,8 @@
                     <span v-else-if="a.status==='ready'" class="badge b-ok">就绪</span>
                     <span v-else-if="a.status==='cooldown'" class="badge b-warn">冷却 {{ $fmt.dur(a.retry_after_seconds) }}</span>
                     <span v-else class="badge b-off">{{ $fmt.accountStatus(a) }}</span>
+                    <span v-if="a.status==='cooldown' && a.cooldown_scope==='quota_group'" class="acc-tag-pill is-warn" :title="'共享额度组 '+(a.quota_group||'')+' 触发连带冷却'">额度组冷却</span>
+                    <span v-if="accounts.identityLabel(a)" class="acc-tag-pill acc-identity-pill" :title="'主体/域名：'+accounts.identityLabel(a)">{{ accounts.identityLabel(a) }}</span>
                   </div>
                 </div>
                 <div class="acc-blade-switch">
@@ -1392,6 +1408,12 @@
                     <span class="track"></span>
                   </label>
                 </div>
+              </div>
+
+              <div class="acc-traffic-strip">
+                <span>24h 调用 <b>{{ a.traffic?.requests || 0 }}</b> 次</span>
+                <span>成功率 <b>{{ a.traffic?.success_pct != null ? a.traffic.success_pct.toFixed(1)+'%' : '—' }}</b></span>
+                <span>Token <b>{{ $fmt.compact(a.traffic?.total_tokens || 0) }}</b></span>
               </div>
 
               <!-- 剩余额度进度视觉条 -->
@@ -1471,25 +1493,35 @@
           <div class="acc-table-panel" v-if="!accounts.loading && !accounts.error && accounts.visibleList.length && accounts.viewMode==='table'">
             <div class="account-table-wrap"><p class="hint account-table-hint" style="padding:10px 14px 0">点击任意行进入账号详情页配置参数与模型目录。</p><table class="tbl account-table">
               <thead><tr>
+                <th style="width:32px"><input type="checkbox" :checked="accounts.allVisibleSelected" aria-label="全选当前列表" @change="accounts.toggleSelectVisible()"></th>
                 <th style="width:34px"></th>
-                <th>账号</th><th>渠道</th><th>状态</th><th>调度</th><th>剩余额度</th><th>型号</th><th>凭证</th><th>在途</th><th>自动领取</th><th>最近签到</th><th style="width:70px"></th>
+                <th>账号</th><th>渠道</th><th>状态</th><th>24h 遥测</th><th>调度</th><th>剩余额度</th><th>型号</th><th>凭证</th><th>在途</th><th>自动领取</th><th>最近签到</th><th style="width:70px"></th>
               </tr></thead>
               <tbody>
                   <tr v-for="a in accounts.visibleList" :key="a.id" class="rowlink" @click="go('account', a.id)">
+                    <td @click.stop><input type="checkbox" :checked="accounts.isSelected(a.id)" :aria-label="'选择 '+(a.name || a.id)" @change="accounts.toggleSelect(a.id)"></td>
                     <td @click.stop>
                       <label class="switch" :title="a.enabled ? '点击停用' : '点击启用'">
                         <input type="checkbox" :checked="a.enabled" @change="accounts.toggleEnabled(a, $event)">
                         <span class="track"></span>
                       </label>
                     </td>
-                    <td :title="'账号编号：'+a.id"><b>{{ a.name || a.id }}</b></td>
+                    <td :title="'账号编号：'+a.id">
+                      <b>{{ a.name || a.id }}</b>
+                      <div v-if="accounts.identityLabel(a)" class="dim" style="font-size:11px">{{ accounts.identityLabel(a) }}</div>
+                    </td>
                     <td>{{ $providerName(a.provider) }}<div class="dim" style="font-size:11px">{{ a.region==='global' ? '国际' : '国内' }}</div></td>
                     <td>
                       <span v-if="!a.enabled" class="badge b-off">已停用</span>
                       <span v-else-if="a.status==='ready'" class="badge b-ok"><span class="dot"></span>就绪</span>
                       <span v-else-if="a.status==='cooldown'" class="badge b-warn" :title="a.cooldown_until"><span class="dot"></span>冷却 {{ $fmt.dur(a.retry_after_seconds) }}</span>
                       <span v-else class="badge b-off"><span class="dot"></span>{{ $fmt.accountStatus(a) }}</span>
+                      <div v-if="a.status==='cooldown' && a.cooldown_scope==='quota_group'" class="dim" style="font-size:11px">额度组连带冷却</div>
                       <div v-if="a.model_cooldowns" class="dim" style="font-size:11px">模型冷却：{{ Object.keys(a.model_cooldowns).join(', ') }}</div>
+                    </td>
+                    <td class="dim" style="font-size:12px; white-space:nowrap">
+                      <b>{{ a.traffic?.requests || 0 }}</b> 次
+                      <div style="font-size:11px">{{ a.traffic?.success_pct != null ? a.traffic.success_pct.toFixed(1)+'%' : '—' }} · {{ $fmt.compact(a.traffic?.total_tokens || 0) }}</div>
                     </td>
                     <td class="dim" style="font-size:12px; white-space:nowrap" :title="'优先级 '+a.priority+' · 权重 '+a.weight">P{{ a.priority }} · W{{ a.weight }}</td>
                     <td class="account-quota" :title="a.quota?.message || '额度由上游查询，调用用量不能代替剩余额度'"><b>{{ accounts.quotaLabel(a) }}</b><div v-if="a.quota?.checked_at" class="dim">{{ $fmt.ago(a.quota.checked_at) }}查询</div></td>
@@ -1523,12 +1555,13 @@
             <!-- 英雄状态顶栏 -->
             <section class="accd-hero" aria-label="节点概览与快捷动作">
               <div class="accd-hero-top">
-                <div class="accd-hero-id">
-                  <a href="#/accounts" class="accd-back">← 账号池</a>
-                  <h1>{{ accountDetail.acc.name || accountDetail.acc.id }}</h1>
-                  <span class="badge b-outline mono">{{ accountDetail.acc.id }}</span>
-                  <span class="badge b-outline">{{ $providerName(accountDetail.acc.provider) }} · {{ accountDetail.acc.region==='global' ? '国际' : '国内' }}</span>
-                </div>
+                  <div class="accd-hero-id">
+                    <a href="#/accounts" class="accd-back">← 账号池</a>
+                    <h1>{{ accountDetail.acc.name || accountDetail.acc.id }}</h1>
+                    <span class="badge b-outline mono">{{ accountDetail.acc.id }}</span>
+                    <span class="badge b-outline">{{ $providerName(accountDetail.acc.provider) }} · {{ accountDetail.acc.region==='global' ? '国际' : '国内' }}</span>
+                    <span v-if="accountDetail.acc.status==='cooldown' && accountDetail.acc.cooldown_scope==='quota_group'" class="badge b-warn">额度组连带冷却</span>
+                  </div>
                 <div style="display:flex;align-items:center;gap:10px">
                   <span class="dim" style="font-size:12px">启用调度</span>
                   <label class="switch"><input type="checkbox" :checked="accountDetail.acc.enabled" @change="accountDetail.toggleEnabled($event)"><span class="track"></span></label>
@@ -1670,7 +1703,7 @@
                         <button class="btn small" :disabled="accountDetail.modelsSaving" @click="accountDetail.modelsEdit=false">取消</button>
                       </div>
                     </div>
-                    <p class="hint" id="account-catalog-source">{{ accountDetail.catalog?.message || '当前为已保存目录，可能来自配置或此前的上游查询。点击查询可核实上游返回的型号。' }}<span v-if="accountDetail.catalog?.checked_at"> · {{ $fmt.time(accountDetail.catalog.checked_at) }}</span></p>
+                    <p class="hint" id="account-catalog-source">{{ accountDetail.catalog?.message || '当前为已保存目录，可能来自配置或此前的上游查询。点击查询可核实上游返回的型号。' }}<span v-if="accountDetail.catalog?.checked_at"> · {{ $fmt.time(accountDetail.catalog.checked_at) }}</span><span v-else-if="$fmt.validTime(accountDetail.acc.models_at)"> · 号池同步 {{ $fmt.ago(accountDetail.acc.models_at) }}</span></p>
                     <div v-if="!accountDetail.acc.models || !accountDetail.acc.models.length" class="dim">还没有型号。可查询上游，或点击右上角「编辑手动型号」填写本人实际可用的型号。</div>
                     <div v-else>
                       <div class="accd-model-head">
@@ -1681,7 +1714,7 @@
                         <div v-for="grp in accountDetail.groupedModels" :key="grp.id" class="accd-model-group">
                           <div class="accd-model-group-title"><span>{{ grp.label }}</span><small>{{ grp.models.length }}</small></div>
                           <div class="accd-model-chips">
-                            <span v-for="m in grp.models" :key="m" class="accd-model-chip">{{ m }}</span>
+                            <span v-for="m in grp.models" :key="m" class="accd-model-chip" :class="{'is-proven': accountDetail.isProvenModel(m)}" :title="accountDetail.isProvenModel(m) ? '已在本账号实测成功' : ''">{{ m }}<small v-if="accountDetail.isProvenModel(m)" style="color:var(--ok);margin-left:4px">✓</small></span>
                           </div>
                         </div>
                       </div>
@@ -1691,7 +1724,7 @@
                     <div v-if="accountDetail.acc.model_cooldowns" style="margin-top:12px">
                       <b class="dim" style="font-size:12px">模型级冷却（点击 × 可单独解除）：</b>
                       <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px">
-                        <span v-for="(until, m) in accountDetail.acc.model_cooldowns" :key="m" class="badge b-warn mono">{{ m }} → {{ $fmt.time(until) }} <button class="btn link small" style="padding:0 2px; min-height:0" :disabled="accountDetail.cooldownBusy" :aria-label="'解除 '+m+' 冷却'" @click="accountDetail.clearCooldown(m)">×</button></span>
+                        <span v-for="(until, m) in accountDetail.acc.model_cooldowns" :key="m" class="badge b-warn mono">{{ m }} → {{ $fmt.time(until) }}<span v-if="accountDetail.modelFailureInfo(m)?.backoff_level"> (退避 L{{ accountDetail.modelFailureInfo(m).backoff_level }})</span> <button class="btn link small" style="padding:0 2px; min-height:0" :disabled="accountDetail.cooldownBusy" :aria-label="'解除 '+m+' 冷却'" @click="accountDetail.clearCooldown(m)">×</button></span>
                       </div>
                     </div>
                     <p class="hint" style="margin-top:12px">提示：破甲预设按请求的<b>模型与调用密钥</b>匹配，与单个账号无关；如需查看或定制预设，前往 <a href="#/armor">破甲预设</a> 与 <a href="#/keys">API 密钥</a>。</p>
@@ -1704,8 +1737,14 @@
                     <div class="cred-meta-row">
                       <span>凭证类型：<b>{{ $fmt.authType(accountDetail.acc.auth_type) }}</b></span>
                       <span>令牌到期：<b :class="$fmt.credExpiringSoon(accountDetail.acc.credential_expires_at)==='expired' ? 'cred-exp-expired' : $fmt.credExpiringSoon(accountDetail.acc.credential_expires_at)==='soon' ? 'cred-exp-warn' : ''">{{ $fmt.credExpiry(accountDetail.acc.credential_expires_at) }}</b></span>
+                      <span v-if="accountDetail.acc.credential_format">格式：<b class="mono">{{ accountDetail.acc.credential_format }}</b></span>
+                      <span v-if="accountDetail.acc.credential_nickname">主体标识：<b>{{ accountDetail.acc.credential_nickname }}</b></span>
+                      <span v-if="accountDetail.acc.credential_domain">接入域名：<b class="mono">{{ accountDetail.acc.credential_domain }}</b></span>
+                      <span v-if="accountDetail.acc.credential_enterprise_id">企业 / 项目：<b class="mono">{{ accountDetail.acc.credential_enterprise_id }}</b></span>
+                      <span v-if="accountDetail.acc.remote_uid">远端 UID：<b class="mono">{{ accountDetail.acc.remote_uid }}</b></span>
+                      <span v-if="$fmt.validTime(accountDetail.acc.credential_updated_at)">凭证更新：<b>{{ $fmt.time(accountDetail.acc.credential_updated_at) }}</b></span>
                     </div>
-                    <p class="hint" style="margin-top:8px">凭证原文后端不回传（安全设计）。支持浏览器原地续期或上传新的 JSON 覆盖旧凭证。</p>
+                    <p class="hint" style="margin-top:8px">凭证原文后端不回传（安全设计，仅提取脱敏显示字段）。支持浏览器原地续期或上传新的 JSON 覆盖旧凭证。</p>
                   </div>
                   <div class="panel-body" v-else>
                     <div class="field">
@@ -1746,10 +1785,44 @@
                 </div>
 
                 <div class="panel">
+                  <div class="panel-head">近期调用遥测<span class="spacer"></span><a class="btn small" :href="'#/logs?account_id='+encodeURIComponent(accountDetail.acc.id)">全部日志 →</a></div>
+                  <div class="panel-body">
+                    <div class="accd-traffic-grid" v-if="accountDetail.traffic24h || accountDetail.traffic7d">
+                      <div class="accd-traffic-box">
+                        <span>近 24 小时</span>
+                        <b>{{ accountDetail.traffic24h?.requests || 0 }} 次 · {{ accountDetail.traffic24h?.success_pct != null ? accountDetail.traffic24h.success_pct.toFixed(1)+'%' : '—' }}</b>
+                        <small>{{ $fmt.compact(accountDetail.traffic24h?.total_tokens || 0) }} tok · 均值 {{ accountDetail.traffic24h?.avg_latency_ms != null ? Math.round(accountDetail.traffic24h.avg_latency_ms)+' ms' : '—' }}</small>
+                      </div>
+                      <div class="accd-traffic-box">
+                        <span>近 7 天</span>
+                        <b>{{ accountDetail.traffic7d?.requests || 0 }} 次 · {{ accountDetail.traffic7d?.success_pct != null ? accountDetail.traffic7d.success_pct.toFixed(1)+'%' : '—' }}</b>
+                        <small>{{ $fmt.compact(accountDetail.traffic7d?.total_tokens || 0) }} tok · 首字 {{ accountDetail.traffic7d?.avg_ttfb_ms != null ? Math.round(accountDetail.traffic7d.avg_ttfb_ms)+' ms' : '—' }}</small>
+                      </div>
+                    </div>
+                    <div v-if="accountDetail.recentRequests.length" class="accd-recent-list">
+                      <a v-for="req in accountDetail.recentRequests" :key="req.id" class="accd-recent-item" :href="'#/logs?request_id='+encodeURIComponent(req.id)">
+                        <span class="badge" :class="req.status==='ok'?'b-ok':req.status==='error'?'b-err':'b-warn'">{{ $fmt.status(req.status) }}</span>
+                        <span class="mono accd-recent-model">{{ req.mapped_model || req.requested_model || '—' }}</span>
+                        <span class="dim">{{ req.latency_ms != null ? req.latency_ms+' ms' : '—' }}</span>
+                        <span class="dim">{{ $fmt.ago(req.created_at) }}</span>
+                      </a>
+                    </div>
+                    <p v-else class="dim" style="margin:8px 0 0">近期暂无关联请求记录。</p>
+                  </div>
+                </div>
+
+                <div class="panel">
                   <div class="panel-head">{{ accountDetail.acc.checkin?.label || "签到能力" }}<span class="spacer"></span><button class="btn small" v-if="accountDetail.acc.checkin?.supported" :disabled="accountDetail.checkinBusy || !accountDetail.acc.enabled" @click="accountDetail.checkin()">{{ accountDetail.checkinBusy?'正在领取…':'立即领取' }}</button></div>
                   <div class="panel-body">
                     <p class="hint">{{ accountDetail.acc.checkin?.note }}</p>
                     <p>{{ accountDetail.acc.last_checkin_msg || "尚无领取记录" }}</p>
+                    <div v-if="accountDetail.checkinHistory.length" class="accd-checkin-history">
+                      <div v-for="ck in accountDetail.checkinHistory" :key="ck.id" class="accd-checkin-item">
+                        <span class="badge" :class="ck.status==='success'||ck.status==='already'?'b-ok':'b-warn'">{{ ck.status }}</span>
+                        <span class="accd-checkin-msg">{{ ck.message || '—' }}</span>
+                        <span class="dim">{{ $fmt.ago(ck.created_at) }}</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 

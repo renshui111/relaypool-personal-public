@@ -8,11 +8,23 @@
   const state=a=>!a.enabled?"disabled":!a.has_credential?"missing":a.status==="cooldown"?"cooldown":a.status==="ready" && a.ready!==false?"ready":"unverified";
   const isAttention=a=>["cooldown","missing","unverified"].includes(state(a));
   const num=v=>typeof v==="number" && Number.isFinite(v) && v>=0;
+  function stripModelWrappers(modelId){
+    let s=String(modelId||"").trim().toLowerCase();
+    const modelsMarker=s.indexOf("/models/");
+    if(modelsMarker>=0)s=s.slice(modelsMarker+8);
+    else if(s.includes("/"))s=s.slice(s.lastIndexOf("/")+1);
+    for(const p of ["us.","eu.","ap.","apac.","global."]){if(s.startsWith(p)&&s.length>p.length+2){s=s.slice(p.length);break;}}
+    for(const p of ["anthropic.","meta.","mistral.","deepseek.","amazon.","openai.","google.","cohere.","ai21."]){if(s.startsWith(p)&&s.length>p.length+2){s=s.slice(p.length);break;}}
+    for(const suf of ["-v1:0","-v2:0","-v3:0",":free",":thinking",":latest",":exacto",":nitro",":online",":extended",":floor",":beta",":0"]){if(s.endsWith(suf)&&s.length>suf.length+2){s=s.slice(0,-suf.length);break;}}
+    const at=s.lastIndexOf("@");
+    if(at>2)s=s.slice(0,at);
+    return s;
+  }
   function classifyModel(modelId){
-    const raw=String(modelId||"").trim().toLowerCase();
-    const clean=raw.includes("/")?raw.slice(raw.indexOf("/")+1):raw;
-    if(/^(auto|default|fast|smart|balanced|reasoning|coding|code|agent|pro|mini|lite)$/.test(clean))return {id:"routing",label:"智能路由档位",order:60};
-    if(/(kling|jimeng|sora|vidu|flux|dall-e|imagen|midjourney|seedance|seedream|video|image|cogview|wanx|veo|luma|runway|hailuo)/.test(clean))return {id:"media",label:"图像与视频",order:55};
+    const clean=stripModelWrappers(modelId);
+    if(/^(auto|default|fast|smart|balanced|reasoning|coding|code|agent|pro|mini|lite|fast-model|balanced-model|deep-model|space-bunny)$/.test(clean))return {id:"routing",label:"智能路由档位",order:85};
+    if(/(embed|embedding|rerank|bge-|bge\.|whisper|tts|asr)/.test(clean))return {id:"embedding",label:"向量与语音",order:82};
+    if(/(kling|jimeng|sora|vidu|flux|dall-e|imagen|midjourney|seedance|seedream|video|image|cogview|wanx|veo|luma|runway|hailuo)/.test(clean))return {id:"media",label:"图像与视频",order:80};
     if(clean.includes("deepseek"))return {id:"deepseek",label:"DeepSeek",order:10};
     if(/(^|[-_/])(chatglm|glm|zhipu)/.test(clean)||clean.includes("glm"))return {id:"glm",label:"GLM · 智谱",order:15};
     if(clean.includes("kimi")||clean.includes("moonshot"))return {id:"kimi",label:"Kimi",order:20};
@@ -22,10 +34,18 @@
     if(clean.includes("claude"))return {id:"claude",label:"Claude",order:35};
     if(/^(gpt|o1|o3|o4|chatgpt)/.test(clean)||clean.includes("codex"))return {id:"openai",label:"OpenAI / GPT",order:40};
     if(clean.includes("gemini"))return {id:"gemini",label:"Gemini",order:45};
+    if(clean.includes("grok"))return {id:"grok",label:"Grok",order:47};
     if(clean.includes("mimo"))return {id:"mimo",label:"小米 MiMo",order:48};
     if(clean.startsWith("step-")||clean.includes("stepfun"))return {id:"step",label:"阶跃星辰",order:50};
     if(clean.includes("doubao")||clean.includes("skylark"))return {id:"doubao",label:"豆包 · 字节",order:52};
-    return {id:"other",label:"其他模型",order:70};
+    if(clean.includes("llama"))return {id:"llama",label:"Llama · Meta",order:54};
+    if(/(mistral|mixtral|codestral|pixtral|ministral)/.test(clean))return {id:"mistral",label:"Mistral",order:56};
+    if(clean.includes("ernie"))return {id:"ernie",label:"文心一言",order:58};
+    if(clean.includes("spark"))return {id:"spark",label:"讯飞星火",order:60};
+    if(clean.includes("internlm"))return {id:"internlm",label:"书生 · 浦语",order:62};
+    if(clean.includes("command-r")||clean.startsWith("aya-"))return {id:"cohere",label:"Cohere",order:64};
+    if(clean.startsWith("nova-")||clean.includes("nova-pro")||clean.includes("nova-lite")||clean.includes("nova-micro"))return {id:"nova",label:"Amazon Nova",order:66};
+    return {id:"other",label:"其他模型",order:90};
   }
   function quotaProgress(quota){
     if(!quota || quota.state!=="ok" || !Array.isArray(quota.amounts))return null;
@@ -43,7 +63,7 @@
     const map=new Map();
     for(const m of (models||[])){
       if(!m || typeof m!=="string")continue;
-      if(q && !m.toLowerCase().includes(q))continue;
+      if(q && !m.toLowerCase().includes(q) && !classifyModel(m).label.toLowerCase().includes(q))continue;
       const cat=classifyModel(m);
       if(!map.has(cat.id))map.set(cat.id,{id:cat.id,label:cat.label,order:cat.order,models:[]});
       map.get(cat.id).models.push(m);
@@ -52,8 +72,16 @@
       ...g,models:[...g.models].sort((a,b)=>a.localeCompare(b))
     }));
   }
+  function identityLabel(a){
+    if(!a)return "";
+    const parts=[];
+    if(a.credential_nickname)parts.push(a.credential_nickname);
+    if(a.credential_domain)parts.push(a.credential_domain);
+    if(!parts.length && a.remote_uid)parts.push("UID:"+a.remote_uid);
+    return parts.join(" · ");
+  }
   window.RPAccounts={
-    state,credentialKind,classifyModel,quotaProgress,groupModels,
+    state,credentialKind,classifyModel,quotaProgress,groupModels,identityLabel,
     region(input,family){
       const auth=input.auth || input;const region=auth.region || input.region;
       if(region==="global" || region==="intl")return "global";
@@ -72,10 +100,11 @@
     },
     filter(list,options){
       const needle=String(options.query || "").trim().toLowerCase();
-      let rows=list.filter(a=>(!options.provider || a.provider===options.provider) && (!options.region || a.region===options.region) && (!options.state || (options.state==="attention"?isAttention(a):state(a)===options.state)) && (!needle || [a.name,a.id,a.provider,...(a.models || [])].join(" ").toLowerCase().includes(needle)));
+      let rows=list.filter(a=>(!options.provider || a.provider===options.provider) && (!options.region || a.region===options.region) && (!options.state || (options.state==="attention"?isAttention(a):state(a)===options.state)) && (!needle || [a.name,a.id,a.provider,a.remote_uid,a.credential_nickname,a.credential_domain,a.credential_enterprise_id,a.quota_group,...(a.models || [])].join(" ").toLowerCase().includes(needle)));
       if(options.sort==="name")rows=rows.slice().sort((a,b)=>String(a.name || a.id).localeCompare(String(b.name || b.id),"zh-CN"));
       else if(options.sort==="priority")rows=rows.slice().sort((a,b)=>(Number(b.priority)||0)-(Number(a.priority)||0) || (Number(b.weight)||0)-(Number(a.weight)||0) || String(a.name||a.id).localeCompare(String(b.name||b.id),"zh-CN"));
       else if(options.sort==="state"){const rank={ready:0,cooldown:1,unverified:2,missing:3,disabled:4};rows=rows.slice().sort((a,b)=>(rank[state(a)]??9)-(rank[state(b)]??9) || (Number(b.priority)||0)-(Number(a.priority)||0));}
+      else if(options.sort==="traffic")rows=rows.slice().sort((a,b)=>(Number(b.traffic?.requests)||0)-(Number(a.traffic?.requests)||0) || (Number(b.traffic?.total_tokens)||0)-(Number(a.traffic?.total_tokens)||0) || String(a.name||a.id).localeCompare(String(b.name||b.id),"zh-CN"));
       else if(options.sort==="created")rows=rows.slice().sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
       return rows;
     },
@@ -89,6 +118,8 @@
         attention:list.filter(isAttention).length,
         autoCheckin:list.filter(a=>a.checkin?.supported && a.auto_checkin).length,
         checkinSupported:list.filter(a=>a.checkin?.supported).length,
+        traffic24hRequests:list.reduce((n,a)=>n+(Number(a.traffic?.requests)||0),0),
+        traffic24hTokens:list.reduce((n,a)=>n+(Number(a.traffic?.total_tokens)||0),0),
       };
     }
   };
