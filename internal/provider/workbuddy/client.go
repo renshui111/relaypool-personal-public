@@ -2,6 +2,7 @@ package workbuddy
 
 import (
 	"context"
+
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,6 +41,8 @@ type Config struct {
 // per-account state travels in the Credential argument. That is what makes the
 // in-process Kind cheap.
 type Client struct {
+	renewMu  sync.Mutex
+	renewals map[[32]byte]*renewal
 	cfg      Config
 	http     *http.Client
 	streamer *http.Client
@@ -590,7 +593,7 @@ func (c *Client) Checkin(ctx context.Context, req provider.Credential) (provider
 }
 
 // Refresh renews the access token.
-func (c *Client) Refresh(ctx context.Context, req provider.Credential) (provider.Credential, error) {
+func (c *Client) refreshToken(ctx context.Context, req provider.Credential) (provider.Credential, error) {
 	cred, err := c.decodeCredential(req)
 	if err != nil {
 		return provider.Credential{}, err

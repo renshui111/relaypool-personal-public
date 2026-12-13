@@ -73,9 +73,12 @@ func (c *Client) Family() string    { return c.family }
 func (*Client) Kind() provider.Kind { return provider.KindInProcess }
 
 // 刷新策略由渠道声明，新增渠道无需继续扩展网关中的平台名称判断。
-func (*Client) NeedsRefresh(cred provider.Credential) bool {
-	canRefresh := cred.Field("refresh_token") != "" || cred.Field("personal_token") != ""
-	return cred.Field("access_token") == "" || (!cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < time.Minute && canRefresh)
+func (c *Client) NeedsCheckinRefresh(cred provider.Credential) bool {
+	return c.family != "trae-intl" && c.NeedsRefresh(cred)
+}
+func (c *Client) NeedsRefresh(cred provider.Credential) bool {
+	canRefresh := cred.Field("refresh_token") != "" || (c.family == "qoder" && cred.Field("personal_token") != "")
+	return canRefresh && (cred.Field("access_token") == "" || (!cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < 10*time.Minute))
 }
 
 func credentialKey(cred provider.Credential) string {

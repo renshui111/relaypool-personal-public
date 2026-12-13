@@ -499,7 +499,8 @@ func (s *Scheduler) refreshAndReload(ctx context.Context, accountID string, adap
 	return latest, nil
 }
 
-// The daily keepalive cannot cover short-lived CodeArts STS credentials.
+// A daily keepalive cannot cover short-lived credentials. OfficeAce has
+// a separate expiry for its billing session, read by its own policy.
 // Limit proactive attempts to one per five minutes, with a separate check
 // before any catalog fetch (including the first fetch after a restart).
 func (s *Scheduler) shortTokenLoop(ctx context.Context) {
@@ -520,8 +521,8 @@ func (s *Scheduler) renewShortTokens(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if a.Enabled && a.Provider == "codearts" && !a.CredentialExpiresAt.IsZero() && a.CredentialExpiresAt.Sub(s.now()) < 10*time.Minute {
-			s.keepaliveOne(ctx, a)
+		if a.Enabled && (a.Provider == "officeace" || (!a.CredentialExpiresAt.IsZero() && a.CredentialExpiresAt.Sub(s.now()) < 10*time.Minute)) {
+			s.refreshDue(ctx, a, true)
 		}
 	}
 }
@@ -544,6 +545,9 @@ func (s *Scheduler) runKeepalive(ctx context.Context) {
 }
 
 func (s *Scheduler) keepaliveOne(ctx context.Context, account AccountRef) {
+	s.refreshDue(ctx, account, false)
+}
+func (s *Scheduler) refreshDue(ctx context.Context, account AccountRef, short bool) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	adapter, err := s.registry.Lookup(account.Provider)
@@ -560,19 +564,34 @@ func (s *Scheduler) keepaliveOne(ctx context.Context, account AccountRef) {
 	if !cred.ExpiresAt.IsZero() && cred.ExpiresAt.Sub(s.now()) > 6*time.Hour {
 		return
 	}
-	if account.Provider == "codearts" {
-		policy, ok := adapter.(provider.RefreshPolicy)
-		if !ok || !policy.NeedsRefresh(cred) {
-			return
-		}
+	if short {
 		if _, ok := s.accounts.(CredentialSaver); !ok {
 			return
 		}
+		if account.Provider == "officeace" {
+			policy, ok := adapter.(provider.QuotaRefreshPolicy)
+			if !ok || !policy.NeedsQuotaRefresh(cred) {
+				return
+			}
+		} else {
+			policy, ok := adapter.(provider.RefreshPolicy)
+			if !ok || !policy.NeedsRefresh(cred) {
+				return
+			}
+		}
+	} else if account.Provider == "codearts" || account.Provider == "officeace" {
+		policy, ok := adapter.(provider.QuotaRefreshPolicy)
+		if !ok || !policy.NeedsQuotaRefresh(cred) {
+			return
+		}
+	}
+	if !short && cred.Field("api_key") != "" {
+		return
 	}
 	refreshed, err := refreshWithSnapshot(ctx, adapter, cred)
 	if err != nil {
 		if !errorsIs(err, provider.ErrUnsupported) {
-			log.Printf("scheduler: keepalive for %s failed: %v", account.ID, err)
+			log.Printf("scheduler: keepalive for %s (%s) failed", account.ID, account.Provider)
 		}
 		return
 	}

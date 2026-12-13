@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -148,5 +149,25 @@ func TestIntlRefreshPreservesWebIdentity(t *testing.T) {
 	updated, err := c.Refresh(context.Background(), intlCredential(t, c, server.URL))
 	if err != nil || updated.Field("access_token") != "intl-new" || updated.Field("web_id") != "original-web" || updated.Field("timezone") != "Asia/Shanghai" || time.Until(updated.ExpiresAt) < 59*time.Minute {
 		t.Fatalf("国际刷新丢失身份字段：%v", err)
+	}
+}
+func TestRenewalJWTExpiryHint(t *testing.T) {
+	for _, family := range []string{"qoder", "trae", "trae-intl"} {
+		t.Run(family, func(t *testing.T) {
+			c := newClient(family, Config{})
+			input := map[string]any{"access_token": "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1700000000}`)) + ".test", "uid": "test", "refresh_token": "drt-fixture", "machine_id": "m", "device_id": "d"}
+			if family == "trae-intl" {
+				input["region"] = "global"
+			}
+			v, e := c.DecodeCredential(marshal(input))
+			if e != nil || v.ExpiresAt.Unix() != 1700000000 || !c.NeedsRefresh(v) {
+				t.Fatal(family, e, v.ExpiresAt)
+			}
+			input["access_token"] = "opaque"
+			v, e = c.DecodeCredential(marshal(input))
+			if e != nil || c.NeedsRefresh(v) {
+				t.Fatal("inferred expiry on opaque token", e)
+			}
+		})
 	}
 }

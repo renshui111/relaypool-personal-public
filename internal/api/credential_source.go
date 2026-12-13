@@ -72,7 +72,7 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 	if err != nil {
 		return provider.Credential{}, err
 	}
-	needsRefresh := (cred.Provider == "claude" || cred.Provider == "gemini" || cred.Provider == "codex") && !cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < time.Minute && cred.Field("refresh_token") != ""
+	needsRefresh := false
 	if policy, ok := adapter.(provider.RefreshPolicy); ok {
 		needsRefresh = policy.NeedsRefresh(cred)
 	}
@@ -109,13 +109,16 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 			}
 			return updated, nil
 		}
-		if _, ok := parent.Value(verificationBindingKey{}).(uint64); ok {
-			return provider.Credential{}, fmt.Errorf("验证期间凭证已更换")
-		}
 		// 用户在刷新过程中替换了凭证，使用数据库里的新值，禁止覆盖。
 		latest, err := c.store.GetCredential(refreshCtx, accountID)
 		if err != nil {
 			return provider.Credential{}, err
+		}
+		if binding, ok := parent.Value(verificationBindingKey{}).(uint64); ok {
+			account, e := c.store.GetAccount(refreshCtx, accountID)
+			if e != nil || account.Runtime.Binding != binding {
+				return provider.Credential{}, fmt.Errorf("验证期间凭证已更换")
+			}
 		}
 		if latest.Provider != record.Provider || latest.Region != record.Region {
 			return provider.Credential{}, fmt.Errorf("账号渠道或地区已变化，请重新发起请求")

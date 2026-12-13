@@ -35,7 +35,7 @@ func (c *Client) CompleteBrowserLogin(ctx context.Context, s *provider.BrowserLo
 	return browserlogin.Complete(ctx, c.http, s, callback)
 }
 func (c *Client) NeedsRefresh(cred provider.Credential) bool {
-	return c.oauth != nil && cred.Field("refresh_token") != "" && !cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < time.Minute
+	return c.oauth != nil && cred.Field("mode") == c.family && c.oauth.NeedsRefresh(cred)
 }
 func (c *Client) NeedsQuotaRefresh(cred provider.Credential) bool { return c.NeedsRefresh(cred) }
 func percentage(label string, percent float64, end time.Time) provider.QuotaAmount {

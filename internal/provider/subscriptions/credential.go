@@ -1,6 +1,7 @@
 package subscriptions
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -267,6 +268,18 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 		}
 		encoded, _ := json.Marshal(list)
 		fields["models"] = string(encoded)
+	}
+	if fields["expires_at"] == "" {
+		// JWT exp is only a refresh hint. Never use unverified claims to authorize access.
+		parts := strings.Split(fields["access_token"], ".")
+		if len(parts) == 3 && len(parts[1]) <= 16384 {
+			if payload, e := base64.RawURLEncoding.DecodeString(parts[1]); e == nil {
+				var claims struct{ Exp int64 }
+				if json.Unmarshal(payload, &claims) == nil && claims.Exp > 0 && claims.Exp < 253402300800 {
+					fields["expires_at"] = strconv.FormatInt(claims.Exp, 10)
+				}
+			}
+		}
 	}
 	expires, err := expiryTime(fields["expires_at"])
 	if err != nil {

@@ -359,7 +359,7 @@ func (c *Client) NeedsCheckinRefresh(cred provider.Credential) bool {
 		return c.NeedsRefresh(cred)
 	}
 	expires, err := time.Parse(time.RFC3339, cred.Field("sts_expires_at"))
-	return err == nil && !expires.IsZero() && time.Until(expires) < time.Minute && cred.Field("refresh_token") != "" && cred.Field("dpop_private_jwk") != ""
+	return err == nil && !expires.IsZero() && time.Until(expires) < 10*time.Minute && cred.Field("refresh_token") != "" && cred.Field("dpop_private_jwk") != ""
 }
 
 func (c *Client) NeedsQuotaRefresh(cred provider.Credential) bool {

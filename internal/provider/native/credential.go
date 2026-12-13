@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -148,10 +149,13 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 }
 func expiry(value any) time.Time {
 	if text, ok := value.(string); ok {
+		if n, e := strconv.ParseInt(text, 10, 64); e == nil && n > 0 {
+			return expiry(float64(n))
+		}
 		date, _ := time.Parse(time.RFC3339, text)
 		return date
 	}
-	if number, ok := value.(float64); ok && number > 0 {
+	if number, ok := value.(float64); ok && number > 0 && number < 253402300800000 {
 		if number > 1e12 {
 			return time.UnixMilli(int64(number))
 		}
@@ -176,7 +180,7 @@ func (c *Client) Refresh(ctx context.Context, cred provider.Credential) (provide
 	if cred.Field("refresh_token") == "" || cred.Field("api_key") != "" {
 		return provider.Credential{}, provider.ErrUnsupported
 	}
-	sum := sha256.Sum256([]byte(cred.AccountID + "\x00" + cred.Field("refresh_token")))
+	sum := sha256.Sum256([]byte(cred.AccountID + "\x00" + cred.Field("refresh_token") + "\x00" + cred.Field("client_id") + "\x00" + cred.Field("access_token")))
 	key := fmt.Sprintf("%x", sum)
 	update, err := c.refreshOnce(ctx, key, cred)
 	if err != nil {
@@ -263,7 +267,7 @@ func (c *Client) refreshHTTP(ctx context.Context, cred provider.Credential) (map
 	}
 	payload := map[string]any{"grant_type": "refresh_token", "refresh_token": cred.Field("refresh_token")}
 	clientID := cred.Field("client_id")
-	// OAuth 公共客户端标识不是账号、密码或密钥；Google 的客户端密钥必须由用户配置。
+	// 公共客户端使用对应的客户端 ID。需要密钥的应用由用户提供密钥。
 	if clientID == "" {
 		if c.family == "claude" {
 			clientID = browserlogin.ClaudeClientID
@@ -286,14 +290,14 @@ func (c *Client) refreshHTTP(ctx context.Context, cred provider.Credential) (map
 	content := string(marshal(payload))
 	contentType := "application/json"
 	if c.family != "claude" {
-		if c.family == "gemini" && (clientID == "" || cred.Field("client_secret") == "") {
-			return nil, fmt.Errorf("Gemini 自动刷新需要对应 OAuth client_id 与 client_secret；请在凭证中配置")
+		if (c.family == "gemini" || c.family == "grok" || c.family == "antigravity") && clientID == "" {
+			return nil, fmt.Errorf("自动刷新需要对应 OAuth client_id，请补充获准客户端的配置")
 		}
 		form := url.Values{}
 		for k, v := range payload {
 			form.Set(k, v.(string))
 		}
-		if c.family == "gemini" || ((c.family == "grok" || c.family == "antigravity") && cred.Field("client_secret") != "") {
+		if cred.Field("client_secret") != "" {
 			form.Set("client_secret", cred.Field("client_secret"))
 		}
 		content = form.Encode()

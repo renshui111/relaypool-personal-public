@@ -61,10 +61,19 @@ func (c *Client) codexCatalog(ctx context.Context, cred provider.Credential) ([]
 
 func (c *Client) SupportsQuota() bool { return c.family == "codex" || c.family == "claude" }
 func (c *Client) NeedsRefresh(cred provider.Credential) bool {
-	return cred.Field("refresh_token") != "" && !cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < time.Minute
+	if cred.Field("api_key") != "" || cred.Field("refresh_token") == "" || cred.ExpiresAt.IsZero() || time.Until(cred.ExpiresAt) >= 10*time.Minute {
+		return false
+	}
+	switch c.family {
+	case "codex", "claude":
+		return true
+	case "gemini", "grok", "antigravity":
+		return cred.Field("client_id") != ""
+	}
+	return false
 }
 func (c *Client) NeedsQuotaRefresh(cred provider.Credential) bool {
-	return c.SupportsQuota() && cred.Field("refresh_token") != "" && !cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < time.Minute
+	return c.SupportsQuota() && c.NeedsRefresh(cred)
 }
 func (c *Client) FetchQuota(ctx context.Context, cred provider.Credential) (provider.QuotaSnapshot, error) {
 	out := provider.QuotaSnapshot{State: "unsupported", Message: "仅支持在官方站点使用本人订阅授权查询"}
