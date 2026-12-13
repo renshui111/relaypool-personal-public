@@ -22,6 +22,7 @@ type Pool struct {
 	// indexed maps ID to position in items so lookups stay O(1).
 	indexed map[string]int
 
+	threshold      int
 	strategy       string
 	breakerBase    time.Duration
 	breakerMax     time.Duration
@@ -171,11 +172,22 @@ func (p *Pool) upsertLocked(item Item) {
 		item.InFlight = existing.InFlight
 		item.Ready = existing.Ready
 		// A catalog refresh from the store must not clobber a live snapshot.
-		if item.Models == nil {
+		if item.Models == nil && item.Binding == existing.Binding {
 			item.Models = existing.Models
 			item.ModelsAt = existing.ModelsAt
 		}
-		item.ProvenModels = existing.ProvenModels
+		if item.Binding == existing.Binding {
+			item.Quality = existing.Quality
+			item.planWindow, item.headerWindow = existing.planWindow, existing.headerWindow
+			item.recompute(p.threshold)
+			item.ProvenModels = existing.ProvenModels
+		} else {
+			item.Ready = nil
+			item.Quality = Quality{}
+			item.headerWindow, item.planWindow = Snapshot{}, Snapshot{}
+			item.recompute(p.threshold)
+			existing.CredentialRevision++
+		}
 		item.StateVersion = existing.StateVersion + 1
 		item.RuntimeEpoch = existing.RuntimeEpoch
 		item.CredentialRevision = existing.CredentialRevision
@@ -480,7 +492,7 @@ func (p *Pool) selectItem(available []*Item, key string) Item {
 	switch p.strategy {
 	case StrategyFillFirst:
 		return pickFillFirst(available)
-	case StrategyWeightedRoundRobin:
+	case StrategyWeightedRoundRobin, StrategyAdaptive:
 		if picked, ok := p.pickWeighted(available, key); ok {
 			return picked
 		}
@@ -519,9 +531,14 @@ func (p *Pool) pickWeighted(available []*Item, key string) (Item, bool) {
 	}
 	total := int64(0)
 	uniform := true
-	first := itemWeight(*available[0])
+	weight := itemWeight
+	if p.strategy == StrategyAdaptive {
+		now := time.Now()
+		weight = func(i Item) int { return adaptiveWeight(i, now) }
+	}
+	first := weight(*available[0])
 	for _, item := range available {
-		w := int64(itemWeight(*item))
+		w := int64(weight(*item))
 		total += w
 		if w != int64(first) {
 			uniform = false
@@ -538,7 +555,7 @@ func (p *Pool) pickWeighted(available []*Item, key string) (Item, bool) {
 	best := -1
 	var bestCurrent int64
 	for i := range available {
-		current := counters[available[i].ID] + int64(itemWeight(*available[i]))
+		current := counters[available[i].ID] + int64(weight(*available[i]))
 		counters[available[i].ID] = current
 		if best < 0 || current > bestCurrent {
 			best = i

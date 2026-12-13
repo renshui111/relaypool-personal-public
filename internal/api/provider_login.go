@@ -13,6 +13,7 @@ import (
 
 	"github.com/relaypool/relaypool/internal/provider"
 	"github.com/relaypool/relaypool/internal/provider/browserlogin"
+	"github.com/relaypool/relaypool/internal/provider/muse"
 	"github.com/relaypool/relaypool/internal/store"
 )
 
@@ -54,7 +55,7 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 			o.Region = "cn"
 		}
 	}
-	if (family == "trae" && o.Region != "cn") || (family == "trae-intl" && o.Region != "global") || ((family == "gemini" || family == "codex" || family == "claude") && o.Region != "global") {
+	if (family == "trae" && o.Region != "cn") || (family == "trae-intl" && o.Region != "global") || ((family == "grok" || family == "antigravity" || family == "gemini" || family == "codex" || family == "claude") && o.Region != "global") {
 		writeError(w, 400, "invalid_region", "所选地区与平台不匹配")
 		return
 	}
@@ -97,6 +98,14 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 		writeError(w, 400, "login_unavailable", err.Error())
 		return
 	}
+	registered := false
+	defer func() {
+		if !registered {
+			if a, ok := adapter.(*muse.Client); ok {
+				a.EndLogin(flow, false)
+			}
+		}
+	}()
 	var account store.Account
 	var loginID string
 	if existingAccount != nil {
@@ -121,6 +130,7 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 	if s.logins == nil {
 		s.logins = map[string]pendingLogin{}
 	}
+	registered = true
 	s.logins[loginID] = pendingLogin{id: loginID, account: account, existing: existingAccount != nil, provider: family, global: flow.Region == "global", started: time.Now(), flow: &browserAttempt{session: flow}}
 	s.loginMu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
@@ -131,7 +141,7 @@ func (s *Server) pollProviderLogin(w http.ResponseWriter, r *http.Request, p pen
 	p.flow.mu.Lock()
 	defer p.flow.mu.Unlock()
 	if current, ok := s.getLogin(p.id); !ok || current.flow != p.flow {
-		if s.replyCompletedClaudeLogin(w, r.Context(), p.id) {
+		if s.replyCompletedMuseLogin(w, r.Context(), p.id) || s.replyCompletedClaudeLogin(w, r.Context(), p.id) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"status": loginExpired})
@@ -151,12 +161,20 @@ func (s *Server) pollProviderLogin(w http.ResponseWriter, r *http.Request, p pen
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	raw, done, err := login.PollBrowserLogin(ctx, p.flow.session)
+	if errors.Is(err, muse.ErrFailed) {
+		s.finishLogin(p.id, false)
+		if !p.existing {
+			s.discardIncompleteAccount(r.Context(), p.id)
+		}
+		writeJSON(w, 200, map[string]any{"status": loginFailed, "message": err.Error()})
+		return
+	}
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"status": loginPending, "last_error": err.Error()})
 		return
 	}
 	if !done {
-		writeJSON(w, 200, map[string]any{"status": loginPending})
+		writeJSON(w, 200, map[string]any{"status": loginPending, "progress": p.flow.session.Progress, "login_link": p.flow.session.LoginLink})
 		return
 	}
 	account, err := s.saveProviderLogin(ctx, p, adapter, raw)
@@ -181,7 +199,8 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 	targetID := p.account.ID
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
-	if err := s.store.UpsertCredential(ctx, store.Credential{
+	cleanup := s.museProfileCleanup(ctx, targetID)
+	if err := s.store.ReplaceCredential(ctx, store.Credential{
 		AccountID:    targetID,
 		RemoteUID:    remoteUID,
 		Format:       p.provider + "-oauth-v1",
@@ -194,6 +213,16 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 	}); err != nil {
 		return store.Account{}, fmt.Errorf("授权成功，但保存登录态失败，请重试")
 	}
+	// Once committed, a cancelled HTTP request must not discard the new
+	// browser profile. Finish the pool update under a bounded independent context.
+	_, builtIn := adapter.(*muse.Client)
+	if builtIn {
+		s.finishLogin(p.id, true)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+	}
+	cleanup()
 	if err := s.store.SetAccountEnabled(ctx, targetID, true); err != nil {
 		return store.Account{}, fmt.Errorf("登录态已保存，但启用账号失败，请重试")
 	}
@@ -202,12 +231,14 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 		return store.Account{}, fmt.Errorf("无法读取已保存账号")
 	}
 	s.invalidateQuotaCache(targetID)
-	s.pool.ResetCredentialHealth(targetID)
 	s.pool.Upsert(s.accountPoolItem(account))
+	s.pool.ResetCredentialHealth(targetID)
 	if len(p.flow.session.Options.Models) > 0 {
 		s.pool.MergeModels(targetID, p.flow.session.Options.Models)
 	}
-	s.finishLogin(p.id, true)
+	if !builtIn {
+		s.finishLogin(p.id, true)
+	}
 	return account, nil
 }
 

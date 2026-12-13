@@ -112,7 +112,7 @@ func traeAPI(s *provider.BrowserLoginSession) string {
 }
 
 func Begin(ctx context.Context, client *http.Client, family string, opts provider.BrowserLoginOptions) (*provider.BrowserLoginSession, error) {
-	if family == "gemini" && (strings.TrimSpace(opts.ClientID) == "" || strings.TrimSpace(opts.ProjectID) == "") {
+	if (family == "gemini" || family == "antigravity") && (strings.TrimSpace(opts.ClientID) == "" || strings.TrimSpace(opts.ProjectID) == "") {
 		return nil, fmt.Errorf("Gemini 浏览器授权需要自己的 OAuth 客户端 ID 和已开通 Code Assist 的项目 ID")
 	}
 	if len(opts.Models) > 2048 {
@@ -186,7 +186,20 @@ func Begin(ctx context.Context, client *http.Client, family string, opts provide
 			host = "https://qoder.com"
 		}
 		s.AuthURL = host + "/device/selectAccounts?" + q.Encode()
-	case "gemini":
+	case "grok":
+		if strings.TrimSpace(opts.ClientID) == "" {
+			return nil, fmt.Errorf("请填写获准使用 xAI API 的 OAuth 客户端 ID")
+		}
+		s.Region = "global"
+		q.Set("client_id", opts.ClientID)
+		q.Set("redirect_uri", opts.RedirectURI)
+		q.Set("response_type", "code")
+		q.Set("state", state)
+		q.Set("code_challenge", challenge(verifier))
+		q.Set("code_challenge_method", "S256")
+		q.Set("scope", "openid offline_access api:access")
+		s.AuthURL = "https://auth.x.ai/oauth2/authorize?" + q.Encode()
+	case "gemini", "antigravity":
 		s.Region = "global"
 		q.Set("client_id", opts.ClientID)
 		q.Set("redirect_uri", opts.RedirectURI)
@@ -379,7 +392,7 @@ func Complete(ctx context.Context, client *http.Client, s *provider.BrowserLogin
 		return s.Raw, nil
 	}
 	var tokens map[string]any
-	if s.Family == "gemini" {
+	if s.Family == "gemini" || s.Family == "antigravity" || s.Family == "grok" {
 		if q.Get("code") == "" {
 			return nil, fmt.Errorf("回调缺少授权码，或用户取消了授权")
 		}
@@ -387,11 +400,18 @@ func Complete(ctx context.Context, client *http.Client, s *provider.BrowserLogin
 		if s.Options.ClientSecret != "" {
 			values.Set("client_secret", s.Options.ClientSecret)
 		}
-		tokens, err = oauthToken(ctx, client, "https://oauth2.googleapis.com/token", values)
+		endpoint := "https://oauth2.googleapis.com/token"
+		if s.Family == "grok" {
+			endpoint = "https://auth.x.ai/oauth2/token"
+		}
+		tokens, err = oauthToken(ctx, client, endpoint, values)
 		if err != nil {
 			return nil, err
 		}
 		tokens["mode"] = "code_assist"
+		if s.Family != "gemini" {
+			tokens["mode"] = s.Family
+		}
 		tokens["project_id"] = s.Options.ProjectID
 		tokens["client_id"] = s.Options.ClientID
 		tokens["client_secret"] = s.Options.ClientSecret

@@ -22,6 +22,13 @@ func openTestStore(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
+	// Cleanup runs in reverse order: stop test servers, close SQLite, then
+	// remove the temporary directory. Windows cannot unlink an open database.
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close test store: %v", err)
+		}
+	})
 	return st
 }
 

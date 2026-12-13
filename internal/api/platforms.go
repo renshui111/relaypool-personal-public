@@ -1,9 +1,11 @@
 package api
 
 import (
+	"net/http"
+	"slices"
+
 	"github.com/relaypool/relaypool/internal/provider"
 	"github.com/relaypool/relaypool/internal/provider/compatible"
-	"net/http"
 )
 
 // 能力清单只展示已经注册的渠道，登录态与官方 API 分开说明。
@@ -22,7 +24,7 @@ func (s *Server) providerEntries() []map[string]any {
 		{"id": "claude", "name": "Claude / Anthropic", "auth_types": []string{"api_key", "oauth"}, "default_base_url": "https://api.anthropic.com/v1", "note": "支持官方 API、浏览器授权和本人 Claude Code 登录态导入；本机接收回调，局域网和远程可回填授权码，登录态加密保存并自动续期。模型权限与用量以该账号上游返回为准。"},
 		{"id": "gemini", "name": "Gemini / Google", "auth_types": []string{"api_key", "oauth"}, "default_base_url": "https://generativelanguage.googleapis.com/v1beta", "note": "官方 API 或 Code Assist 登录态；Code Assist 需要 project_id，自动刷新需要对应 OAuth 客户端配置。"},
 		{"id": "openai", "name": "OpenAI 官方 API", "auth_types": []string{"api_key"}, "default_base_url": "https://api.openai.com/v1", "note": "通过原生 Responses API 接入；ChatGPT 订阅请选择 Codex。"},
-		{"id": "codex", "name": "ChatGPT / Codex 登录态", "auth_types": []string{"oauth"}, "default_base_url": "https://chatgpt.com/backend-api/codex", "note": "导入本人 Codex auth.json；填写实际可用模型；不是 ChatGPT 网页会话接口。"},
+		{"id": "codex", "name": "ChatGPT / Codex 登录态", "auth_types": []string{"oauth"}, "default_base_url": "https://chatgpt.com/backend-api/codex", "note": "浏览器授权或导入本人 Codex auth.json。自动读取可用型号和订阅窗口，也可手填型号。"},
 		{"id": "openai-compatible", "name": "其他 OpenAI 兼容服务", "auth_types": []string{"api_key"}, "default_base_url": "", "note": "适用于本人配置的兼容服务或独立登录态网关，基础地址需含接口前缀。"},
 	}
 	for _, p := range compatible.Profiles() {
@@ -31,7 +33,48 @@ func (s *Server) providerEntries() []map[string]any {
 	out := []map[string]any{}
 	for _, entry := range entries {
 		id := entry["id"].(string)
+		if id == "grok" || id == "antigravity" {
+			entry["auth_types"] = []string{"api_key", "oauth"}
+			entry["browser_login_note"] = "使用自己获准的 OAuth 客户端 ID。Antigravity 另需已开通权限的 Google 项目 ID。"
+		}
 		entry["browser_login"] = provider.BrowserLoginSupported(id)
+		if id == "muse-app" || id == "muse-code" {
+			entry["browser_login_note"] = "在网关主机使用浏览器授权直接登录。API 密钥入口仅供已有外部桥接服务使用。"
+		}
+		entry["quota_supported"] = s.quotaSupported(id)
+		entry["limits_from_headers"] = true
+		for _, kind := range []string{"tts", "stt", "embeddings", "systemone", "web_search", "x_search"} {
+			entry[kind] = provider.SupportsExtension(id, kind)
+		}
+		entry["image_edits"] = provider.SupportsOperation(id, "image", "edits")
+		entry["video_edits"] = provider.SupportsOperation(id, "video", "edits")
+		entry["video_extensions"] = provider.SupportsOperation(id, "video", "extensions")
+		entry["image_generation"] = provider.SupportsMedia(id, "image")
+		entry["video_generation"] = provider.SupportsMedia(id, "video")
+		entry["catalog_mode"] = "upstream"
+		if entry["models_required"] == true {
+			entry["catalog_mode"] = "manual"
+		}
+		if id == "gemini" || id == "qoder" || id == "antigravity" {
+			entry["catalog_mode"] = "conditional"
+		}
+		if id == "openai" || id == "openai-compatible" {
+			entry["default_region"] = "global"
+		}
+		if region, ok := entry["default_region"].(string); ok && entry["regions"] == nil && id != "openai-compatible" {
+			regions := []string{region}
+			if endpoints, ok := entry["endpoints"].([]compatible.Endpoint); ok {
+				for _, e := range endpoints {
+					if !slices.Contains(regions, e.Region) {
+						regions = append(regions, e.Region)
+					}
+				}
+			}
+			entry["regions"] = regions
+		}
+		if id == "openai-compatible" {
+			entry["regions"] = []string{"cn", "global"}
+		}
 		entry["checkin"] = provider.CheckinFor(id, "cn")
 		entry["checkin_by_region"] = map[string]any{"cn": provider.CheckinFor(id, "cn"), "global": provider.CheckinFor(id, "global")}
 		if id == "gemini" || id == "codex" || id == "trae-intl" || id == "claude" {
@@ -47,6 +90,9 @@ func (s *Server) providerEntries() []map[string]any {
 		}
 		if id == "claude" {
 			entry["browser_login_note"] = "在本人浏览器同意授权，本机可自动保存；远程部署请复制完整授权码（包含 # 后的状态）。可配置获准的自有 OAuth 客户端与注册回调地址。"
+		}
+		if doc := platformDocs[id]; doc != "" {
+			entry["documentation"] = doc
 		}
 		if s.registry.Has(entry["id"].(string)) {
 			out = append(out, entry)

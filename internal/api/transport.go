@@ -52,6 +52,9 @@ type protocolEnvelope interface {
 type streamState struct {
 	// 同协议事件直接回传，保留原生内容块、签名、加密推理项和事件编号。
 	NativeProtocol string
+	HasOutput      bool
+	HasText        bool
+	InvalidOutput  bool
 	// ResponseID is the completion ID, learned from the first upstream frame.
 	ResponseID string
 	Model      string
@@ -400,6 +403,9 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, execReq exe
 
 	err = s.pipeStream(r.Context(), writer, writer, result.Stream, envelope, state, logEntry)
 	if err != nil {
+		if r.Context().Err() == nil {
+			s.pool.ObserveQuality(result.AttemptItem, time.Since(state.Started), false)
+		}
 		// 上游中途断流（非客户端主动断开）时解除会话粘性，避免下一轮继续绑定到异常连接。
 		if r.Context().Err() == nil && s.sessions != nil && execReq.SessionKey != "" {
 			s.sessions.Forget(execReq.SessionKey)
@@ -419,13 +425,19 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, execReq exe
 			return
 		}
 	}
-	if r.Context().Err() == nil {
+	if r.Context().Err() == nil && state.HasOutput && !state.InvalidOutput {
+		wait := time.Since(state.Started)
+		if logEntry.ttfbMs != nil {
+			wait = time.Duration(*logEntry.ttfbMs) * time.Millisecond
+		}
+		s.pool.ObserveQuality(result.AttemptItem, wait, true)
 		s.pool.MarkAttemptOK(result.AttemptItem, model)
 	}
 	s.finishRequest(logEntry, result, nil)
 }
 
-// pipeStream forwards sanitized upstream frames, translating each one.
+// pipeStream validates the stream through its terminal frame. With a nil
+// envelope a verification probe consumes only metadata and discards all output.
 func (s *Server) pipeStream(ctx context.Context, w io.Writer, flusher httpFlusher, stream *provider.Stream, envelope protocolEnvelope, state *streamState, logEntry *requestLogEntry) error {
 	reader := newSSEFrameReader(stream.Body)
 
@@ -455,9 +467,24 @@ func (s *Server) pipeStream(ctx context.Context, w io.Writer, flusher httpFlushe
 			}
 			return nil
 		}
+		if frame.Parsed == nil {
+			state.InvalidOutput = true
+		}
+		if frame.Parsed["error"] != nil || frame.Parsed["type"] == "error" || frame.Parsed["type"] == "response.failed" {
+			return errors.New("upstream stream returned an error event")
+		}
+		if stream.NormalizeChunk != nil && frame.Parsed != nil && stream.NormalizeChunk(frame.Parsed) {
+			frame.Raw, err = json.Marshal(frame.Parsed)
+			if err != nil {
+				return err
+			}
+		}
 		if event, ok := frame.Parsed["_relaypool_native_event"].(map[string]any); ok {
+			kind, _ := event["type"].(string)
+			if kind == "error" || kind == "response.failed" || event["error"] != nil {
+				return errors.New("upstream native stream returned an error event")
+			}
 			if state.NativeProtocol != "" {
-				kind, _ := event["type"].(string)
 				payload, err := json.Marshal(event)
 				if err != nil {
 					return err
@@ -513,9 +540,26 @@ func (s *Server) pipeStream(ctx context.Context, w io.Writer, flusher httpFlushe
 		// from the shape of the content.
 		if frame.FinishReason != "" {
 			state.FinishReason = frame.FinishReason
+			if !provider.ValidCompletion(frame.FinishReason) {
+				state.InvalidOutput = true
+			}
+		}
+		if refusal, ok := frameDelta(frame)["refusal"].(string); ok && strings.TrimSpace(refusal) != "" {
+			state.InvalidOutput = true
+		}
+		if strings.TrimSpace(frameText(frame)) != "" {
+			state.HasText = true
+			state.HasOutput = true
+		}
+		for _, raw := range frameToolCalls(frame) {
+			call, _ := raw.(map[string]any)
+			fn, _ := call["function"].(map[string]any)
+			if name, _ := fn["name"].(string); strings.TrimSpace(name) != "" {
+				state.HasOutput = true
+			}
 		}
 
-		if state.NativeProtocol != "" {
+		if state.NativeProtocol != "" || envelope == nil {
 			continue
 		}
 		out, keep := envelope.renderStreamChunk(frame.Raw, state)

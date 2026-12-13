@@ -11,7 +11,10 @@ import (
 
 // 凭证类型以实际解码结果为准，避免把 API 密钥存成 OAuth、误导后续刷新流程。
 func credentialAuthType(cred provider.Credential) string {
-	if cred.Field("api_key") != "" {
+	if cred.Field("muse_mode") != "" {
+		return "oauth"
+	}
+	if cred.Field("api_key") != "" || cred.Field("mode") == "bedrock" {
 		return "api_key"
 	}
 	return "oauth"

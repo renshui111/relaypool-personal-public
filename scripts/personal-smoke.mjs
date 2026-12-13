@@ -26,7 +26,14 @@ child.stderr.on('data',d=>stderr+=d.toString());
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let ws;
 try{
- let match;for(let i=0;i<100;i++){match=stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(match)break;await sleep(100);}
+ let match;for(let i=0;i<100;i++){match=stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(match)break;
+  // Windows Edge may write only the profile's DevToolsActivePort file.
+  const portFile=path.join(profile,'DevToolsActivePort');
+  if(fs.existsSync(portFile)){
+   const port=Number(fs.readFileSync(portFile,'utf8').split(/\r?\n/)[0]);
+   if(Number.isInteger(port)&&port>0&&port<65536){match=[null,'ws://127.0.0.1:'+port];break;}
+  }
+  await sleep(100);}
  assert(match,'browser debugger did not start');
  const debugOrigin=new URL(match[1]);
  const tabs=await(await fetch('http://'+debugOrigin.host+'/json/list')).json();
@@ -49,6 +56,68 @@ try{
  }
  check(await evaluate(`!document.querySelector('a[href="#/users"],a[href="#/commerce"],a[href="#/network"]')`),'removed navigation');
  for(const route of ['users','commerce','network']){await evaluate(`location.hash='#/${route}'`);await sleep(300);check(await evaluate(`window.RPAPP.route==='overview'`),'removed browser route '+route);}
+ if(process.env.RELAYPOOL_SMOKE_PROVIDERS==='1'){
+  await evaluate("location.hash='#/accounts'");
+  for(let i=0;i<100;i++){if(await evaluate("window.RPAPP.route==='accounts' && window.RPAPP.accounts.providers.length>0"))break;await sleep(100);}
+  await evaluate("window.RPAPP.accounts.openAPICreate()");
+  await sleep(100);
+  check(await evaluate("document.querySelector('#field-6').options.length===window.RPAPP.accounts.providers.filter(p=>p.auth_types.includes('api_key')).length"),'API-only selector');
+  const choose=async family=>{
+    await evaluate(`(()=>{const el=document.querySelector('#field-6'); el.value=${JSON.stringify(family)}; el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+    await sleep(100);
+  };
+  const apiProfiles=await evaluate("window.RPAPP.accounts.providers.filter(p=>p.auth_types.includes('api_key')).map(p=>p.id)");
+  for(const family of apiProfiles){
+    await choose(family);
+    check(await evaluate(`(()=>{const a=window.RPAPP.accounts,p=a.selectedProvider;
+      return p.id===${JSON.stringify(family)} && a.form.auth_type==='api_key'
+        && document.querySelector('#field-7').value===p.default_region
+        && document.querySelector('#field-13').value===(p.default_base_url||'')
+        && document.querySelector('#field-14').value==='';
+    })()`),'API form defaults '+family);
+  }
+  await choose('muse-app');
+  check(await evaluate("document.querySelector('#field-13').value==='http://127.0.0.1:18610/v1' && !!document.querySelector('#bridge-account')"),'Muse App bridge form');
+  await choose('muse-code');
+  check(await evaluate("document.querySelector('#field-13').value==='http://127.0.0.1:8788/v1' && !document.querySelector('#bridge-account')"),'Muse Code bridge form');
+  await choose('glm');
+  check(await evaluate("window.RPAPP.accounts.selectedProvider.models_required && document.querySelector('#field-7').value==='cn'"),'GLM manual model form');
+  await evaluate(`for(const [id,value] of [['field-14','synthetic-preview-key'],['field-15','sample']]){
+    const el=document.getElementById(id);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));
+  }`);
+  await evaluate("document.querySelector('#account-preview').click()");
+  for(let i=0;i<60;i++){if(await evaluate("!!window.RPAPP.accounts.preview"))break;await sleep(100);}
+  check(await evaluate("window.RPAPP.accounts.preview?.state==='local'"),'local credential preview');
+  await choose('openrouter');
+  check(await evaluate("!window.RPAPP.accounts.preview && !document.querySelector('#field-14').value && document.querySelector('#field-7').value==='global' && document.querySelector('#field-13').value==='https://openrouter.ai/api/v1'"),'switching clears key, model preview and changes region');
+  await evaluate("window.RPAPP.accounts.preview={state:'catalog',details:[{id:'openai/example',tools:true,context_window:2048}]}");
+  await sleep(100);
+  await evaluate("document.querySelector('.acc-preview-models button').click()");
+  check(await evaluate("window.RPAPP.accounts.form.api_models==='openai/example'"),'catalog model selection retains organization prefix');
+  await evaluate("document.querySelector('.acc-preview-models button').click()");
+  check(await evaluate("window.RPAPP.accounts.form.api_models===''"),'remove model selection');
+  await evaluate("window.RPAPP.accounts.closeOnboard()");
+  check(await evaluate("window.RPAPP.accounts.providers.filter(p=>p.browser_login).length===13&&window.RPAPP.accounts.providers.filter(p=>p.quota_supported).length===18"),'provider capabilities');
+  for(const family of ['grok','antigravity']){
+   await evaluate("window.RPAPP.accounts.openOnboard('login')");
+   await sleep(80);
+   await evaluate(`(()=>{const el=document.querySelector('#login-provider');el.value='${family}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+   await sleep(80);
+   check(await evaluate(`!!document.querySelector('#login-client') && !!document.querySelector('#login-project')===${family==='antigravity'}`),'self-owned OAuth form '+family);
+   await evaluate("window.RPAPP.accounts.closeOnboard()");
+  }
+  for(const family of ['muse-code','muse-app']){
+   await evaluate("window.RPAPP.accounts.openOnboard('login')");
+   await sleep(80);
+   await evaluate(`(()=>{const el=document.querySelector('#login-provider');el.value='${family}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+   await sleep(80);
+   check(await evaluate(`window.RPAPP.accounts.login.form.provider==='${family}' && document.querySelector('#login-region').value==='global' && document.body.innerText.includes('${family==='muse-app'?'独立 Edge':'官方 Muse Code'}')`),'Muse login form '+family);
+   await evaluate("Object.assign(window.RPAPP.accounts.login,{step:'wait',mode:'local_browser',progress:'模拟授权进度'})");
+   await sleep(80);
+   check(await evaluate("document.body.innerText.includes('模拟授权进度')&&!document.body.innerText.includes('打开授权页')"),'Muse local login progress '+family);
+   await evaluate("window.RPAPP.accounts.closeOnboard()");
+  }
+ }
  if(process.env.RELAYPOOL_SMOKE_HUAWEI==='1'){
   await evaluate(`location.hash='#/accounts'`);
   for(let i=0;i<100;i++){if(await evaluate(`window.RPAPP.route==='accounts' && window.RPAPP.accounts.providers.length>0`))break;await sleep(100);}
@@ -62,11 +131,30 @@ try{
   check(await evaluate(`window.RPAPP.accounts.login.form.region==='cn' && window.RPAPP.accounts.loginProviders.some(p=>p.id==='officeace')`),'Huawei browser login selection');
   await evaluate(`window.RPAPP.accounts.closeLogin()`);
  }
+ // Opt in only on an isolated smoke server. The account is disabled and the endpoint is local.
+ if(process.env.RELAYPOOL_SMOKE_VERIFY==='1'){
+  const fixture=await evaluate(`RP.createAccount({name:'verification-test',provider:'openai-compatible',region:'global',enabled:false,auth_type:'api_key',credential:JSON.stringify({api_key:'fixture',base_url:'http://127.0.0.1:9/v1',models:['sample']})})`);
+  try{
+   await evaluate("location.hash='#/account/"+encodeURIComponent(fixture.id)+"'");
+   for(let i=0;i<80;i++){if(await evaluate("!!window.RPAPP.accountDetail?.verification"))break;await sleep(100);}
+   check(await evaluate("window.RPAPP.accountDetail?.verification?.plan===null && document.querySelector('[aria-label=验证模型]')?.value==='sample'"),'verification defaults');
+   check(await evaluate("!!document.querySelector('#account-media-panel') && document.querySelector('[aria-label=媒体类型]').options.length===2"),'media generation controls');
+   await evaluate("window.RPAPP.accountDetail.probeStream=true;window.RPAPP.accountDetail.savePlan(true)");
+   check(await evaluate("window.RPAPP.accountDetail.verification.plan?.model==='sample' && window.RPAPP.accountDetail.verification.plan?.stream===true && document.body.innerText.includes('下次验证')"),'verification plan persisted');
+   await evaluate("window.RPAPP.accountDetail.savePlan(false)");
+   check(await evaluate("window.RPAPP.accountDetail.verification.plan===null"),'verification plan disabled');
+  }finally{await evaluate("RP.deleteAccount("+JSON.stringify(fixture.id)+")");}
+ }
  check(errors.length===0,'no browser exceptions: '+errors.join('; '));
  console.log(JSON.stringify({passed:true,checks,real_upstream_chat_called:false}));
 }finally{
- if(ws)ws.close();child.kill();
+ if(ws?.readyState===WebSocket.OPEN){
+  ws.send(JSON.stringify({id:999999,method:'Browser.close'}));
+  for(let i=0;i<40&&child.exitCode===null;i++)await sleep(100);
+ }
+ if(ws)ws.close();
+ if(child.exitCode===null)child.kill();
  // Only remove the unique temporary profile allocated by this script.
  await sleep(500);
- if(path.dirname(profile)===path.resolve(tmpdir())&&path.basename(profile).startsWith('relaypool-personal-smoke-'))fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+ if(path.dirname(profile)===path.resolve(tmpdir())&&path.basename(profile).startsWith('relaypool-personal-smoke-'))try{fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(e){console.warn('Temporary browser profile cleanup failed',e.code);process.exitCode=1;}
 }

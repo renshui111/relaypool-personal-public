@@ -36,7 +36,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 //
 // 返回给客户端的目录先去重再按型号名排序：同一个型号只出现一次，客户端不
 // 用自己处理重复项。渠道前缀（provider/model）只在池里存在多个渠道时才补充，
-// 用于精确指定渠道；单渠道实例直接返回裸型号，避免同一型号出现两次，也避免
+// 用于精确指定渠道。原始型号与渠道前缀冲突时始终补充渠道。其余单渠道型号直接返回，避免
 // 暴露 provider/region 这种自动选型别名。
 func (s *Server) modelCatalog(p store.KeyPermissions) []map[string]any {
 	snapshot := s.pool.Items()
@@ -52,6 +52,9 @@ func (s *Server) modelCatalog(p store.KeyPermissions) []map[string]any {
 		for _, model := range item.Models {
 			if model == "" || !s.keyAllowsModel(p, model, item.Provider) {
 				continue
+			}
+			if _, channel := s.modelRoute(model); channel != "" {
+				model = item.Provider + "/" + model
 			}
 			if _, ok := byModel[model]; !ok {
 				byModel[model] = item.Provider
@@ -89,6 +92,9 @@ func (s *Server) modelCatalog(p store.KeyPermissions) []map[string]any {
 	}
 	sort.Strings(aliases)
 	seen := make(map[string]bool, len(aliases))
+	for _, id := range ids {
+		seen[id] = true
+	}
 	for _, id := range aliases {
 		if seen[id] {
 			continue
@@ -135,6 +141,8 @@ func (s *Server) buildAccountView(account store.Account) map[string]any {
 func (s *Server) buildAccountViewFromPool(account store.Account, item pool.Item, hasLive bool) map[string]any {
 	view := accountView(account)
 	view["quota_supported"] = s.quotaSupported(account.Provider)
+	view["image_generation"] = provider.SupportsMedia(account.Provider, "image")
+	view["video_generation"] = provider.SupportsMedia(account.Provider, "video")
 	view["browser_login_supported"] = provider.BrowserLoginSupported(account.Provider)
 	if hasLive {
 		applyLiveRuntime(view, item)
@@ -155,6 +163,13 @@ func validateAccountName(name string) error {
 // preset) comes from the database, because that is what the operator last saved
 // and the pool merely mirrors.
 func applyLiveRuntime(view map[string]any, item pool.Item) {
+	if item.Quality.Samples > 0 {
+		view["quality"] = item.Quality
+	}
+	if item.ReserveUntil.After(time.Now()) {
+		view["reserve_label"] = item.ReserveLabel
+		view["reserve_until"] = item.ReserveUntil
+	}
 	view["effective_max_inflight"] = item.MaxInflight
 	view["last_error"] = item.LastError
 	view["last_error_kind"] = item.LastKind
@@ -178,6 +193,8 @@ func applyLiveRuntime(view map[string]any, item pool.Item) {
 		groupCooling := item.GroupDownUntil.After(now)
 		accountCooling := item.DownUntil.After(now)
 		switch {
+		case deadline.Equal(item.ReserveUntil):
+			view["cooldown_scope"] = "reserve"
 		case groupCooling && accountCooling:
 			view["cooldown_scope"] = "account+quota_group"
 		case groupCooling:
@@ -248,8 +265,19 @@ func applyLiveRuntime(view map[string]any, item pool.Item) {
 	if len(details) > 0 {
 		view["model_failure_details"] = details
 	}
-	if len(item.Models) > 0 {
-		view["models"] = item.Models
+	if names := availableModels(item); len(names) > 0 {
+		view["models"] = names
+	}
+	view["verification_state"] = "untested"
+	switch {
+	case authBroken || (item.Ready != nil && !*item.Ready):
+		view["verification_state"] = "failed"
+	case deadline.After(now):
+		view["verification_state"] = "cooldown"
+	case len(item.ProvenModels) > 0:
+		view["verification_state"] = "verified"
+	case len(item.Models) > 0:
+		view["verification_state"] = "models_only"
 	}
 	if len(item.ProvenModels) > 0 {
 		view["proven_models"] = item.ProvenModels
@@ -300,6 +328,14 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	region := strings.ToLower(strings.TrimSpace(req.Region))
 	if region == "" {
 		region = "cn"
+		for _, entry := range s.providerEntries() {
+			if entry["id"] == provider {
+				if v, ok := entry["default_region"].(string); ok {
+					region = v
+				}
+				break
+			}
+		}
 	}
 	switch region {
 	case "cn", "global":
@@ -345,11 +381,18 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	// 保存之前校验，避免导入失败却留下一个缺少凭证的启用账号。
 	if strings.TrimSpace(req.Credential) != "" {
 		adapter, _ := s.registry.Lookup(provider)
-		credential, err := adapter.DecodeCredential([]byte(req.Credential))
-		if err != nil || (credential.Region != "" && string(credential.Region) != region) {
+		credential, err := decodeImportedCredential(adapter, []byte(req.Credential))
+		site := importRegion(credential)
+		if site != "" && strings.TrimSpace(req.Region) == "" {
+			region = site
+			account.Region = site
+		}
+		if err != nil || (site != "" && site != region) {
 			message := "凭证格式或地区不匹配"
-			if err != nil && (provider == "qoder" || provider == "trae" || provider == "trae-intl") {
-				message = err.Error()
+			if err != nil {
+				message = credentialProblem(provider, err)
+			} else {
+				message = "凭证地区与账号不匹配，请选择对应站点"
 			}
 			writeError(w, http.StatusBadRequest, "invalid_credential", message)
 			return
@@ -405,7 +448,7 @@ func (s *Server) attachCredential(r *http.Request, account store.Account, req cr
 	if err != nil {
 		return fmt.Errorf("渠道 %s 尚未接入适配器", account.Provider)
 	}
-	credential, err := adapter.DecodeCredential([]byte(req.Credential))
+	credential, err := decodeImportedCredential(adapter, []byte(req.Credential))
 	if err != nil {
 		return err
 	}
@@ -448,6 +491,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
 	id := r.PathValue("id")
+	cleanup := s.museProfileCleanup(r.Context(), id)
 	if err := s.store.DeleteAccount(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "account not found")
@@ -456,6 +500,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to delete account")
 		return
 	}
+	cleanup()
 	// Removing it from the pool is what actually stops traffic: the store row
 	// alone would leave the scheduler still routing to a deleted account.
 	s.pool.Remove(id)
@@ -549,12 +594,12 @@ func (s *Server) handlePutCredential(w http.ResponseWriter, r *http.Request) {
 	// Validate by decoding. This is the adapter's own contract, so it accepts
 	// every export shape the adapter supports rather than one gateway-imposed
 	// shape.
-	decoded, err := adapter.DecodeCredential(payload)
+	decoded, err := decodeImportedCredential(adapter, payload)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_credential", err.Error())
+		writeError(w, http.StatusBadRequest, "invalid_credential", credentialProblem(account.Provider, err))
 		return
 	}
-	if decoded.Region != "" && string(decoded.Region) != account.Region {
+	if site := importRegion(decoded); site != "" && site != account.Region {
 		writeError(w, http.StatusBadRequest, "invalid_credential", "凭证地区与账号配置不一致")
 		return
 	}
@@ -564,7 +609,8 @@ func (s *Server) handlePutCredential(w http.ResponseWriter, r *http.Request) {
 		format = account.Provider + "-" + credentialAuthType(decoded) + "-v1"
 	}
 	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity(payload, decoded)
-	if err := s.store.UpsertCredential(r.Context(), store.Credential{
+	cleanup := s.museProfileCleanup(r.Context(), id)
+	if err := s.store.ReplaceCredential(r.Context(), store.Credential{
 		AccountID:    id,
 		RemoteUID:    remoteUID,
 		Format:       format,
@@ -579,15 +625,18 @@ func (s *Server) handlePutCredential(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to store credential")
 		return
 	}
+	cleanup()
 	s.invalidateQuotaCache(id)
 	if refreshed, err := s.store.GetAccount(r.Context(), id); err == nil {
 		account = refreshed
 	} else {
 		account.AuthType = credentialAuthType(decoded)
+		account.Runtime.Binding++
+		account.Runtime.ProvenModels = nil
 	}
 	// 新凭证替换旧凭证后允许立即恢复；更新仍不代表上游已完成真实验收。
-	s.pool.ResetCredentialHealth(id)
 	s.pool.Upsert(s.accountPoolItem(account))
+	s.pool.ResetCredentialHealth(id)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account_id": id,
 		"format":     format,

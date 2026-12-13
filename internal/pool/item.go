@@ -30,6 +30,8 @@ const MaxModelFailureStates = 256
 // to round-robin. An unknown value must not silently disable scheduling.
 func NormalizeStrategy(strategy string) string {
 	switch strings.ToLower(strings.TrimSpace(strategy)) {
+	case StrategyAdaptive:
+		return StrategyAdaptive
 	case StrategyFillFirst:
 		return StrategyFillFirst
 	case StrategyWeightedRoundRobin:
@@ -101,10 +103,14 @@ type ModelInfo struct {
 // runtime health observed by the executor, and per-model state that isolates
 // one model's failures from the rest of the account.
 type Item struct {
-	ID       string
-	Name     string
-	Provider string
-	Region   string
+	Quality                  Quality
+	ReserveUntil             time.Time
+	ReserveLabel             string
+	planWindow, headerWindow Snapshot
+	ID                       string
+	Name                     string
+	Provider                 string
+	Region                   string
 
 	// ---- configuration ----
 	Enabled  bool
@@ -165,6 +171,7 @@ type Item struct {
 	RuntimeEpoch uint64
 	// CredentialRevision 防止旧凭证请求的迟到结果覆盖新凭证状态。
 	CredentialRevision uint64
+	Binding            uint64
 }
 
 // Clone returns a deep copy safe to hand outside the lock. The maps and slices
@@ -303,6 +310,9 @@ func itemDown(item Item, now time.Time) bool {
 
 // AccountDownUntil 返回账号自身与共享额度组中较晚的恢复时间。
 func (i Item) AccountDownUntil() time.Time {
+	if i.ReserveUntil.After(i.DownUntil) && i.ReserveUntil.After(i.GroupDownUntil) {
+		return i.ReserveUntil
+	}
 	if i.GroupDownUntil.After(i.DownUntil) {
 		return i.GroupDownUntil
 	}
@@ -312,6 +322,9 @@ func (i Item) AccountDownUntil() time.Time {
 // itemModelDown reports whether this model is cooling down for this account.
 func itemModelDown(item Item, q RouteQuery, now time.Time) bool {
 	want := routeModel(q.PublicModel)
+	if item.modelReserve(want).After(now) {
+		return true
+	}
 	if want == "" || item.ModelDownUntil == nil {
 		return false
 	}
@@ -345,6 +358,9 @@ func resumeAt(item Item, q RouteQuery) time.Time {
 				resume = until
 			}
 		}
+	}
+	if until := item.modelReserve(routeModel(q.PublicModel)); until.After(resume) {
+		resume = until
 	}
 	return resume
 }

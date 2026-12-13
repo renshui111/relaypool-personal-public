@@ -125,7 +125,9 @@
 	  if(!account.enabled)return "已停用";
 	  if(account.status==="cooldown")return "冷却中";
 	  if(account.ready===false)return "凭证异常";
-	  if(account.ready===true)return "就绪";
+	  if(account.verification_state==="verified")return "已验证";
+      if(account.verification_state==="models_only")return "仅有模型列表";
+      if(account.ready===true && !account.verification_state)return "就绪";
 	  if(account.has_credential)return "待验证";
 	  return "未配置";
 	},
@@ -571,14 +573,14 @@
         quota_group: "",
         api_base_url: "",
         api_key: "",
-        api_models: "",
+        api_models: "",bridgeAccount:"",
 		endpoint_url: "",
 		workspace_id: "",
         auto_checkin: false,
         drop_system_prompt: true,
         enabled: true,
         credential: "",
-        auth_type: "oauth",
+        auth_type: "oauth", rawJSON:false,
         project_id: "",
         client_id: "",
         client_secret: "",
@@ -708,7 +710,7 @@
         const base=RP.baseUrl();
         this.quotaBase=base;
         for(const a of this.list)if(a.quota_supported && !a.has_credential)a.quota={state:"unknown",message:"尚未配置凭证"};
-        const queue=this.list.filter(a=>a.quota_supported && a.has_credential && (refresh || !a.quota)).map(a=>a.id);
+        const queue=this.list.filter(a=>a.has_credential && (refresh || (a.quota_supported && !a.quota))).map(a=>a.id);
         try{
           if(!queue.length)return;
           if(typeof RP.batchAccountQuotas==="function"){
@@ -768,8 +770,53 @@
         }catch(e){this.testError=e.name==="AbortError"?"已停止，已完成的结果保留":e.message;}
         finally{this.testBusy=false;this.testController=null;await this.reload({refreshQuota:true});}
       },
+      preview: null,
+      previewBusy: false,
+      previewEpoch: 0,
+      clearPreview() {
+        this.previewEpoch++;
+        this.preview=null;
+        this.previewBusy=false;
+      },
+      get onboardingProviders() {
+        return this.onboardTab==="api" ? this.providers.filter(p=>p.auth_types.includes("api_key")) : this.providers;
+      },
+      modelSelected(id) {
+        return this.form.api_models.split(/[\s,，]+/).includes(id);
+      },
+      togglePreviewModel(id) {
+        const selected=new Set(this.form.api_models.split(/[\s,，]+/).filter(Boolean));
+        if(selected.has(id))selected.delete(id);else selected.add(id);
+        this.form.api_models=[...selected].join(", ");
+      },
+      async previewAccount() {
+        if (this.previewBusy) return;
+        const f=this.form, base=RP.baseUrl(), epoch=++this.previewEpoch;
+        this.previewBusy=true;
+        this.preview=null;
+        const current=()=>epoch===this.previewEpoch && f===this.form && base===RP.baseUrl();
+        try {
+          const credential=RPAccounts.buildCredential(f,this.selectedProvider);
+          if(!credential)throw Error("检查前请先填写凭证");
+          const data=await RP.previewAccount({provider:f.provider,region:f.region,auth_type:f.rawJSON?"":f.auth_type,credential,
+            query_catalog:this.usesAPIKey && !this.selectedProvider.models_required});
+          if(current())this.preview=data;
+        } catch(e) {
+          if(current())this.preview={state:"error",message:e.message||"检查失败"};
+        } finally {if(current())this.previewBusy=false;}
+      },
+      selectRegion(){
+        this.clearPreview();
+        this.form.api_key="";this.form.credential="";
+        const endpoints=this.selectedProvider.endpoints||[];
+        const site=endpoints.find(e=>e.region===this.form.region);
+        if(site && !endpoints.some(e=>e.url===this.form.endpoint_url && e.region===this.form.region)){
+          this.form.endpoint_url=site.url;
+          this.selectEndpoint();
+        }
+      },
       get selectedProvider() {return this.providers.find(p=>p.id===this.form.provider) || {auth_types:["oauth"],note:""};},
-      get usesAPIKey() {return this.form.provider!=="workbuddy" && this.form.auth_type==="api_key";},
+      get usesAPIKey() {return !this.form.rawJSON && this.form.provider!=="workbuddy" && this.form.auth_type==="api_key";},
 	  get providerRegions() {return this.selectedProvider.regions || ["cn","global"];},
 	  get credentialExample() {
 		if(this.form.provider==="codearts")return '{"access_key":"本人临时AK","secret_key":"本人临时SK","security_token":"本人安全令牌","expires_at":"实际到期时间，例如 2026-11-04T12:00:00Z"}';
@@ -781,12 +828,13 @@
 	  },
 
       selectProvider() {
-        this.form.auto_checkin=false;
+        this.clearPreview();
+        this.form.rawJSON=false;this.form.auto_checkin=false;
         const p=this.selectedProvider;
-        this.form.auth_type=p.auth_types[0];
+        this.form.auth_type=this.onboardTab==="manual" && p.auth_types.includes("oauth") ? "oauth" : p.auth_types[0];
         this.form.api_base_url=p.default_base_url || "";
 		this.form.endpoint_url=p.default_base_url || "";this.form.workspace_id="";
-        this.form.api_key="";this.form.credential="";this.form.api_models="";
+        this.form.api_key="";this.form.credential="";this.form.api_models="";this.form.bridgeAccount="";
         this.form.project_id="";this.form.client_id="";this.form.client_secret="";
 		this.form.trae_variant="solo";this.form.trae_scene="solo_work_lite";
         const selected=this.form.provider;
@@ -798,28 +846,48 @@
 
 	  selectEndpoint() {
 		const endpoint=(this.selectedProvider.endpoints || []).find(e=>e.url===this.form.endpoint_url);
-		if(endpoint){this.form.api_base_url=endpoint.url;this.form.region=endpoint.region;}
+		if(endpoint){
+          this.clearPreview();
+          if(this.form.api_base_url!==endpoint.url){this.form.api_key="";this.form.credential="";}
+          this.form.api_base_url=endpoint.url;this.form.region=endpoint.region;
+        }
 	  },
 
       async importCredentialFile(ev) {
         const file=ev.target.files && ev.target.files[0];if(!file)return;
         try {
           if(file.size>1024*1024)throw new Error("凭证文件不能超过 1 MB");
-          const text=await file.text();let parsed;try{parsed=JSON.parse(text);}catch{throw new Error("凭证文件不是合法 JSON，请检查文件格式");}
+          const form=this.form, family=form.provider;
+          const text=await file.text();
+          if(form!==this.form||family!==form.provider)return;
+          this.clearPreview();
+          let parsed;try{parsed=JSON.parse(text);}catch{throw new Error("凭证文件不是合法 JSON，请检查文件格式");}
           if(!parsed || typeof parsed!=="object" || Array.isArray(parsed))throw new Error("请选择 JSON 凭证对象");
           // 导入文件先验证会进入界面的字段，避免错误类型让表单渲染中断。
           for(const field of ["base_url","project_id"])if(parsed[field]!=null && typeof parsed[field]!=="string")throw new Error("凭证中的地址和项目 ID 必须是文本");
           if(parsed.models!=null && (!Array.isArray(parsed.models) || parsed.models.some(model=>typeof model!=="string")))throw new Error("凭证中的模型列表必须是文本数组");
           const kind=RPAccounts.credentialKind(parsed);
-          if(!this.selectedProvider.auth_types.includes(kind.auth_type))throw new Error("该文件凭证类型与所选渠道不符，请选择对应的 API 密钥或登录态渠道");
+          if(parsed.mode==="bedrock"||parsed.type==="service_account"||parsed.usage_cookie){
+            if(this.onboardTab!=="manual")throw Error("云服务和用量会话请在手动导入中选择完整 JSON");
+            this.form.rawJSON=true;
+          }
+          if((this.onboardTab==="api" && kind.auth_type!=="api_key") || !this.selectedProvider.auth_types.includes(kind.auth_type))throw new Error("该文件凭证类型与所选渠道不符，请选择对应的 API 密钥或登录态渠道");
           const inferredRegion=RPAccounts.region(parsed,this.form.provider);
           if(inferredRegion && !this.providerRegions.includes(inferredRegion))throw new Error("该文件地区与所选渠道不符，请改选对应的国内或国际渠道");
           this.form.credential=text;this.form.auth_type=kind.auth_type;
-          if(kind.auth_type==="api_key"){this.form.api_key=kind.key;this.form.api_base_url=parsed.base_url || this.form.api_base_url;}
+          if(kind.auth_type==="api_key"){
+            this.form.api_key=kind.key;
+            const site=this.selectedProvider.endpoints?.find(e=>e.region===(inferredRegion||this.form.region));
+            this.form.api_base_url=parsed.base_url || (inferredRegion && site?.url) || this.form.api_base_url || this.selectedProvider.default_base_url || "";
+            const match=this.selectedProvider.endpoints?.find(e=>e.url===this.form.api_base_url);
+            this.form.endpoint_url=match?.url||"";
+            if(match)this.form.region=match.region;
+          }
           else this.form.api_key="";
           if(inferredRegion)this.form.region=inferredRegion;
           if(parsed.project_id)this.form.project_id=parsed.project_id;
-          if(Array.isArray(parsed.models))this.form.api_models=parsed.models.join(", ");
+          this.form.bridgeAccount=parsed.bridge_account_id||"";
+          this.form.api_models=(parsed.models||[]).join(", ");
 		  if(["qoder","trae","trae-intl"].includes(this.form.provider)) {
 			const auth=parsed.auth || parsed;
 			if(this.form.provider==="trae") {
@@ -842,7 +910,7 @@
           const savedQuota = new Map(vm.quotaBase === RP.baseUrl() ? vm.list.map(a => [a.id, a.quota]) : []);
           if (typeof RP.accountsOverview === "function") {
             const ov = await RP.accountsOverview("24h");
-            vm.list = (ov.accounts || []).map(a => ({ ...a, quota: options.refreshQuota ? savedQuota.get(a.id) : (a.cached_quota || savedQuota.get(a.id)) }));
+            vm.list = (ov.accounts || []).map(a => ({ ...a, quota: a.cached_quota || (a.quota_supported?savedQuota.get(a.id):null) }));
             vm.providers = ov.providers || [];
             if (ov.schedule) {
               vm.checkinSchedule = ov.schedule;
@@ -871,6 +939,7 @@
       blankForm,
 
       openCreate() {
+        this.clearPreview();
         // Always start from defaults so a previous attempt's values or a stale
         // half-filled form cannot leak into a new account.
         this.login.close();
@@ -880,12 +949,14 @@
       },
 
       resetForm() {
+        this.clearPreview();
         this.form = blankForm();
         this.createOpen = false;
       },
 
       // API 接入提供独立入口，直接展示中转地址、密钥和模型表单。
       openAPICreate() {
+        this.clearPreview();
         this.login.close();
         this.form = blankForm();
         this.onboardTab = "api";
@@ -924,53 +995,11 @@
             auto_checkin: !!vm.form.auto_checkin,
             drop_system_prompt: !!vm.form.drop_system_prompt,
             enabled: vm.form.enabled !== false,
-            auth_type: vm.form.auth_type,
+            auth_type: vm.form.rawJSON?"":vm.form.auth_type,
           };
-          // The credential is a JSON *string* on this endpoint (see API.md's
-          // pitfalls list): the backend stores the export verbatim, so the
-          // text is validated as JSON here and passed through unchanged.
-          const raw = (vm.form.credential || "").trim();
-          if (vm.usesAPIKey) {
-            body.auth_type = "api_key";
-            body.drop_system_prompt = false;
-			const models=vm.form.api_models.split(/[\s,]+/).filter(Boolean);
-			if(vm.selectedProvider.models_required && !models.length){toast("该平台需要填写实际模型 ID",false);return;}
-			let endpoint=vm.form.api_base_url.trim();
-			if(endpoint.includes("{workspace_id}")){
-			  if(!/^[a-zA-Z0-9-]+$/.test(vm.form.workspace_id.trim())){toast("请填写有效的百炼业务空间 ID",false);return;}
-			  endpoint=endpoint.replaceAll("{workspace_id}",vm.form.workspace_id.trim());
-			}
-            body.credential = JSON.stringify({base_url: endpoint, api_key: vm.form.api_key.trim(), models});
-          }
-          if (raw && !vm.usesAPIKey) {
-            try {
-              JSON.parse(raw);
-            } catch {
-              toast("凭证不是合法的 JSON，已取消创建", false);
-              return;
-            }
-            const credential=JSON.parse(raw);
-			if(!credential || typeof credential!=="object" || Array.isArray(credential)){toast("凭证须为 JSON 对象",false);return;}
-			if(["qoder","trae","trae-intl"].includes(body.provider)) {
-			  if(!vm.providerRegions.includes(body.region)){toast("所选渠道不接受该地区的登录态，请改选对应渠道",false);return;}
-			  if(!credential.region && !(credential.auth && credential.auth.region))credential.region=body.region;
-			  if(body.provider==="trae"){credential.variant=vm.form.trae_variant;credential.scene=vm.form.trae_scene;}
-			}
-            if(body.provider!=="workbuddy") {
-              const models=vm.form.api_models.split(/[\s,]+/).filter(Boolean);
-              if(models.length)credential.models=models;
-              if(body.provider==="gemini") {
-                credential.mode="code_assist";
-                credential.base_url="https://cloudcode-pa.googleapis.com/v1internal";
-                if(vm.form.project_id.trim())credential.project_id=vm.form.project_id.trim();
-                if(vm.form.client_id.trim())credential.client_id=vm.form.client_id.trim();
-                if(vm.form.client_secret.trim())credential.client_secret=vm.form.client_secret.trim();
-              }
-              body.drop_system_prompt=false;
-            }
-            body.credential = JSON.stringify(credential);
-          }
-          if(body.provider!=="workbuddy" && !body.credential) {toast("请填写 API 密钥或导入本人客户端凭证",false);return;}
+          try {body.credential=RPAccounts.buildCredential(vm.form,vm.selectedProvider);}
+          catch(e){toast(e.message,false);return;}
+          if (body.provider!=="workbuddy") body.drop_system_prompt=false;
           const created = await RP.createAccount(body);
           vm.resetForm();
           toast("账号已创建：" + created.id);
@@ -1027,7 +1056,7 @@
       selectLoginProvider() {const p=this.providers.find(p=>p.id===this.login.form.provider);this.login.form.region=p?.default_region || "global";this.login.form.client_id="";this.login.form.client_secret="";this.login.form.project_id="";this.login.form.redirect_uri="";},
       login: {
         open:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
-        mode:"device",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
+        mode:"device",progress:"",loginLink:"",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
         form:{provider:"workbuddy",region:"cn",name:"",models:"",client_id:"",client_secret:"",project_id:"",redirect_uri:""},
         _timer:null,_deadline:0,_interval:3000,_polling:false,_epoch:0,
         openPanel() {
@@ -1049,7 +1078,9 @@
             const r=await RP.loginStatus(id);if(this._epoch!==epoch||this.loginId!==id)return;
             if(r.status==="done"){this.stopPolling();this.done=true;this.step="done";this.callbackInput="";this.callbackError="";this.nextStep="";toast("账号已添加并保存登录态");await app.accounts.reload();return;}
             if(r.status==="expired"||r.status==="failed"){this.stopPolling();this.error=r.message || "授权已失效，请重新开始";return;}
-            this.error=r.last_error || "";
+            this.progress=r.progress||"";
+            this.loginLink=/^https:\/\/(auth\.meta\.com|www\.meta\.com|meta\.com)\//i.test(r.login_link||"")?r.login_link:"";
+            this.error=r.last_error||"";
           }catch(e){if(this._epoch!==epoch||this.loginId!==id)return;if(e.status===404)this.stopPolling();this.error=e.message || "等待授权失败";}
           finally{if(this._epoch===epoch)this._polling=false;}
         },
@@ -1063,7 +1094,8 @@
       },
       async startLogin() {
         const L=this.login,epoch=L._epoch;if(L.starting)return;L.starting=true;L.error="";
-        if(L.form.provider==='gemini' && (!L.form.client_id.trim() || !L.form.project_id.trim())){L.error="请填写自己的 Google OAuth 客户端 ID 和 Code Assist 项目 ID";L.starting=false;return;}
+        if(L.form.provider==='grok' && !L.form.client_id.trim()){L.error="请填写自己的 xAI OAuth 客户端 ID";L.starting=false;return;}
+        if(["antigravity","gemini"].includes(L.form.provider) && (!L.form.client_id.trim() || !L.form.project_id.trim())){L.error="请填写自己的 Google OAuth 客户端 ID 和 Code Assist 项目 ID";L.starting=false;return;}
         try {
           const r=await RP.startLogin({...L.form,models:L.form.models.split(/[\s,]+/).filter(Boolean)});
           if(L._epoch!==epoch||!L.open){RP.cancelLogin(r.login_id).catch(()=>{});return;}
@@ -1071,7 +1103,7 @@
           const authURL=new URL(r.auth_url);if(!['https:','http:'].includes(authURL.protocol) || authURL.username || authURL.password){RP.cancelLogin(r.login_id).catch(()=>{});throw new Error('授权服务返回了无效的登录地址');}
           L.form.client_secret="";L.loginId=r.login_id;L.authUrl=authURL.href;L.mode=r.mode || "device";L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
           L.step="wait";L._interval=Math.max(2000,Number(r.poll_interval_seconds || 3)*1000);L._deadline=Date.now()+Number(r.expires_in_seconds || 600)*1000;
-          L.startPolling();window.open(L.authUrl,"_blank","noopener,noreferrer");
+          L.progress="";L.loginLink="";L.startPolling();if(L.mode!=="local_browser")window.open(L.authUrl,"_blank","noopener,noreferrer");
         }catch(e){if(L._epoch===epoch)L.error=e.message;}finally{if(L._epoch===epoch)L.starting=false;}
       },
 
@@ -1130,6 +1162,80 @@
       probeResult: null,
       probeError: "",
       probeController: null,
+      mediaKind:"image",mediaOp:"generations",mediaSource:"",asyncImage:false,mediaModel:"",mediaPrompt:"",mediaBusy:false,mediaError:"",mediaResult:null,
+      selectMediaKind(kind){
+        vm.mediaKind=kind;vm.mediaOp="generations";vm.mediaSource="";vm.asyncImage=false;
+        const defaults={"muse-app":kind==="video"?"muse-video":"muse-image",muse:"muse-image-1.0"};
+        vm.mediaModel=defaults[vm.acc.provider]||"";
+        vm.mediaError="";vm.mediaResult=null;
+      },
+      async runMedia(poll=false){
+        if(!vm.acc||vm.mediaBusy)return;
+        const id=vm.acc.id,base=RP.baseUrl(),previous=vm.mediaResult;
+        vm.mediaBusy=true;vm.mediaError="";
+        if(!poll)vm.mediaResult=null;
+        try{
+          const kind=vm.mediaKind,model=vm.mediaModel.trim(),prefix=vm.acc.provider+"/";
+          const body={model:model.startsWith(prefix)?model:prefix+model,prompt:vm.mediaPrompt.trim()};
+          if(kind==="image" && vm.acc.provider==="muse-app")body.response_format="b64_json";
+          if(!poll && vm.mediaOp!=="generations"){
+            const url=vm.mediaSource.trim();
+            if(!url.startsWith("https://"))throw Error("请提供可由平台读取的 HTTPS 素材链接");
+            if(kind==="video")body.video={url};
+            else if(vm.acc.provider==="grok")body.image={url,type:"image_url"};
+            else body.images=[{image_url:url}];
+          }
+          let result=poll?(kind==="video"?await RP.videoStatus(previous.request_id):await RP.imageStatus(previous.request_id)):await RP.generateMedia(id,kind,body,vm.mediaOp,kind==="image"&&vm.asyncImage);
+          if(kind==="image"&&result.id&&result.status)result={...result,...result.result,request_id:result.id};
+          if(vm.acc?.id===id && RP.baseUrl()===base){vm.mediaResult=result;vm.refreshQuota();}
+        }catch(e){if(vm.acc?.id===id)vm.mediaError=e.message;}
+        finally{vm.mediaBusy=false;}
+      },
+      async cancelMedia(){
+        if(vm.mediaBusy)return;
+        const prev=vm.mediaResult;
+        vm.mediaBusy=true;
+        try{const out=await RP.cancelVideo(prev.request_id);if(vm.mediaResult===prev)vm.mediaResult=out;}
+        catch(e){vm.mediaError=e.message;}finally{vm.mediaBusy=false;}
+      },
+      async downloadVideo(){
+        if(vm.mediaBusy)return;
+        vm.mediaBusy=true;vm.mediaError="";
+        const id=vm.acc.id;
+        try{await RP.downloadVideo(vm.mediaResult.request_id);}
+        catch(e){if(vm.acc?.id===id)vm.mediaError=e.message;}
+        finally{vm.mediaBusy=false;}
+      },
+      imageSource(raw){
+        const mime=raw.startsWith('/9j/')?'jpeg':raw.startsWith('UklG')?'webp':raw.startsWith('R0lG')?'gif':'png';
+        return "data:image/"+mime+";base64,"+raw;
+      },
+      verification: null, probeStream: false, planMinutes: 60, planBusy: false, planError: "",
+      async loadVerification(id, reset=false) {
+        if(!RP.getVerification)return;
+        try {
+          const data = await RP.getVerification(id);
+          if(vm.acc?.id!==id)return;
+          vm.verification=data;
+          vm.planError="";
+          if(reset){
+            vm.probeModel=data.plan?.model || vm.acc.models?.find(m=>!(/^(muse-(image|video)|gpt-image-|grok-imagine-)/i.test(m))) || "";
+            vm.planMinutes=data.plan?.interval_minutes || 60;
+            vm.probeStream=!!data.plan?.stream;
+          }
+        } catch(e) { if(vm.acc?.id===id)vm.planError=e.message; }
+      },
+      async savePlan(enabled) {
+        if(vm.planBusy || !vm.acc)return;
+        const id=vm.acc.id;
+        vm.planBusy=true;
+        try {
+          const data=await RP.setVerification(id,{enabled,stream:vm.probeStream,model:vm.probeModel.trim(),interval_minutes:Number(vm.planMinutes)});
+          if(vm.acc?.id===id){vm.verification=data;vm.planError="";toast(enabled?"验证计划已保存":"定时验证已关闭");}
+        } catch(e){ if(vm.acc?.id===id)vm.planError=e.message; }
+        finally{vm.planBusy=false;}
+      },
+      verifiedTime(seconds){return new Date(seconds*1000).toLocaleString();},
       modelsEdit: false,
       modelsText: "",
       modelsSaving: false,
@@ -1155,17 +1261,17 @@
       quotaLabel(){return RPQuota.label(vm.quota);},
       quotaNumber(value){return RPQuota.format(value);},
       stopProbe(){if(vm.probeController){vm.probeController.abort();vm.probeController=null;}},
-      async probeAccount(){
+      async probeAccount(capability="chat"){
         if(vm.probeBusy || !vm.acc)return;
         vm.probeBusy=true;vm.probeError="";vm.probeResult=null;vm.probeController=new AbortController();
         const id=vm.acc.id;
         try{
-          await RP.stream("/admin/accounts/test",{ids:[id],model:vm.probeModel.trim()},event=>{
+          await RP.stream("/admin/accounts/test",{ids:[id],model:vm.probeModel.trim(),capability,stream:capability==="chat"&&vm.probeStream},event=>{
             if(event.type==="result" && vm.acc?.id===id)vm.probeResult=event.result;
           },vm.probeController.signal);
           if(vm.acc?.id===id){
             const refreshed=await RP.getAccount(id);
-            if(vm.acc?.id===id)vm.acc=refreshed;
+            if(vm.acc?.id===id){vm.acc=refreshed;await vm.loadVerification(id);}
             vm.refreshQuota(true);
             if(app.accounts)await app.accounts.reload();
           }
@@ -1201,7 +1307,7 @@
       },
       relogin: {
         open:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
-        mode:"device",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
+        mode:"device",progress:"",loginLink:"",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
         form:{client_id:"",client_secret:"",project_id:"",redirect_uri:""},
         _timer:null,_deadline:0,_interval:3000,_polling:false,_epoch:0,
         openPanel(){
@@ -1229,7 +1335,9 @@
               return;
             }
             if(r.status==="expired"||r.status==="failed"){this.stopPolling();this.error=r.message || "授权已失效，请重新开始";return;}
-            this.error=r.last_error || "";
+            this.progress=r.progress||"";
+            this.loginLink=/^https:\/\/(auth\.meta\.com|www\.meta\.com|meta\.com)\//i.test(r.login_link||"")?r.login_link:"";
+            this.error=r.last_error||"";
           }catch(e){if(this._epoch!==epoch||this.loginId!==id)return;if(e.status===404)this.stopPolling();this.error=e.message || "等待授权失败";}
           finally{if(this._epoch===epoch)this._polling=false;}
         }
@@ -1237,20 +1345,20 @@
       openRelogin(){
         if(!vm.browserLoginSupported || !vm.acc)return;
         vm.relogin.openPanel();
-        if(!["gemini","claude"].includes(vm.acc.provider)){
+        if(!["gemini","claude","grok","antigravity","muse-code","muse-app"].includes(vm.acc.provider)){
           vm.startRelogin();
         }
       },
       async startRelogin(){
         const L=vm.relogin,epoch=L._epoch;if(L.starting||!vm.acc)return;L.starting=true;L.error="";
-        if(vm.acc.provider==="gemini" && (!L.form.client_id.trim() || !L.form.project_id.trim())){L.error="请填写自己的 Google OAuth 客户端 ID 和 Code Assist 项目 ID";L.starting=false;return;}
+        if(["antigravity","gemini"].includes(vm.acc.provider) && (!L.form.client_id.trim() || !L.form.project_id.trim())){L.error="请填写自己的 Google OAuth 客户端 ID 和 Code Assist 项目 ID";L.starting=false;return;}
         try{
           const r=await RP.startLogin({account_id:vm.acc.id,provider:vm.acc.provider,region:vm.acc.region,...L.form});
           if(L._epoch!==epoch||!L.open){RP.cancelLogin(r.login_id).catch(()=>{});return;}
           const authURL=new URL(r.auth_url);if(!["https:","http:"].includes(authURL.protocol) || authURL.username || authURL.password){RP.cancelLogin(r.login_id).catch(()=>{});throw new Error("授权服务返回了无效的登录地址");}
           L.form.client_secret="";L.loginId=r.login_id;L.authUrl=authURL.href;L.mode=r.mode || "device";L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
           L.step="wait";L._interval=Math.max(2000,Number(r.poll_interval_seconds || 3)*1000);L._deadline=Date.now()+Number(r.expires_in_seconds || 600)*1000;
-          L.startPolling();window.open(L.authUrl,"_blank","noopener,noreferrer");
+          L.progress="";L.loginLink="";L.startPolling();if(L.mode!=="local_browser")window.open(L.authUrl,"_blank","noopener,noreferrer");
         }catch(e){if(L._epoch===epoch)L.error=e.message;}finally{if(L._epoch===epoch)L.starting=false;}
       },
       async completeRelogin(){
@@ -1267,9 +1375,14 @@
         catch{if(vm.acc?.id===id && RP.baseUrl()===base)vm.quota={state:"error",message:"额度读取失败，请刷新重试"};}
         finally{vm.quotaBusy=false;if(vm.acc && vm.acc.id!==id)vm.refreshQuota();}
       },
+      modelInfoLabel(id){
+        const d=vm.catalog?.details?.find(m=>m.id===id);
+        if(!d)return "";
+        return [d.context_window && ("上下文 "+d.context_window),d.max_output && ("输出 "+d.max_output),d.tools && "工具",d.images && "图片",d.reasoning && "推理"].filter(Boolean).join(" · ");
+      },
       async refreshCatalog(){
         if(vm.catalogBusy || !vm.acc)return;vm.catalogBusy=true;const id=vm.acc.id,base=RP.baseUrl();
-        try{const result=await RP.getAccountCatalog(id);if(vm.acc?.id!==id || RP.baseUrl()!==base)return;vm.catalog=result;if(result.state==="ok"){vm.acc.models=result.models;if(app.accounts)await app.accounts.reload();}}
+        try{const result=await RP.getAccountCatalog(id);if(vm.acc?.id!==id || RP.baseUrl()!==base)return;vm.catalog=result;if(result.models?.length)vm.acc.models=result.models;if(result.state==="ok" && app.accounts)await app.accounts.reload();}
         catch{if(vm.acc?.id===id && RP.baseUrl()===base)vm.catalog={state:"error",message:"上游型号查询失败，已保留原目录"};}
         finally{vm.catalogBusy=false;}
       },
@@ -1330,6 +1443,7 @@
         vm.traffic7d = null;
         vm.recentRequests = [];
         vm.checkinHistory = [];
+        vm.verification=null;vm.probeStream=false;vm.probeModel="";vm.planError="";vm.planMinutes=60;
         vm.catalog = null;
         vm.probeResult = null; vm.probeError = ""; vm.modelsEdit = false; vm.modelQuery = "";
         vm.resolveResult = null;
@@ -1345,9 +1459,10 @@
           } else {
             vm.acc = await RP.getAccount(id);
           }
+          vm.mediaPrompt="";vm.selectMediaKind("image");
+          await vm.loadVerification(id,true);
           if (!vm.quota) {
-            if (!vm.acc?.quota_supported) vm.quota = { state: "unsupported", message: "此渠道尚未接入余额接口；调用用量不能代替剩余额度" };
-            else if (!vm.acc?.has_credential) vm.quota = { state: "unknown", message: "尚未配置凭证" };
+            if (!vm.acc?.has_credential) vm.quota = { state: "unknown", message: "尚未配置凭证" };
             else vm.refreshQuota();
           }
           vm.resolveModel = (vm.acc?.models && vm.acc.models[0]) || "";
@@ -2081,6 +2196,13 @@
     return reactive({
       saved:false,saving:false,error:'',baseVal:RP.base.value,keyVal:RP.key.value,
       showKey:false,
+      threshold:0,diagnosis:null,diagnoseModel:"",diagnoseError:"",
+      async diagnose(){
+        const model=this.diagnoseModel.trim();this.diagnosis=null;this.diagnoseError="";
+        try{const r=await RP.diagnose(model);if(this.diagnoseModel.trim()===model)this.diagnosis=r.accounts;}
+        catch(e){this.diagnoseError=e.message;}
+      },
+      reason(r){return ({disabled:"手动停用",not_ready:"未就绪",model_missing:"型号不匹配",cooldown:"冷却中",reserve:"额度预留",saturated:"并发已满",candidate:"候选",standby:"低优先级备用"})[r]||r;},
       routing:null,routingLoading:false,routingSaving:false,routingError:'',selectedStrategy:'round-robin',
       snippetTab:'endpoints',
       snippetModel:'glm-5.2',
@@ -2105,7 +2227,7 @@
         return found ? found.label : (id || '读取中…');
       },
       get routingDirty(){
-        return Boolean(this.routing && this.selectedStrategy!==this.routing.strategy);
+        return Boolean(this.routing && (this.selectedStrategy!==this.routing.strategy||Number(this.threshold)!==(this.routing.threshold||0)));
       },
       get baseDisplay(){
         return RP.base.value || (RP.baseUrl()+'（同源）');
@@ -2147,7 +2269,7 @@
         try{
           const r=await RP.getPoolRouting();
           this.routing=r;
-          this.selectedStrategy=r.strategy || 'round-robin';
+          this.threshold=r.threshold||0;this.selectedStrategy=r.strategy || 'round-robin';
         }catch(e){this.routingError='调度策略读取失败：'+e.message;}
         finally{this.routingLoading=false;}
       },
@@ -2155,7 +2277,7 @@
         if(this.routingSaving)return;
         this.routingSaving=true;this.routingError='';
         try{
-          const r=await RP.setPoolRouting(this.selectedStrategy);
+          const r=await RP.setPoolRouting(this.selectedStrategy,Number(this.threshold));
           this.routing=r;this.selectedStrategy=r.strategy;
           toast('号池调度策略已保存并立即生效');
         }catch(e){this.routingError='保存调度策略失败：'+e.message;}
@@ -2270,9 +2392,9 @@
   app.$fmt = fmt;
   app.$esc = esc;
   app.$providerName = providerName;
-  app.$version = "c254ac9";
-  app.$buildVersion = "c254ac9";
-  app.$buildAt = "2026-12-10T08:55:53Z";
+  app.$version = "personal-2026.12.13";
+  app.$buildVersion = "personal-2026.12.13";
+  app.$buildAt = "2026-12-13T15:23:01Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

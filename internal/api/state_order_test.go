@@ -9,7 +9,6 @@ import (
 // 状态回调可能乱序到达，旧版本不能覆盖新版本，即使新版本已经写盘。
 func TestOptimizationStateWriterOrdersSnapshots(t *testing.T) {
 	st := openTestStore(t)
-	defer st.Close()
 	ctx := t.Context()
 	if _, err := st.CreateAccount(ctx, accountFixture("acc_order")); err != nil {
 		t.Fatal(err)

@@ -1,5 +1,7 @@
 # API 使用
 
+完整的新增接口和示例见[账号池与媒体接口](POOL-UPGRADE.md)。
+
 ## 地址和鉴权
 
 默认服务地址为 `http://127.0.0.1:8787`。多数 OpenAI 兼容客户端的 Base URL 填 `http://127.0.0.1:8787/v1`；直接请求时使用下表完整路径，避免重复拼接 `/v1/v1`。
@@ -131,7 +133,8 @@ Chat Completions 等接口通常返回 `{"error":{"message":"原因","type":"类
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /admin/providers` | 当前注册渠道和能力 |
+| `GET /admin/providers` | 渠道、auth_types、regions、endpoints、catalog_mode、quota_supported 和官方文档 |
+| `POST /admin/accounts/preview` | 管理员在建号前检查凭证和可选模型目录，不保存账号 |
 | `GET /admin/announcements` | 当前运行版本的更新公告，字段见[更新公告](ANNOUNCEMENTS.md) |
 | `GET/POST /admin/accounts` | 账号列表／新建 |
 | `GET/PATCH/DELETE /admin/accounts/{id}` | 账号详情／修改／删除 |
@@ -139,6 +142,8 @@ Chat Completions 等接口通常返回 `{"error":{"message":"原因","type":"类
 | `POST /admin/accounts/{id}/enabled` | 启停账号 |
 | `GET /admin/accounts/{id}/inspect/quota` | 查询额度 |
 | `GET /admin/accounts/{id}/inspect/catalog` | 查询目录 |
+| `GET /admin/accounts/{id}/inspect/verification` | 当前计划与最近 50 条手动、定时验证记录 |
+| `PUT /admin/accounts/{id}/inspect/verification` | 建立、更新或关闭验证计划 |
 | `POST /admin/accounts/test` | 批量测试，可能消耗真实额度 |
 | `POST /admin/accounts/{id}/chat/completions` | 固定账号测试对话 |
 | `POST /admin/accounts/login/start` | 开始浏览器授权 |
@@ -162,5 +167,43 @@ Chat Completions 等接口通常返回 `{"error":{"message":"原因","type":"类
 | `POST /admin/armor/pack/preview` | 预览导入 |
 | `PUT /admin/armor/pack` | 导入预设包 |
 | `GET /admin/access` | 本机访问状态，非网络配置入口 |
+
+### 目录、额度及媒体
+
+`GET /admin/accounts/{id}/inspect/catalog?local=1` 只查本地。常规查询受限时保留上游状态并提供本地型号，使用 `source` 区分 upstream、local 和 none。曾成功调用的型号也会出现在统一目录中。
+
+`GET /admin/accounts/{id}/inspect/quota` 返回余额查询状态、可选的 `amounts`、近期上游响应头快照 `limits` 和网关请求统计 `local_usage_24h`。余额不支持时仍可读取限额。数值 0 和缺失含义不同。
+
+`POST /admin/accounts/login/start` 可传 `{"provider":"muse-code","region":"global"}` 或 `{"provider":"muse-app","region":"global"}`，重新授权时另传 `account_id`。返回 `mode=local_browser` 时在网关主机完成登录，按 `poll_interval_seconds` 轮询状态，显示 `progress` 和可选的 Meta 授权链接 `login_link`。无需调用 `complete`。仅 `done` 表示保存成功，`failed` 或 `expired` 需要重新发起。不要把授权链接写入日志。
+
+`POST /v1/images/generations`、`POST /v1/videos`、`POST /v1/videos/generations`、`GET /v1/videos/{id}` 和 Muse App 的 `GET /v1/videos/{id}/content` 详见 [Muse 与媒体说明](MUSE.md)。`GET /admin/providers` 返回渠道级 `image_generation`、`video_generation` 和 `limits_from_headers`，具体能力取决于站点、模型和账号。
+
+### 验证状态与计划
+
+`verification_state` 区分 `untested`、`models_only`、`verified`、`cooldown` 和 `failed`。可调度状态与验证状态分开。成功型号见 `proven_models`，目录和余额不构成推理成功证据。
+
+向 `/admin/accounts/{id}/inspect/verification` 发送 PUT，示例请求体为 `{"enabled":true,"model":"实际型号","interval_minutes":60,"stream":true}`。默认无计划，间隔 15 至 10080 分钟。发送 `{"enabled":false}` 关闭。仅管理密钥可操作，遵循账号及模型权限。定时验证会实际调用上游，可能扣费。
+
+计划和手动批量测试都可指定 `stream`，默认为 false。流式验证要求收到有效正文并正确结束，验证过程不保存正文。
+
+GET 与 PUT 都返回 `plan` 和 `history`。无计划时 `plan` 为 null。时间字段 `next_run` 和 `tested_at` 为 Unix 秒。历史按新到旧返回，包含来源、型号、结果、分类、耗时、恢复状态和是否属于当前凭证。历史不包含请求正文、原始回复和密钥。更换凭证或重新授权会清除已验证型号并取消计划。
+
+### 建号前检查
+
+`POST /admin/accounts/preview` 与建号接口一样，credential 为 JSON 字符串。以下请求示例只做本地检查。
+
+```json
+{
+  "provider": "openrouter",
+  "region": "global",
+  "auth_type": "api_key",
+  "credential": "{\"api_key\":\"示例密钥\"}",
+  "query_catalog": false
+}
+```
+
+字段缺失或地区不匹配会返回 HTTP 400。正常返回时检查 `state` 值，local 表示本地格式通过，expired 表示已到期，catalog 表示取得目录，unknown 表示空目录或待补充型号，error 表示远端查询失败。只有 API 密钥且显式设置 `query_catalog=true` 才会携带密钥向配置地址查询。不会刷新登录态、签到或执行推理。必须先确认基础地址可信。
+
+目录响应的 `details` 含原始 id 和上游报告的可选 name、context_window、max_output、tools、images、reasoning。省略的能力没有可确认的信息。详情页的 `GET /admin/accounts/{id}/inspect/catalog` 同样返回 details，查询失败后保留既有目录。详见[逐渠道核验表](PROVIDERS.md)。
 
 `/user/*`、`/admin/users`、`/admin/commerce`、`/payments/*` 和 `/admin/network` 已移除，不应继续作为客户端集成入口。

@@ -286,4 +286,34 @@ ALTER TABLE request_logs ADD COLUMN cache_sample_input_tokens INTEGER;
 CREATE INDEX IF NOT EXISTS request_logs_provider_created ON request_logs(provider, created_at DESC);
 CREATE INDEX IF NOT EXISTS request_logs_account_created ON request_logs(account_id, created_at DESC);
 `},
+	{filename: "017_account_verifications.sql", sql: `
+CREATE TABLE verification_plans(
+ account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+ model TEXT NOT NULL, interval_minutes INTEGER NOT NULL CHECK(interval_minutes BETWEEN 15 AND 10080),
+ next_run INTEGER NOT NULL, binding INTEGER NOT NULL, stream INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX verification_due ON verification_plans(next_run);
+CREATE TABLE verification_history(
+ seq INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ binding INTEGER NOT NULL, tested_at INTEGER NOT NULL, source TEXT NOT NULL, model TEXT NOT NULL,
+ status TEXT NOT NULL, kind TEXT NOT NULL, latency_ms INTEGER NOT NULL, recovered INTEGER NOT NULL, stream INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX verification_recent ON verification_history(account_id,seq DESC);
+`},
+	{filename: "018_video_jobs.sql", sql: `
+CREATE TABLE video_jobs(
+ id TEXT PRIMARY KEY, api_key_id TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ binding INTEGER NOT NULL, model TEXT NOT NULL, upstream_id TEXT NOT NULL, expires_at INTEGER NOT NULL
+);
+CREATE INDEX video_expiry ON video_jobs(expires_at);
+CREATE INDEX video_accounts ON video_jobs(account_id);
+`},
+	{filename: "019_probe_capability.sql", sql: `
+ ALTER TABLE verification_history ADD COLUMN capability TEXT NOT NULL DEFAULT 'chat';
+ UPDATE verification_history SET capability='stream' WHERE stream=1;
+ `},
+	{filename: "020_media_task_proof.sql", sql: `
+ ALTER TABLE video_jobs ADD COLUMN operation TEXT NOT NULL DEFAULT '';
+ ALTER TABLE video_jobs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
+`},
 }

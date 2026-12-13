@@ -351,7 +351,7 @@ func (c *Client) CompleteBrowserLogin(ctx context.Context, s *provider.BrowserLo
 }
 
 func (c *Client) NeedsRefresh(cred provider.Credential) bool {
-	return c.family == CodeArts && !cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < time.Minute && cred.Field("refresh_token") != "" && cred.Field("dpop_private_jwk") != ""
+	return c.family == CodeArts && !cred.ExpiresAt.IsZero() && time.Until(cred.ExpiresAt) < 10*time.Minute && cred.Field("refresh_token") != "" && cred.Field("dpop_private_jwk") != ""
 }
 
 func (c *Client) NeedsCheckinRefresh(cred provider.Credential) bool {

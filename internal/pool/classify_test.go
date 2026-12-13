@@ -6,6 +6,12 @@ import (
 	"time"
 )
 
+// The last minute of the day is a valid quota window too.
+func endsAtMidnight(d time.Duration) bool {
+	end := time.Now().Add(d)
+	return d > 0 && d <= 24*time.Hour && end.Hour() == 0 && end.Minute() == 0 && end.Second() < 3
+}
+
 func testOpts() ClassifyOptions {
 	return ClassifyOptions{
 		DefaultCooldown:      15 * time.Second,
@@ -29,7 +35,7 @@ func TestClassifyQuotaDoesNotFailover(t *testing.T) {
 		t.Errorf("status=%d, want 429", c.Status)
 	}
 	// The cooldown must reach the next local midnight, not a fixed interval.
-	if c.Cooldown < time.Minute {
+	if !endsAtMidnight(c.Cooldown) {
 		t.Errorf("quota cooldown=%s, want until the next local midnight", c.Cooldown)
 	}
 }
@@ -97,7 +103,7 @@ func TestClassify403WithQuotaWordingBecomesQuota(t *testing.T) {
 	if c.Failover {
 		t.Errorf("403+quota must not fail over")
 	}
-	if c.Cooldown < time.Minute {
+	if !endsAtMidnight(c.Cooldown) {
 		t.Errorf("cooldown=%s, want until the next local midnight", c.Cooldown)
 	}
 }

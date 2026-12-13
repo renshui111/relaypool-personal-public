@@ -187,7 +187,8 @@
     // ---- 访问与路由策略 ----
     access: () => request("GET", "/admin/access"),
     getPoolRouting: () => request("GET", "/admin/pool/routing"),
-    setPoolRouting: (strategy) => request("PUT", "/admin/pool/routing", { strategy }),
+    setPoolRouting: (strategy,threshold) => request("PUT", "/admin/pool/routing", { strategy,threshold }),
+    diagnose: model=>request("GET","/admin/pool/diagnose?model="+encodeURIComponent(model)),
 
     // ---- 账号 ----
     listAccounts: () => request("GET", "/admin/accounts"),
@@ -206,8 +207,22 @@
     exportArmorPack: () => request("GET", "/admin/armor/pack"),
     previewArmorPack: (pack, mode) => request("POST", "/admin/armor/pack/preview?mode=" + encodeURIComponent(mode), pack),
     importArmorPack: (pack, mode, hash) => request("PUT", "/admin/armor/pack?mode=" + encodeURIComponent(mode), pack, {"If-Match": '"' + hash + '"'}),
+    previewAccount: (body) => request("POST", "/admin/accounts/preview", body),
     createAccount: (body) => request("POST", "/admin/accounts", body),
     getAccount: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id)),
+    imageStatus: id => request("GET","/v1/images/tasks/"+encodeURIComponent(id)),
+    cancelVideo: id => request("DELETE","/v1/videos/"+encodeURIComponent(id)),
+    generateMedia: (id,kind,body,op="generations",asyncImage=false) => request("POST","/v1/"+(kind==="video"?"videos":"images")+"/"+op+(asyncImage?"/async":""),body,{"X-RelayPool-Account":id}),
+    async downloadVideo(id){
+      const r=await fetch(baseUrl()+"/v1/videos/"+encodeURIComponent(id)+"/content",{headers:{Authorization:"Bearer "+key.value},redirect:"error",cache:"no-store"});
+      if(!r.ok || !r.headers.get("content-type")?.startsWith("video/mp4"))throw Error("视频暂时不可用，请检查任务状态或使用上游链接");
+      const url=URL.createObjectURL(await r.blob());
+      const link=document.createElement("a");link.href=url;link.download="video.mp4";link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
+    },
+    videoStatus: (id) => request("GET","/v1/videos/"+encodeURIComponent(id)),
+    getVerification: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/verification"),
+    setVerification: (id, data) => request("PUT", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/verification", data),
     getAccountDetail: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/detail"),
     getAccountQuota: (id, refresh=false) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/quota" + (refresh ? "?refresh=1" : "")),
     getAccountCatalog: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/catalog"),

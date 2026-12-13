@@ -349,6 +349,15 @@ WHERE id = ?`,
 
 // UpsertCredential stores the credential blob and its display metadata.
 func (s *Store) UpsertCredential(ctx context.Context, c Credential) error {
+	return s.upsertCredential(ctx, c, false)
+}
+
+// ReplaceCredential invalidates previous verification in the credential transaction.
+// Refreshing a token or editing the model list does not replace the identity.
+func (s *Store) ReplaceCredential(ctx context.Context, c Credential) error {
+	return s.upsertCredential(ctx, c, true)
+}
+func (s *Store) upsertCredential(ctx context.Context, c Credential, replace bool) error {
 	if c.AuthType != "" && c.AuthType != "api_key" && c.AuthType != "oauth" {
 		return fmt.Errorf("凭证类型无效")
 	}
@@ -394,6 +403,17 @@ ON CONFLICT(account_id) DO UPDATE SET
 	} else if remoteUID != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET remote_uid=?, updated_at=? WHERE id=?`, remoteUID, stamp, c.AccountID); err != nil {
 			return fmt.Errorf("更新远端标识失败：%w", err)
+		}
+	}
+	if replace {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM video_jobs WHERE account_id=?", c.AccountID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM verification_plans WHERE account_id=?", c.AccountID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET pool_runtime=json_set(json_remove(coalesce(nullif(pool_runtime,''),'{}'),'$.proven_models'),'$.binding',coalesce(json_extract(nullif(pool_runtime,''),'$.binding'),0)+1) WHERE id=?`, c.AccountID); err != nil {
+			return fmt.Errorf("reset verification: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

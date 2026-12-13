@@ -25,6 +25,7 @@ type translatedStream struct {
 	tools              map[int]int
 	nextTool           int
 	hasTools           bool
+	refused            bool
 }
 
 func newTranslatedStream(body io.ReadCloser, family, model string, cred provider.Credential) io.ReadCloser {
@@ -57,7 +58,7 @@ func (s *translatedStream) Read(p []byte) (int, error) {
 		if json.Unmarshal(raw, &event) != nil {
 			return 0, &provider.Failure{Status: 502, Message: "平台流包含无效 JSON"}
 		}
-		if errorValue, ok := event["error"]; ok {
+		if errorValue, ok := event["error"]; ok && errorValue != nil {
 			return 0, &provider.Failure{Status: 502, Message: "平台流返回错误", Body: cleanError(string(marshal(errorValue)), s.cred)}
 		}
 		frames, err := s.convert(event)
@@ -257,6 +258,8 @@ func (s *translatedStream) responsesEvent(event map[string]any) ([]byte, error) 
 			s.id = id
 		}
 		return s.chunk(map[string]any{"role": "assistant"}, "", false), nil
+	case "response.refusal.delta", "response.refusal.done":
+		s.refused = true
 	case "response.output_text.delta":
 		return s.chunk(map[string]any{"content": event["delta"]}, "", false), nil
 	case "response.reasoning_summary_text.delta":
@@ -282,7 +285,9 @@ func (s *translatedStream) responsesEvent(event map[string]any) ([]byte, error) 
 		}
 		s.usage = usage(s.family, response["usage"])
 		reason := "stop"
-		if str(event, "type") == "response.incomplete" {
+		if s.refused || str(object(response["incomplete_details"]), "reason") == "content_filter" {
+			reason = "content_filter"
+		} else if str(event, "type") == "response.incomplete" {
 			reason = "length"
 		} else if s.hasTools {
 			reason = "tool_calls"

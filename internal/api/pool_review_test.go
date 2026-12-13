@@ -209,7 +209,6 @@ func TestReviewHTTPIndependentQuotaFailoverAndRestart(t *testing.T) {
 // 未设置账号覆盖值时，实际名额应使用全局配置。
 func TestReviewAccountInheritsConcurrency(t *testing.T) {
 	st := openTestStore(t)
-	defer st.Close()
 	a, err := st.CreateAccount(t.Context(), store.Account{ID: "inherit", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +230,6 @@ func TestReviewAccountInheritsConcurrency(t *testing.T) {
 // 验证真实数据库和服务重建，而不仅是内存快照。
 func TestReviewModelHealthSurvivesRestart(t *testing.T) {
 	st := openTestStore(t)
-	defer st.Close()
 	if _, err := st.CreateAccount(t.Context(), accountFixture("restart")); err != nil {
 		t.Fatal(err)
 	}

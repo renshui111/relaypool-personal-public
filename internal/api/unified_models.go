@@ -37,17 +37,38 @@ func canonicalUnifiedModelID(provider, native string) string {
 	return id
 }
 
+func availableModels(item pool.Item) []string {
+	if len(item.ProvenModels) == 0 {
+		return item.Models
+	}
+	names := append([]string{}, item.Models...)
+	seen := map[string]bool{}
+	for _, m := range names {
+		seen[pool.CanonicalModelID(m)] = true
+	}
+	for _, m := range item.ProvenModels {
+		if !seen[pool.CanonicalModelID(m)] {
+			names = append(names, m)
+		}
+	}
+	return names
+}
 func (s *Server) unifiedModelCatalog(p store.KeyPermissions) []map[string]any {
 	groups := map[string]map[string]modelVariant{}
 	for _, item := range s.pool.Items() {
 		if !item.Enabled || !p.AllowsAccount(item.ID) {
 			continue
 		}
-		for _, native := range item.Models {
+		for _, native := range availableModels(item) {
 			if strings.TrimSpace(native) == "" || !s.keyAllowsModel(p, native, item.Provider) {
 				continue
 			}
 			id := canonicalUnifiedModelID(item.Provider, native)
+			// A seller may expose IDs such as openai/gpt-... . Qualify these
+			// so a round trip through /v1/models cannot switch providers.
+			if _, channel := s.modelRoute(id); channel != "" && strings.Contains(native, "/") {
+				id = item.Provider + "/" + native
+			}
 			if groups[id] == nil {
 				groups[id] = map[string]modelVariant{}
 			}

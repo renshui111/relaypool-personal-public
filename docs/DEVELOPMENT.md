@@ -44,6 +44,8 @@ node scripts/chat-check.mjs
 
 只编辑 `web/src/`，再运行构建脚本同步两份生成目录。不要只修改 embed 副本。构建脚本会清理并重建生成目录，所以不要把手工资产放入生成目录。
 
+账号池另有[开源 SDK 交叉验证和复测说明](PROVIDERS.md#开源实现交叉验证)。普通 Go 测试离线使用模拟上游。带 `sdkfixtures` 或 `publiccatalog` 标签的专项测试需要联网，分别读取固定提交的公开响应样本和厂商公开目录。独立客户端脚本 `scripts/provider-sdk-smoke.mjs` 需要预先构建的服务端和 OpenAI Node SDK，脚本会自行启动隔离实例。
+
 ## 没有本机 Go 时
 
 可在 Go 容器里检查源码，命令适用于 PowerShell 和 Bash；需要可用的 Docker：

@@ -54,6 +54,12 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 	if err != nil {
 		return provider.Credential{}, err
 	}
+	if binding, ok := parent.Value(verificationBindingKey{}).(uint64); ok {
+		account, err := c.store.GetAccount(ctx, accountID)
+		if err != nil || account.Runtime.Binding != binding {
+			return provider.Credential{}, fmt.Errorf("验证期间凭证已更换")
+		}
+	}
 	adapter, err := c.registry.Lookup(record.Provider)
 	if err != nil {
 		return provider.Credential{}, err
@@ -102,6 +108,9 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 				c.OnRefreshed(accountID)
 			}
 			return updated, nil
+		}
+		if _, ok := parent.Value(verificationBindingKey{}).(uint64); ok {
+			return provider.Credential{}, fmt.Errorf("验证期间凭证已更换")
 		}
 		// 用户在刷新过程中替换了凭证，使用数据库里的新值，禁止覆盖。
 		latest, err := c.store.GetCredential(refreshCtx, accountID)

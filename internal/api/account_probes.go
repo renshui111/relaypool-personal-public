@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,18 +46,22 @@ func (s *Server) handleAccountChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 界面传入裸模型；带渠道前缀时必须与指定账号一致。
-	if family, model, found := strings.Cut(req.Model, "/"); found && s.registry.Has(family) {
-		if family != item.Provider {
+	if family, _, found := strings.Cut(req.Model, "/"); found && s.registry.Has(strings.ToLower(family)) {
+		if slices.Contains(item.Models, req.Model) {
+			req.Model = item.Provider + "/" + req.Model
+		} else if !strings.EqualFold(family, item.Provider) {
 			writeError(w, 400, "model_provider_mismatch", "模型渠道与所选账号不一致")
 			return
 		}
-		req.Model = model
 	}
 	r = r.WithContext(context.WithValue(r.Context(), pinnedAccountContextKey{}, id))
 	s.serveChat(w, r, req, protocolChatCompletions)
 }
 
 type accountTestResult struct {
+	Capability         string `json:"capability"`
+	Stream             bool   `json:"stream"`
+	Kind               string `json:"kind,omitempty"`
 	ID                 string `json:"id"`
 	Name               string `json:"name"`
 	Model              string `json:"model,omitempty"`
@@ -71,11 +76,26 @@ type accountTestResult struct {
 // 批量检查每号仅发一条短消息；两路并发、逐项返回、断开即取消。
 func (s *Server) handleTestAccounts(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		IDs   []string `json:"ids"`
-		Model string   `json:"model"`
+		Capability string   `json:"capability"`
+		Stream     bool     `json:"stream"`
+		IDs        []string `json:"ids"`
+		Model      string   `json:"model"`
 	}
 	if err := decodeJSONBody(w, r, &input, 32<<10); err != nil {
 		writeError(w, 400, "invalid_request", "测试参数无效")
+		return
+	}
+	switch input.Capability {
+	case "", "chat":
+	case "stream":
+		input.Stream = true
+	case "tools", "responses":
+		if input.Stream || len(input.IDs) != 1 {
+			writeError(w, 400, "invalid_request", "专项验证请指定单个账号并关闭流式验证")
+			return
+		}
+	default:
+		writeError(w, 400, "invalid_request", "未知验证类型")
 		return
 	}
 	if len(input.IDs) > 1000 || len(input.Model) > 256 {
@@ -88,8 +108,19 @@ func (s *Server) handleTestAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.accountTestMu.Unlock()
 	items := s.pool.Items()
+	permissions := keyFromRequest(r).Permissions
+	visible := items[:0]
+	for _, item := range items {
+		if permissions.AllowsAccount(item.ID) {
+			visible = append(visible, item)
+		}
+	}
+	items = visible
 	selected := map[string]bool{}
 	for _, id := range input.IDs {
+		if !permissions.AllowsAccount(id) && !selected[id] {
+			items = append(items, pool.Item{ID: id})
+		}
 		selected[id] = true
 	}
 	if len(selected) > 0 {
@@ -147,7 +178,10 @@ func (s *Server) handleTestAccounts(w http.ResponseWriter, r *http.Request) {
 				if ctx.Err() != nil {
 					return
 				}
-				result := s.testAccount(ctx, item, strings.TrimSpace(input.Model))
+				result := accountTestResult{ID: item.ID, Status: "skipped", Message: "当前密钥未获准测试此账号"}
+				if permissions.AllowsAccount(item.ID) {
+					result = s.verifyAccount(context.WithValue(ctx, probeKindKey{}, input.Capability), item, strings.TrimSpace(input.Model), "manual", input.Stream)
+				}
 				select {
 				case results <- result:
 				case <-ctx.Done():
@@ -194,19 +228,30 @@ func (s *Server) handleTestAccounts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) testAccount(parent context.Context, original pool.Item, model string) accountTestResult {
-	started := time.Now()
-	result := accountTestResult{ID: original.ID, Name: original.Name, Enabled: original.Enabled, Status: "failed"}
+	return s.verifyAccount(parent, original, model, "manual", false)
+}
+
+func (s *Server) probeAccount(parent context.Context, original pool.Item, model string, manual, stream bool) accountTestResult {
+	mode, _ := parent.Value(probeKindKey{}).(string)
+	if mode == "" {
+		mode = "chat"
+	}
+	if stream {
+		mode = "stream"
+	}
+	result := accountTestResult{Capability: mode, Stream: stream, ID: original.ID, Name: original.Name, Enabled: original.Enabled, Status: "failed"}
 	key, hasKey := parent.Value(keyPermissionsContextKey{}).(store.APIKey)
 	if hasKey && !key.Permissions.AllowsAccount(original.ID) {
 		result.Status = "skipped"
 		result.Message = "当前密钥未获准测试此账号"
 		return result
 	}
+	fromCatalog := model == "" || slices.Contains(original.Models, model)
 	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
 	if model == "" {
 		for _, candidate := range original.Models {
-			if strings.TrimSpace(candidate) != "" && (!hasKey || s.keyAllowsModel(key.Permissions, candidate, original.Provider)) {
+			if !provider.MediaOnlyModel(original.Provider, candidate) && strings.TrimSpace(candidate) != "" && (!hasKey || s.keyAllowsModel(key.Permissions, candidate, original.Provider)) {
 				model = strings.TrimSpace(candidate)
 				break
 			}
@@ -217,6 +262,7 @@ func (s *Server) testAccount(parent context.Context, original pool.Item, model s
 		if err == nil {
 			cred, err := (credentialSource{store: s.store, registry: s.registry, OnRefreshed: s.pool.ResetCredentialHealth}).CredentialForContext(ctx, original.ID)
 			if err != nil {
+				result.Kind = pool.KindAuth
 				result.Message = "缺少有效凭证，请更新登录态或 API 密钥"
 				return result
 			}
@@ -224,7 +270,7 @@ func (s *Server) testAccount(parent context.Context, original pool.Item, model s
 				catalog, err := adapter.FetchCatalog(ctx, cred)
 				if err == nil {
 					for _, m := range catalog {
-						if m.NativeModel != "" && (!hasKey || s.keyAllowsModel(key.Permissions, m.NativeModel, original.Provider)) {
+						if !provider.MediaOnlyModel(original.Provider, m.NativeModel) && m.NativeModel != "" && (!hasKey || s.keyAllowsModel(key.Permissions, m.NativeModel, original.Provider)) {
 							model = m.NativeModel
 							break
 						}
@@ -233,7 +279,7 @@ func (s *Server) testAccount(parent context.Context, original pool.Item, model s
 			}
 		}
 	}
-	if family, native, found := strings.Cut(model, "/"); found && s.registry.Has(family) {
+	if family, native, found := strings.Cut(model, "/"); !fromCatalog && found && s.registry.Has(family) {
 		if family != original.Provider {
 			result.Status = "skipped"
 			result.Message = "指定模型的渠道与本账号不一致"
@@ -252,24 +298,56 @@ func (s *Server) testAccount(parent context.Context, original pool.Item, model s
 		return result
 	}
 	result.Model = model
-	text, _ := json.Marshal("请只回复 OK")
+	if provider.MediaOnlyModel(original.Provider, model) {
+		result.Status = "skipped"
+		result.Message = "媒体模型请在图片或视频接口单独测试，避免自动产生媒体费用"
+		return result
+	}
+	prompt := "请只回复 OK"
+	if original.Provider == "typesafe" {
+		prompt = `{"state":"OK","questions":{"check":{"type":"noul","instructions":"Is the text OK?"}}}`
+	}
+	text, _ := json.Marshal(prompt)
 	maxTokens := 128
 	chat := &provider.ChatRequest{Model: model, Messages: []provider.Message{{Role: "user", Content: text}}, StrictTokenLimit: true}
-	body := map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": "请只回复 OK"}}, "stream": false}
+	body := map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": prompt}}, "stream": stream}
 	// 两个订阅协议不接受输出上限；短消息检查省去该参数，普通聊天仍严格校验。
-	if original.Provider != "codex" && original.Provider != "trae-intl" {
+	if original.Provider != "codex" && original.Provider != "trae-intl" && original.Provider != "typesafe" {
 		chat.MaxTokens = &maxTokens
 		body["max_tokens"] = maxTokens
 		result.OutputLimitApplied = true
 	}
+	if mode == "tools" {
+		chat.Tools = json.RawMessage(`[{"type":"function","function":{"name":"verify_echo","description":"Return the verification value","parameters":{"type":"object","properties":{"value":{"type":"string","enum":["OK"]}},"required":["value"],"additionalProperties":false}}}]`)
+		chat.ToolChoice = json.RawMessage(`"required"`)
+		body["tools"] = chat.Tools
+		body["tool_choice"] = chat.ToolChoice
+		chat.Messages[0].Content = json.RawMessage(`"Call verify_echo with value OK"`)
+		body["messages"] = chat.Messages
+	}
+	if mode == "responses" {
+		chat.NativeInput = text
+		body["input"] = prompt
+		delete(body, "messages")
+	}
 	chat.Raw, _ = json.Marshal(body)
-	response, err := s.executor.ChatNonStream(ctx, executor.Request{Chat: chat, OnlyAccount: original.ID, RecoveryProbe: true})
-	result.LatencyMS = time.Since(started).Milliseconds()
+	request := executor.Request{Chat: chat, OnlyAccount: original.ID, RecoveryProbe: manual, CapabilityProbe: mode == "tools" || mode == "responses", RequireText: mode != "tools", ExpectedAccount: &original}
+	var response *executor.Result
+	var err error
+	if stream {
+		response, err = s.executor.ChatStream(ctx, request)
+	} else {
+		response, err = s.executor.ChatNonStream(ctx, request)
+	}
 	if err != nil {
 		// 只展示分类，不把上游任意错误正文、认证请求头或凭证回传浏览器。
 		var failure *executor.FailureError
 		if errors.As(err, &failure) {
+			result.Kind = failure.Kind
 			result.Message = testFailureMessage(failure.Kind)
+			if failure.Code == "mock_bridge" {
+				result.Message = "muse2api 正在使用模拟驱动，未验证客户端登录或额度。"
+			}
 			if failure.Code == "pool_saturated" {
 				result.Message = "账号并发名额暂不可用，请等待正在进行的请求结束后重试"
 			}
@@ -277,17 +355,48 @@ func (s *Server) testAccount(parent context.Context, original pool.Item, model s
 			result.Message = "上游请求失败，请检查网络和账号配置"
 		}
 		if ctx.Err() != nil {
+			result.Kind = "timeout"
 			result.Message = "测试已取消或超过 60 秒，账号状态未因取消而降级"
 		}
 		return result
 	}
-	if response == nil || response.Chat == nil {
+	if response == nil || (stream && response.Stream == nil) || (!stream && response.Chat == nil) {
 		result.Message = "上游没有返回有效消息"
 		return result
 	}
+	if mode == "tools" && !validProbeCall(response.Chat) {
+		result.Kind = "tool_unconfirmed"
+		result.Message = "未返回符合约定的函数调用，未确认工具能力"
+		return result
+	}
+	if stream {
+		defer response.Stream.Close()
+		// Same parser and end-of-stream checks as the public chat path, with no output sink.
+		state := &streamState{Started: time.Now(), Model: model}
+		if err := s.pipeStream(ctx, nil, nil, response.Stream, nil, state, nil); err != nil || state.InvalidOutput || !state.HasText || ctx.Err() != nil {
+			result.Kind = "invalid_stream"
+			result.Message = "流式回复为空、被拦截或未正常结束"
+			if ctx.Err() != nil {
+				result.Kind = "timeout"
+				result.Message = "流式验证取消或超时"
+			}
+			return result
+		}
+		s.pool.MarkAttemptOK(response.AttemptItem, model)
+	}
 	result.Status = "success"
 	result.Message = "账号已返回文本消息"
-	if !result.OutputLimitApplied {
+	if mode == "tools" {
+		result.Message = "函数名与参数校验通过，未执行工具"
+		return result
+	}
+	if mode == "responses" {
+		result.Message = "Responses 输入转换与文本回复已通过"
+		return result
+	}
+	if original.Provider == "typesafe" {
+		result.Message = "已返回有效的结构化评估答案"
+	} else if !result.OutputLimitApplied {
 		result.Message += "；此渠道不支持输出上限，测试仅受 60 秒超时限制"
 	}
 	if current, ok := s.pool.ByID(original.ID); ok {
@@ -317,4 +426,20 @@ func testFailureMessage(kind string) string {
 	default:
 		return "上游不可用或没有返回文本，请检查网络与渠道配置"
 	}
+}
+
+func validProbeCall(chat *provider.ChatResult) bool {
+	var calls []struct {
+		Type     string
+		Function struct {
+			Name      string
+			Arguments string
+		}
+	}
+	if chat == nil || chat.FinishReason != "tool_calls" || json.Unmarshal(chat.Message.ToolCalls, &calls) != nil || len(calls) != 1 {
+		return false
+	}
+	var args map[string]any
+	f := calls[0].Function
+	return calls[0].Type == "function" && f.Name == "verify_echo" && json.Unmarshal([]byte(f.Arguments), &args) == nil && len(args) == 1 && args["value"] == "OK"
 }

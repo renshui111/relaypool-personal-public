@@ -386,6 +386,7 @@ func (c *Client) ChatStream(ctx context.Context, cred provider.Credential, req *
 	c.applyIdentityProfile(httpReq.Header, decoded)
 
 	resp, err := c.streamer.Do(httpReq)
+	provider.ObserveLimits(httpReq.Context(), resp)
 	if err != nil {
 		return nil, newFailure(0, providerFamily, "", "chat request failed", err)
 	}

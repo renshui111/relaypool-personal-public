@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -66,6 +67,12 @@ func (r *sseFrameReader) Next() (*sseFrame, error) {
 		line := strings.TrimSuffix(r.scanner.Text(), "\r")
 		if line == "" {
 			continue
+		}
+		if name, ok := strings.CutPrefix(line, "event:"); ok {
+			switch strings.TrimSpace(name) {
+			case "error", "response.failed":
+				return nil, errors.New("upstream stream error event")
+			}
 		}
 		if !strings.HasPrefix(line, "data:") {
 			// Comments and unknown fields are not part of the payload.

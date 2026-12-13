@@ -63,6 +63,13 @@ func TestDecodeCredentialCamelCaseFlatForm(t *testing.T) {
 }
 
 func TestDecodeCredentialRejectsEmptyAndTokenless(t *testing.T) {
+	if _, err := DecodeCredential([]byte(`{"account":{"uid":"u"},"auth":{}}`)); err == nil {
+		t.Error("nested UID is not an access token")
+	}
+	c, err := DecodeCredential([]byte(`{"account":{"uid":"u"},"auth":{"access_token":"sample","refresh_token":"refresh","expires_at":123}}`))
+	if err != nil || c.AccessToken != "sample" || c.RefreshToken != "refresh" || c.ExpiresAt != 123 || c.UID != "u" {
+		t.Fatal("nested snake_case export", err)
+	}
 	if _, err := DecodeCredential(nil); err == nil {
 		t.Errorf("empty payload should be rejected")
 	}

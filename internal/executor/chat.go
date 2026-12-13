@@ -26,7 +26,7 @@ func (e *Executor) ChatNonStream(ctx context.Context, req Request) (*Result, err
 			}
 			return nil, e.classify(item, req, err), err
 		}
-		if chat == nil || (req.RecoveryProbe && strings.TrimSpace(chat.Message.ContentText()) == "") {
+		if chat == nil || (((req.RecoveryProbe && !req.CapabilityProbe) || req.RequireText) && (!provider.ValidCompletion(chat.FinishReason) || strings.TrimSpace(chat.Message.ContentText()) == "")) {
 			err := errors.New("上游没有返回文本，无法确认账号可用")
 			if req.OnUpstreamFailure != nil {
 				req.OnUpstreamFailure(err)

@@ -1,10 +1,87 @@
 [
   {
+    "Module": "github.com/aws/aws-sdk-go-v2",
+    "Version": "v1.41.5",
+    "Sum": "h1:dj5kopbwUsVUVFgO4Fi5BIT3t4WyqIDjGKCangnV/yY=",
+    "Files": [
+      ".github/workflows/license-check.yml sha256:f19d6aac3a063b4ea43196472248ff68e277b7c2a9e0a193799134677d496cda",
+      "LICENSE.txt sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "NOTICE.txt sha256:a6e830174d62dafad3a718384772ea1f4c0e27989f050932dc442a5e3ddad080",
+      "internal/sync/singleflight/LICENSE sha256:f5122de47ce62d57dcd3e57cdf778ceacc3a847645de3332fea58903def93ecb"
+    ]
+  },
+  {
+    "Module": "github.com/aws/smithy-go",
+    "Version": "v1.24.2",
+    "Sum": "h1:FzA3bu/nt/vDvmnkg+R8Xl46gmzEDam6mZ1hzmwXFng=",
+    "Files": [
+      "LICENSE sha256:09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b",
+      "NOTICE sha256:d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287",
+      "internal/sync/singleflight/LICENSE sha256:f5122de47ce62d57dcd3e57cdf778ceacc3a847645de3332fea58903def93ecb"
+    ]
+  },
+  {
+    "Module": "github.com/chromedp/cdproto",
+    "Version": "v0.0.0-20250724212937-08a3db8b4327",
+    "Sum": "h1:UQ4AU+BGti3Sy/aLU8KVseYKNALcX9UXY6DfpwQ6J8E=",
+    "Files": [
+      "LICENSE sha256:a0420372ef7d3cf6d111994ee3ed30e606d5043ee9be12b270f6441b60e19bab"
+    ]
+  },
+  {
+    "Module": "github.com/chromedp/chromedp",
+    "Version": "v0.14.2",
+    "Sum": "h1:r3b/WtwM50RsBZHMUm9fsNhhzRStTHrKdr2zmwbZSzM=",
+    "Files": [
+      "LICENSE sha256:a0420372ef7d3cf6d111994ee3ed30e606d5043ee9be12b270f6441b60e19bab"
+    ]
+  },
+  {
+    "Module": "github.com/chromedp/sysutil",
+    "Version": "v1.1.0",
+    "Sum": "h1:PUFNv5EcprjqXZD9nJb9b/c9ibAbxiYo4exNWZyipwM=",
+    "Files": [
+      "LICENSE sha256:7c3f40700432f459a90770b4108f8526a6a62380c2a2720d8cf279ea8751662a"
+    ]
+  },
+  {
     "Module": "github.com/dustin/go-humanize",
     "Version": "v1.0.1",
     "Sum": "h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=",
     "Files": [
       "LICENSE sha256:a973b4498c13eb74baa2a8e5c351426a6826f2fcdd909916dbe53ee2e755fd71"
+    ]
+  },
+  {
+    "Module": "github.com/go-json-experiment/json",
+    "Version": "v0.0.0-20250725192818-e39067aee2d2",
+    "Sum": "h1:iizUGZ9pEquQS5jTGkh4AqeeHCMbfbjeb0zMt0aEFzs=",
+    "Files": [
+      "LICENSE sha256:14a34c4db2d21bf9cf80d028b802cd22fed9bf597a6c2db7ce30ee6ffd04967a"
+    ]
+  },
+  {
+    "Module": "github.com/gobwas/httphead",
+    "Version": "v0.1.0",
+    "Sum": "h1:exrUm0f4YX0L7EBwZHuCF4GDp8aJfVeBrlLQrs6NqWU=",
+    "Files": [
+      "LICENSE sha256:7d168561ad5212bf5b3023d55cba37c9594eb011ba74445d99f82055be662589"
+    ]
+  },
+  {
+    "Module": "github.com/gobwas/pool",
+    "Version": "v0.2.1",
+    "Sum": "h1:xfeeEhW7pwmX8nuLVlqbzVc7udMDrwetjEv+TZIz1og=",
+    "Files": [
+      "LICENSE sha256:bcc745631c0144db2c601650c55d108172c80d601cf2346c71594a0bc32f6f1c"
+    ]
+  },
+  {
+    "Module": "github.com/gobwas/ws",
+    "Version": "v1.4.0",
+    "Sum": "h1:CTaoG1tojrh4ucGPcoJFiAQUAsEWekEWvLy7GsVNqGs=",
+    "Files": [
+      "LICENSE sha256:db823214b3ef18274418accda3812faac38a1545b8bd589aeb613a849b949c7a"
     ]
   },
   {
@@ -37,6 +114,15 @@
     "Sum": "h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=",
     "Files": [
       "LICENSE sha256:dd26a7abddd02e2d0aba97805b31f248ef7835d9e10da289b22e3b8ab78b324d"
+    ]
+  },
+  {
+    "Module": "go-runtime",
+    "Version": "go version go1.26.9 linux/amd64",
+    "Sum": "",
+    "Files": [
+      "LICENSE sha256:911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS sha256:96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
     ]
   },
   {
@@ -87,15 +173,6 @@
       "LICENSE-3RD-PARTY.md sha256:b4366b9c27a9364633e015011a231913ed19bf1228f335bf617e50a6f7b168a6",
       "LICENSE-SQLITE sha256:8438c9c89b849131ead81d5435cb97fcf052df5b0b286dda8a2d4c29e6cb3fd0",
       "LICENSE-SQLITE_VEC sha256:6ce72bbe12d975bd5286e5ab0a064c069693300c47bccbc57bec18485f1621ea"
-    ]
-  },
-  {
-    "Module": "go-runtime",
-    "Version": "go version go1.26.9 linux/amd64",
-    "Sum": "",
-    "Files": [
-      "LICENSE sha256:911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
-      "PATENTS sha256:96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
     ]
   }
 ]

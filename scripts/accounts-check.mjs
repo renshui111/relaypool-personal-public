@@ -45,4 +45,15 @@ check(()=>{
   assert.equal(a.identityLabel(trafficRows[0]),'al***@example.com · codebuddy.cn');
   assert.equal(a.summary(trafficRows).traffic24hRequests,22);
 });
+check(()=>{
+ const form={provider:'qwen',region:'cn',api_key:' sample ',api_models:'foo，foo, bar',auth_type:'api_key',api_base_url:'https://{workspace_id}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',workspace_id:'ws-test'};
+ const p={endpoints:[{url:form.api_base_url,region:'cn'}]};
+ const value=JSON.parse(a.buildCredential(form,p));
+ assert.deepEqual(value.models,['foo','bar']);
+ assert.equal(value.api_key,'sample');
+ assert.equal(value.base_url,'https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+ for(const changes of [{region:'global'},{api_key:'Bearer test'},{workspace_id:''},{api_base_url:'https://example.com/v1/chat/completions'},{api_models:''}])assert.throws(()=>a.buildCredential({...form,...changes},{...p,models_required:true}));
+ const oauth={provider:'qoder',auth_type:'oauth',region:'global',credential:'{"personal_token":"sample"}',api_models:'auto'};
+ assert.deepEqual(JSON.parse(a.buildCredential(oauth,{})),{personal_token:'sample',region:'global',models:['auto']});
+});
 console.log(JSON.stringify({passed:true,checks}));

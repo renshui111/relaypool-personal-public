@@ -58,12 +58,13 @@ func (a StoreAccounts) SchedulableAccounts() []AccountRef {
 	out := make([]AccountRef, 0, len(accounts))
 	for _, account := range accounts {
 		ref := AccountRef{
-			ID:          account.ID,
-			Name:        account.Name,
-			Provider:    account.Provider,
-			Region:      account.Region,
-			Enabled:     account.Enabled,
-			AutoCheckin: account.AutoCheckin,
+			ID:                  account.ID,
+			Name:                account.Name,
+			Provider:            account.Provider,
+			Region:              account.Region,
+			Enabled:             account.Enabled,
+			AutoCheckin:         account.AutoCheckin,
+			CredentialExpiresAt: account.CredentialExpiresAt,
 		}
 		if volatile, ok := state[account.ID]; ok {
 			// The pool is the live source for enablement: an operator who

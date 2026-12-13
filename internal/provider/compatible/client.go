@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/relaypool/relaypool/internal/provider"
+	"github.com/relaypool/relaypool/internal/provider/native"
 	"github.com/relaypool/relaypool/internal/provider/workbuddy"
 )
 
@@ -26,7 +27,9 @@ type Config struct {
 	RedactError  func(string, provider.Credential) string
 }
 type Client struct {
+	oauth                  *native.Client
 	family, defaultBaseURL string
+	routes                 *protocolRoutes
 	profile                Profile
 	http                   *http.Client
 	timeout, idle          time.Duration
@@ -45,19 +48,33 @@ func NewFor(family, defaultBaseURL string, cfg Config) *Client {
 	if proxy, err := url.Parse(cfg.ProxyURL); err == nil && cfg.ProxyURL != "" {
 		transport.Proxy = http.ProxyURL(proxy)
 	}
-	return &Client{family: family, defaultBaseURL: defaultBaseURL, profile: profileFor(family), http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, timeout: cfg.Timeout, idle: cfg.IdleTimeout, authenticate: cfg.Authenticate, redactError: cfg.RedactError}
+	var oauth *native.Client
+	if family == "grok" || family == "antigravity" {
+		oauth = native.NewSubscription(family, native.Config{ProxyURL: cfg.ProxyURL, Timeout: cfg.Timeout, HeaderTimeout: cfg.HeaderTimeout, IdleTimeout: cfg.IdleTimeout})
+	}
+	return &Client{oauth: oauth, family: family, routes: newProtocolRoutes(family, cfg), defaultBaseURL: defaultBaseURL, profile: profileFor(family), http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, timeout: cfg.Timeout, idle: cfg.IdleTimeout, authenticate: cfg.Authenticate, redactError: cfg.RedactError}
 }
 func (c *Client) Family() string    { return c.family }
 func (*Client) Kind() provider.Kind { return provider.KindInProcess }
 
 // 地址与模型列表由账号配置提供；密钥仅在发给该地址时使用，不跟随重定向。
 func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
+	if c.oauth != nil {
+		var v struct {
+			Mode   string
+			Access string `json:"access_token"`
+		}
+		if json.Unmarshal(raw, &v) == nil && (v.Access != "" || v.Mode == c.family) {
+			return c.oauth.DecodeCredential(raw)
+		}
+	}
 	var input struct {
-		APIKey       string   `json:"api_key"`
-		BaseURL      string   `json:"base_url"`
-		Models       []string `json:"models"`
-		Organization string   `json:"organization"`
-		Project      string   `json:"project"`
+		APIKey        string   `json:"api_key"`
+		BridgeAccount string   `json:"bridge_account_id"`
+		BaseURL       string   `json:"base_url"`
+		Models        []string `json:"models"`
+		Organization  string   `json:"organization"`
+		Project       string   `json:"project"`
 	}
 	if json.Unmarshal(raw, &input) != nil {
 		return provider.Credential{}, fmt.Errorf("API 凭证必须是合法 JSON")
@@ -75,6 +92,9 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 	if strings.ContainsAny(endpoint.String(), "{}") {
 		return provider.Credential{}, fmt.Errorf("请将 API 地址中的业务空间占位符替换为实际 ID")
 	}
+	if c.family == "antigravity" && !strings.HasSuffix(strings.TrimRight(endpoint.Path, "/"), "/antigravity") {
+		return provider.Credential{}, fmt.Errorf("请填写以 /antigravity 结尾的 Sub2API 网关地址")
+	}
 	if len(input.Models) > 2048 {
 		return provider.Credential{}, fmt.Errorf("模型名称数量超出上限")
 	}
@@ -86,21 +106,42 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 			return provider.Credential{}, fmt.Errorf("模型名称不能为空")
 		}
 	}
+	input.BridgeAccount = strings.TrimSpace(input.BridgeAccount)
+	if input.BridgeAccount != "" && (c.family != "muse-app" || !bridgeID.MatchString(input.BridgeAccount)) {
+		return provider.Credential{}, fmt.Errorf("Muse App 桥接账号 ID 仅支持字母、数字、下划线和短横线")
+	}
+	input.APIKey = strings.TrimSpace(input.APIKey)
+	for i := range input.Models {
+		input.Models[i] = strings.TrimSpace(input.Models[i])
+		if c.family == "antigravity" && protocolFor(c.family, input.Models[i]) == "" {
+			return provider.Credential{}, fmt.Errorf("请填写 claude- 或 gemini- 型号")
+		}
+		if len(input.Models[i]) > 256 || strings.ContainsAny(input.Models[i], "\r\n\x00") {
+			return provider.Credential{}, fmt.Errorf("模型名称须为不超过 256 字节的单行文本")
+		}
+	}
 	models, _ := json.Marshal(input.Models)
-	return provider.Credential{Provider: c.family, Raw: append([]byte{}, raw...), Fields: map[string]string{"api_key": input.APIKey, "base_url": strings.TrimRight(endpoint.String(), "/"), "models": string(models), "organization": input.Organization, "project": input.Project}}, nil
+	return provider.Credential{Provider: c.family, Raw: append([]byte{}, raw...), Fields: map[string]string{"api_key": input.APIKey, "base_url": strings.TrimRight(endpoint.String(), "/"), "models": string(models), "bridge_account_id": input.BridgeAccount, "organization": input.Organization, "project": input.Project}}, nil
 }
 
 func (c *Client) request(ctx context.Context, cred provider.Credential, method, path string, body []byte, stream bool) (*http.Response, error) {
+	return c.requestWithMime(ctx, cred, method, path, body, stream, "application/json")
+}
+func (c *Client) requestWithMime(ctx context.Context, cred provider.Credential, method, path string, body []byte, stream bool, mime string) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, method, cred.Field("base_url")+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("构造 API 请求失败")
 	}
-	if header := c.profile.KeyHeader; header != "" {
+	if c.oauth != nil && cred.Field("access_token") != "" {
+		request.Header.Set("Authorization", "Bearer "+cred.Field("access_token"))
+	} else if c.family == "glm" && method == "GET" && path == "/api/monitor/usage/quota/limit" {
+		request.Header.Set("Authorization", cred.Field("api_key"))
+	} else if header := c.profile.KeyHeader; header != "" {
 		request.Header.Set(header, cred.Field("api_key"))
 	} else {
 		request.Header.Set("Authorization", "Bearer "+cred.Field("api_key"))
 	}
-	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", mime)
 	if c.authenticate != nil {
 		if err := c.authenticate(request, cred, body); err != nil {
 			return nil, err
@@ -117,6 +158,7 @@ func (c *Client) request(ctx context.Context, cred provider.Credential, method, 
 		client.Timeout = c.timeout
 	}
 	response, err := client.Do(request)
+	provider.ObserveLimits(ctx, response)
 	if err != nil {
 		return nil, &provider.Failure{Status: 502, Message: "API 上游连接失败", Err: ctx.Err()}
 	}
@@ -125,6 +167,9 @@ func (c *Client) request(ctx context.Context, cred provider.Credential, method, 
 		raw, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		// 上游可能回显请求，清除当前密钥后才能进入错误日志。
 		clean := string(raw)
+		if cred.Field("access_token") != "" {
+			clean = ""
+		}
 		if key := cred.Field("api_key"); key != "" {
 			clean = strings.ReplaceAll(clean, key, "[已隐藏]")
 		}
@@ -146,31 +191,30 @@ func (c *Client) FetchCatalog(ctx context.Context, cred provider.Credential) ([]
 	var configured []string
 	_ = json.Unmarshal([]byte(cred.Field("models")), &configured)
 	if len(configured) == 0 {
+		if c.family == "antigravity" && cred.Field("mode") == "antigravity" {
+			models, _, err := c.googleModels(ctx, cred)
+			return models, err
+		}
 		if c.family == "qwen" && strings.HasSuffix(cred.Field("base_url"), "/compatible-mode/v1") {
 			return c.fetchQwenCatalog(ctx, cred)
 		}
-		response, err := c.request(ctx, cred, "GET", "/models", nil, false)
+		path := "/models"
+		switch c.family {
+		case "siliconflow":
+			path += "?type=text&sub_type=chat"
+		case "openrouter":
+			path += "?output_modalities=text"
+		}
+		response, err := c.request(ctx, cred, "GET", path, nil, false)
 		if err != nil {
 			return nil, err
 		}
 		defer response.Body.Close()
-		var listing struct {
-			Data []struct {
-				ID string `json:"id"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&listing); err != nil {
-			return nil, fmt.Errorf("API 模型目录格式无效")
-		}
-		for _, model := range listing.Data {
-			if model.ID != "" {
-				configured = append(configured, model.ID)
-			}
-		}
+		return decodeCatalog(response.Body, c.family)
 	}
 	out := make([]provider.ModelInfo, 0, len(configured))
 	for _, model := range configured {
-		out = append(out, provider.ModelInfo{NativeModel: model, PublicModel: model, DisplayName: model, Tools: true})
+		out = append(out, provider.ModelInfo{NativeModel: model, PublicModel: model, DisplayName: model})
 	}
 	return out, nil
 }
@@ -249,6 +293,11 @@ func chatBodyFor(req *provider.ChatRequest, stream bool, family string) ([]byte,
 		body["top_p"] = *req.TopP
 	}
 	if req.MaxTokens != nil {
+		// These two APIs use max_tokens even for a Chat Completions
+		// client that supplies max_completion_tokens (LiteLLM providers.json).
+		if family == "mimo" || family == "chutes" {
+			delete(body, "max_completion_tokens")
+		}
 		if _, exists := body["max_completion_tokens"]; !exists {
 			body["max_tokens"] = *req.MaxTokens
 		}
@@ -320,6 +369,22 @@ func normalizeToolChoice(raw json.RawMessage) json.RawMessage {
 }
 
 func (c *Client) ChatNonStream(ctx context.Context, cred provider.Credential, req *provider.ChatRequest) (*provider.ChatResult, error) {
+	if err := c.checkMuseDriver(ctx, cred); err != nil {
+		return nil, err
+	}
+	if (c.family == "muse" || c.family == "muse-code" || c.family == "muse-app" || (c.family == "command-code" && strings.HasPrefix(strings.ToLower(req.Model), "gpt-"))) && len(req.NativeInput) > 0 {
+		return c.routes.openai.ChatNonStream(ctx, cred, req)
+	}
+	if c.family == "typesafe" {
+		return c.evaluate(ctx, cred, req)
+	}
+	client, cred, err := c.route(cred, req.Model)
+	if err != nil {
+		return nil, err
+	}
+	if client != nil {
+		return client.ChatNonStream(ctx, cred, req)
+	}
 	body, err := chatBodyFor(req, false, c.family)
 	if err != nil {
 		return nil, err
@@ -330,15 +395,18 @@ func (c *Client) ChatNonStream(ctx context.Context, cred provider.Credential, re
 	}
 	defer response.Body.Close()
 	var result struct {
+		Error   any    `json:"error"`
 		ID      string `json:"id"`
 		Model   string `json:"model"`
 		Created int64  `json:"created"`
 		Choices []struct {
 			Message struct {
+				Refusal          string          `json:"refusal"`
 				Role             string          `json:"role"`
 				Content          json.RawMessage `json:"content"`
 				ToolCalls        json.RawMessage `json:"tool_calls"`
 				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
 			} `json:"message"`
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
@@ -350,10 +418,14 @@ func (c *Client) ChatNonStream(ctx context.Context, cred provider.Credential, re
 			Hit        any            `json:"prompt_cache_hit_tokens"`
 		} `json:"usage"`
 	}
-	if json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&result) != nil || len(result.Choices) == 0 {
+	if json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&result) != nil || result.Error != nil || len(result.Choices) == 0 {
 		return nil, &provider.Failure{Status: 502, Message: "API 上游返回了无效的完成响应"}
 	}
 	choice := result.Choices[0]
+	if strings.TrimSpace(choice.Message.Refusal) != "" {
+		choice.FinishReason = "content_filter"
+	}
+	choice.Message.Content, choice.Message.ReasoningContent = c.responseFields(choice.Message.Content, choice.Message.Reasoning, choice.Message.ReasoningContent)
 	usage := provider.Usage{CompletionTokens: result.Usage.Completion, TotalTokens: result.Usage.Total}
 	if result.Usage.Prompt != nil {
 		usage.PromptTokens = *result.Usage.Prompt
@@ -363,6 +435,22 @@ func (c *Client) ChatNonStream(ctx context.Context, cred provider.Credential, re
 }
 
 func (c *Client) ChatStream(ctx context.Context, cred provider.Credential, req *provider.ChatRequest) (*provider.Stream, error) {
+	if err := c.checkMuseDriver(ctx, cred); err != nil {
+		return nil, err
+	}
+	if (c.family == "muse" || c.family == "muse-code" || c.family == "muse-app" || (c.family == "command-code" && strings.HasPrefix(strings.ToLower(req.Model), "gpt-"))) && len(req.NativeInput) > 0 {
+		return c.routes.openai.ChatStream(ctx, cred, req)
+	}
+	if c.family == "typesafe" {
+		return c.evaluationStream(ctx, cred, req)
+	}
+	client, cred, err := c.route(cred, req.Model)
+	if err != nil {
+		return nil, err
+	}
+	if client != nil {
+		return client.ChatStream(ctx, cred, req)
+	}
 	body, err := chatBodyFor(req, true, c.family)
 	if err != nil {
 		return nil, err
@@ -375,11 +463,14 @@ func (c *Client) ChatStream(ctx context.Context, cred provider.Credential, req *
 		response.Body.Close()
 		return nil, &provider.Failure{Status: 502, Message: "API 上游未返回 SSE 流"}
 	}
-	return &provider.Stream{Body: workbuddy.WithIdleTimeout(response.Body, c.idle), ContentType: "text/event-stream", Model: req.Model}, nil
+	return &provider.Stream{Body: workbuddy.WithIdleTimeout(response.Body, c.idle), ContentType: "text/event-stream", Model: req.Model, NormalizeChunk: c.normalizeChunk}, nil
 }
 func (*Client) Checkin(context.Context, provider.Credential) (provider.CheckinResult, error) {
 	return provider.CheckinResult{}, provider.ErrUnsupported
 }
-func (*Client) Refresh(context.Context, provider.Credential) (provider.Credential, error) {
+func (c *Client) Refresh(ctx context.Context, cred provider.Credential) (provider.Credential, error) {
+	if c.oauth != nil && cred.Field("access_token") != "" {
+		return c.oauth.Refresh(ctx, cred)
+	}
 	return provider.Credential{}, provider.ErrUnsupported
 }

@@ -1148,10 +1148,10 @@
             </button>
 
             <button type="button" class="acc-hud-card is-ready" :class="{'is-active':accounts.stateFilter==='ready'}" @click="accounts.toggleStateCard('ready')">
-              <div class="acc-hud-top"><span>在线就绪</span><span class="acc-hud-tag">ONLINE READY</span></div>
+              <div class="acc-hud-top"><span>已验证</span><span class="acc-hud-tag">VERIFIED</span></div>
               <div class="acc-hud-val">{{ accounts.summary.ready }}<small>/ {{ accounts.summary.total }}</small></div>
               <div class="acc-hud-rail"><i :style="{width:(accounts.summary.total ? Math.round(accounts.summary.ready/accounts.summary.total*100) : 0)+'%', background:'var(--ok)'}"></i></div>
-              <div class="acc-hud-foot">可直接被网关调度的健康节点</div>
+              <div class="acc-hud-foot">已有成功回复且当前可调度的账号</div>
             </button>
 
             <button type="button" class="acc-hud-card" :class="{'is-warn':accounts.summary.attention>0, 'is-active':accounts.stateFilter==='attention'}" @click="accounts.toggleStateCard('attention')">
@@ -1187,10 +1187,12 @@
                   <div class="field"><label for="login-provider">登录平台</label><select id="login-provider" v-model="accounts.login.form.provider" @change="accounts.selectLoginProvider()"><option v-for="p in accounts.loginProviders" :key="p.id" :value="p.id">{{ p.name }}</option></select></div>
                   <div class="field"><label for="login-region">账号地区</label><select id="login-region" v-model="accounts.login.form.region"><option v-for="r in accounts.loginRegions" :key="r" :value="r">{{ r==='cn'?'国内':'国际' }}</option></select></div>
                   <div class="field"><label for="login-name">名称（可选）</label><input id="login-name" type="text" v-model="accounts.login.form.name" placeholder="留空自动命名"></div>
-                  <div class="field" v-if="accounts.login.form.provider!=='workbuddy'"><label for="login-models">账号可用型号（可选）</label><input id="login-models" type="text" v-model="accounts.login.form.models" placeholder="填写实际模型 ID，多个用逗号分隔"></div>
-                  <div class="field" v-if="accounts.login.form.provider==='gemini'"><label for="login-client">自己的 Google OAuth 客户端 ID</label><input id="login-client" type="text" v-model="accounts.login.form.client_id" autocomplete="off"></div>
-                  <div class="field" v-if="accounts.login.form.provider==='gemini'"><label for="login-secret">对应客户端密钥（如需）</label><input id="login-secret" type="password" v-model="accounts.login.form.client_secret" autocomplete="off"></div>
-                  <div class="field" v-if="accounts.login.form.provider==='gemini'"><label for="login-project">已开通 Code Assist 的 Google 项目 ID</label><input id="login-project" type="text" v-model="accounts.login.form.project_id"><p class="hint">Google OAuth 的授权回调地址须允许本机端口下的 /auth/callback。</p></div>
+                  <div class="note info" v-if="accounts.login.form.provider==='muse-code'" style="grid-column:1/-1">网关首次登录会下载并校验官方 Muse Code 程序（Windows 约 400 MB）。请在官方页面确认授权，完成后自动查询型号。</div>
+                  <div class="note info" v-if="accounts.login.form.provider==='muse-app'" style="grid-column:1/-1">请在网关主机上打开的独立 Edge 或 Chrome 窗口登录。登录状态保存在网关专用浏览器目录。仅在可信设备上使用，并限制账号池的访问权限。</div>
+                  <div class="field" v-if="!['workbuddy','muse-app'].includes(accounts.login.form.provider)"><label for="login-models">{{ accounts.login.form.provider==='gemini' ? '可用型号（建议填写，订阅目录需手填）' : '账号可用型号（可选）' }}</label><input id="login-models" type="text" v-model="accounts.login.form.models" placeholder="填写实际模型 ID，多个用逗号分隔"></div>
+                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accounts.login.form.provider)"><label for="login-client">自己的 OAuth 客户端 ID</label><input id="login-client" type="text" v-model="accounts.login.form.client_id" autocomplete="off"></div>
+                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accounts.login.form.provider)"><label for="login-secret">对应客户端密钥（如需）</label><input id="login-secret" type="password" v-model="accounts.login.form.client_secret" autocomplete="off"></div>
+                  <div class="field" v-if="['gemini','antigravity'].includes(accounts.login.form.provider)"><label for="login-project">已开通 Code Assist 的 Google 项目 ID</label><input id="login-project" type="text" v-model="accounts.login.form.project_id"><p class="hint">Google OAuth 的授权回调地址须允许本机端口下的 /auth/callback。</p></div>
                   <div class="field" v-if="accounts.login.form.provider==='claude'" style="grid-column:1/-1">
                     <p class="hint" id="claude-login-hint">登录本人 Claude 账号并同意授权后，网关自动保存和续期。本机可直接接收回调，也可使用完整授权码回填。</p>
                     <details id="claude-login-config"><summary>自有 OAuth 客户端配置（可选）</summary>
@@ -1204,8 +1206,12 @@
                 </div>
 
                 <div v-else-if="accounts.login.step==='wait'">
-                  <div class="note info">请打开授权链接，登录本人账号并同意授权。登录态由后端加密保存。</div>
-                  <div class="field">
+                  <div class="note info" v-if="accounts.login.mode==='local_browser'">
+                    {{ accounts.login.progress || '正在准备登录，请留意网关主机上的授权窗口。' }}
+                    <a v-if="accounts.login.loginLink" class="btn small primary" :href="accounts.login.loginLink" target="_blank" rel="noopener noreferrer">打开 Meta 授权页 ↗</a>
+                  </div>
+                  <div class="note info" v-else>请打开授权链接，登录本人账号并同意授权。登录态由后端加密保存。</div>
+                  <div class="field" v-if="accounts.login.mode!=='local_browser'">
                     <label>授权链接</label>
                     <div style="display:flex; gap:8px; align-items:center">
                       <input type="text" readonly :value="accounts.login.authUrl" @focus="$event.target.select()" style="flex:1">
@@ -1244,11 +1250,11 @@
               </div>
 
               <!-- Tab B & C: API 直连 / 高级建号与 JSON 导入 -->
-              <div v-if="accounts.createOpen">
+              <div v-if="accounts.createOpen" @input="accounts.clearPreview()">
                 <div class="grid cols-2">
                   <div class="field"><label for="field-5">名称</label><input id="field-5" type="text" v-model="accounts.form.name" placeholder="wb-cn-1"></div>
-                  <div class="field"><label for="field-6">渠道</label><select id="field-6" v-model="accounts.form.provider" @change="accounts.selectProvider()"><option v-for="p in accounts.providers" :value="p.id">{{ p.name }}</option></select></div>
-                  <div class="field"><label for="field-7">区域</label><select id="field-7" v-model="accounts.form.region"><option v-for="region in accounts.providerRegions" :key="region" :value="region">{{ region==='cn' ? '国内' : '国际' }}</option></select></div>
+                  <div class="field"><label for="field-6">渠道</label><select id="field-6" v-model="accounts.form.provider" @change="accounts.selectProvider()"><option v-for="p in accounts.onboardingProviders" :key="p.id" :value="p.id">{{ p.name }}</option></select></div>
+                  <div class="field"><label for="field-7">区域</label><select id="field-7" v-model="accounts.form.region" @change="accounts.selectRegion()"><option v-for="region in accounts.providerRegions" :key="region" :value="region">{{ region==='cn' ? '国内' : '国际' }}</option></select></div>
                   <div class="field"><label for="field-8">权重（同权重时均匀轮询）</label><input id="field-8" type="number" min="1" max="1000000" v-model="accounts.form.weight"></div>
                   <div class="field"><label for="field-9">并发上限（0 继承全局配置）</label><input id="field-9" type="number" min="0" v-model="accounts.form.max_inflight"></div>
                   <div class="field"><label for="field-10">优先级（数值越大越优先）</label><input id="field-10" type="number" v-model="accounts.form.priority"></div>
@@ -1259,39 +1265,59 @@
                     <label class="switch" style="margin-top:6px"><input type="checkbox" v-model="accounts.form.auto_checkin" :disabled="!accounts.selectedCheckin.supported"><span class="track"></span></label>
                   </div>
                 </div>
+                <div class="acc-provider-guide">
+                  <b>{{ accounts.selectedProvider.name }}</b>
+                  <span>{{ accounts.selectedProvider.catalog_mode==='manual' || (accounts.form.provider==='gemini' && !accounts.usesAPIKey) ? '手填型号' : '可查询目录' }}</span>
+                  <span>{{ accounts.selectedProvider.quota_supported ? '支持额度查询' : '按响应头读取限额' }}</span>
+                  <a v-if="accounts.selectedProvider.documentation" :href="accounts.selectedProvider.documentation" target="_blank" rel="noopener noreferrer">官方接入说明 ↗</a>
+                </div>
                 <div class="hint">{{ accounts.selectedProvider.note }}</div>
                 <div class="hint">{{ accounts.selectedCheckin.note }}</div>
                 <div class="hint">{{ accounts.selectedProvider.browser_login ? '支持浏览器授权后自动保存登录态' : 'API 密钥直接填写；订阅登录态需手动导入本人凭证，不支持浏览器自动保存' }}</div>
-                <div class="field" v-if="accounts.selectedProvider.auth_types.length>1"><label for="platform-auth">凭证类型</label><select id="platform-auth" v-model="accounts.form.auth_type"><option value="api_key">官方 API 密钥</option><option value="oauth">本人客户端登录态</option></select></div>
+                <label v-if="accounts.onboardTab==='manual' && ['gemini','claude','ollama-cloud','grok','antigravity'].includes(accounts.form.provider)"><input type="checkbox" v-model="accounts.form.rawJSON" @change="accounts.clearPreview()"> 完整 JSON 导入（Vertex 服务账号需加 location，Bedrock 需 mode、location 与 API Key 或 IAM 密钥对，Ollama 可含 usage_cookie）</label>
+                <div class="field" v-if="!accounts.form.rawJSON && accounts.onboardTab!=='api' && accounts.selectedProvider.auth_types.length>1"><label for="platform-auth">凭证类型</label><select id="platform-auth" v-model="accounts.form.auth_type"><option value="api_key">官方 API 密钥</option><option value="oauth">本人客户端登录态</option></select></div>
                 <div v-if="accounts.usesAPIKey">
                   <div class="field" v-if="accounts.selectedProvider.endpoints && accounts.selectedProvider.endpoints.length"><label for="platform-endpoint">官方地区 / 套餐地址</label><select id="platform-endpoint" v-model="accounts.form.endpoint_url" @change="accounts.selectEndpoint()"><option v-for="e in accounts.selectedProvider.endpoints" :key="e.url" :value="e.url">{{ e.name }}</option></select></div>
                   <div class="field" v-if="accounts.form.api_base_url.includes('{workspace_id}')"><label for="platform-workspace">百炼业务空间 ID</label><input id="platform-workspace" v-model="accounts.form.workspace_id" placeholder="填写所选地区的实际业务空间 ID"></div>
                   <div class="field"><label for="field-13">API 基础地址（包含服务要求的 /v1 等前缀）</label><input id="field-13" v-model="accounts.form.api_base_url" placeholder="https://api.openai.com/v1"></div>
-                  <div class="field"><label for="field-14">API 密钥</label><input id="field-14" type="password" autocomplete="new-password" v-model="accounts.form.api_key"></div>
+                  <div class="field"><label for="field-14">{{ ['muse-code','muse-app'].includes(accounts.form.provider)?'客户端桥接密钥':'API 密钥' }}</label><input id="field-14" type="password" autocomplete="new-password" v-model="accounts.form.api_key"></div>
+                  <div class="field" v-if="accounts.form.provider==='muse-app'"><label for="bridge-account">muse2api 账号 ID（仅查询周额度时填写）</label><input id="bridge-account" v-model="accounts.form.bridgeAccount" autocomplete="off"></div>
                   <div class="field"><label for="field-15">模型名称（{{ accounts.selectedProvider.models_required ? '必填' : '留空自动获取' }}，用空格或逗号分隔）</label><input id="field-15" v-model="accounts.form.api_models" placeholder="填写该账号实际可用的聊天模型 ID"></div>
-                  <div class="hint" v-if="accounts.selectedProvider.documentation"><a :href="accounts.selectedProvider.documentation" target="_blank" rel="noopener noreferrer">查看该平台官方接入说明</a></div>
+                  <div class="field"><label for="api-key-import">从本人 API 凭证 JSON 填入表单（可选）</label><input type="file" id="api-key-import" accept=".json,application/json" @change="accounts.importCredentialFile($event)"></div>
                 </div>
                 <div class="field" v-else>
                   <label for="field-16">本人登录态 JSON（WorkBuddy 可稍后上传）</label>
                   <textarea id="field-16" v-model="accounts.form.credential" rows="5" :placeholder="accounts.credentialExample" autocomplete="off" spellcheck="false"></textarea>
                   <div class="hint">必须是 JSON 文本；非法凭证会拒绝创建，请修正后重试。</div>
-                  <div v-if="accounts.form.provider!=='workbuddy'">
-                    <label for="platform-credential-file">从本人客户端导出的 JSON 文件读取</label><input id="platform-credential-file" type="file" accept=".json,application/json" @change="accounts.importCredentialFile($event)">
-                    <label for="platform-oauth-models">实际可用模型（用空格或逗号分隔）</label><input id="platform-oauth-models" v-model="accounts.form.api_models" placeholder="Codex 和 Code Assist 需要提供实际模型 ID">
+                  <label for="platform-credential-file">从本人客户端导出的 JSON 文件读取</label><input id="platform-credential-file" type="file" accept=".json,application/json" @change="accounts.importCredentialFile($event)">
+                    <div v-if="accounts.form.provider!=='workbuddy'">
+                    <label for="platform-oauth-models">实际可用模型（用空格或逗号分隔）</label><input id="platform-oauth-models" v-model="accounts.form.api_models" placeholder="Code Assist 和云账号请填写实际模型 ID">
                     <div v-if="accounts.form.provider==='trae'">
                       <label for="trae-variant">原登录客户端</label><select id="trae-variant" v-model="accounts.form.trae_variant"><option value="solo">国内 Solo</option><option value="cn">国内 IDE</option></select>
                       <label for="trae-scene">聊天场景</label><select id="trae-scene" v-model="accounts.form.trae_scene"><option value="solo_work_lite">默认聊天场景</option><option value="chat_v3">新版 IDE chat_v3 场景</option></select>
                       <div class="hint">选择与本人客户端一致的产品。型号来自所选场景目录；没有权限的型号由上游拒绝。</div>
                     </div>
-                    <div v-if="accounts.form.provider==='gemini'">
+                    <div v-if="!accounts.form.rawJSON && accounts.form.provider==='gemini'">
                       <label for="gemini-project">Code Assist 项目 ID</label><input id="gemini-project" v-model="accounts.form.project_id" placeholder="填写本人 Google Cloud 项目 ID">
                       <label for="gemini-client-id">OAuth 客户端 ID（自动刷新使用）</label><input id="gemini-client-id" v-model="accounts.form.client_id" autocomplete="off">
                       <label for="gemini-client-secret">对应 OAuth 客户端密钥（自动刷新使用）</label><input id="gemini-client-secret" type="password" v-model="accounts.form.client_secret" autocomplete="new-password">
                     </div>
                   </div>
                 </div>
-                <div style="display:flex; gap:8px; margin-top:10px">
-                  <button class="btn primary" :disabled="accounts.creating" @click="accounts.create()">{{ accounts.creating ? '创建中…' : '创建账号' }}</button>
+                <div class="acc-preview" aria-live="polite">
+                  <p class="hint">{{ accounts.usesAPIKey && !accounts.selectedProvider.models_required ? '点击检查会携带密钥读取上方地址的模型目录。请先确认地址，不发聊天请求。' : '仅在网关检查字段和地区，不向厂商发送凭证。' }}</p>
+                  <p v-if="accounts.preview" :class="{'acc-preview-error': ['error','expired'].includes(accounts.preview.state)}">{{ accounts.preview.message }} <span v-if="accounts.preview.expires_at">到期时间 {{ $fmt.time(accounts.preview.expires_at) }}</span></p>
+                  <details v-if="accounts.preview?.details?.length">
+                    <summary>选择型号并查看上游能力</summary>
+                    <p class="hint">点选型号即可填入表单，再点一次移除。留空时由网关自动读取目录。</p>
+                    <div class="acc-preview-models">
+                      <div v-for="m in accounts.preview.details" :key="m.id"><button type="button" class="btn small" :aria-pressed="accounts.modelSelected(m.id)" @click="accounts.togglePreviewModel(m.id)">{{ accounts.modelSelected(m.id) ? '移除' : '选用' }}</button><code>{{ m.id }}</code><small>{{ m.name || '' }} {{ m.context_window ? '上下文 '+m.context_window : '' }} {{ m.max_output ? '输出 '+m.max_output : '' }} {{ m.tools?'工具':'' }} {{ m.images?'图片':'' }} {{ m.reasoning?'推理':'' }}</small></div>
+                    </div>
+                  </details>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px">
+                  <button type="button" id="account-preview" class="btn" :disabled="accounts.previewBusy || accounts.creating" @click="accounts.previewAccount()">{{ accounts.previewBusy ? '检查中…' : (accounts.usesAPIKey && !accounts.selectedProvider.models_required ? '检查并读取目录' : '检查凭证格式') }}</button>
+                  <button class="btn primary" :disabled="accounts.creating || accounts.previewBusy" @click="accounts.create()">{{ accounts.creating ? '创建中…' : '创建账号' }}</button>
                   <button class="btn" @click="accounts.resetForm()">取消</button>
                 </div>
               </div>
@@ -1345,7 +1371,7 @@
               <input id="accounts-search" type="search" v-model="accounts.query" maxlength="256" placeholder="搜索账号名、ID、渠道或模型…" aria-label="搜索账号">
               <select id="accounts-provider-filter" v-model="accounts.providerFilter" aria-label="筛选渠道"><option value="">全部渠道</option><option v-for="p in accounts.availableProviders" :value="p.id">{{ p.name }}</option></select>
               <select id="accounts-region-filter" v-model="accounts.regionFilter" aria-label="筛选地区"><option value="">全部地区</option><option value="cn">国内</option><option value="global">国际</option></select>
-              <select id="accounts-state-filter" v-model="accounts.stateFilter" aria-label="筛选状态"><option value="">全部状态</option><option value="ready">就绪</option><option value="attention">需要关注（冷却/缺凭证/异常）</option><option value="disabled">已停用</option><option value="missing">启用但缺凭证</option><option value="cooldown">冷却中</option><option value="unverified">待验证或故障</option></select>
+              <select id="accounts-state-filter" v-model="accounts.stateFilter" aria-label="筛选状态"><option value="">全部状态</option><option value="ready">已验证</option><option value="attention">需要关注（冷却/缺凭证/异常）</option><option value="disabled">已停用</option><option value="missing">启用但缺凭证</option><option value="cooldown">冷却中</option><option value="unverified">待验证或故障</option></select>
               <select id="accounts-sort" v-model="accounts.sortMode" aria-label="账号排序"><option value="created">最近添加</option><option value="traffic">按 24h 调用量</option><option value="priority">按优先级 / 权重</option><option value="state">按运行状态</option><option value="name">按名称</option></select>
               <button class="btn small" @click="accounts.clearFilters()">重置</button>
               <button id="accounts-reload" class="btn small" :disabled="accounts.loading" @click="accounts.reload()">刷新</button>
@@ -1384,7 +1410,7 @@
 
           <!-- 默认视图：算力节点刀片卡片矩阵 -->
           <section v-if="!accounts.loading && !accounts.error && accounts.visibleList.length && accounts.viewMode==='cards'" class="acc-blade-grid" aria-label="算力节点卡片矩阵">
-            <article v-for="a in accounts.visibleList" :key="a.id" class="acc-blade" :class="[!a.enabled ? 'is-disabled' : a.status==='ready' ? 'is-ready' : a.status==='cooldown' ? 'is-cooldown' : 'is-error', {'is-selected': accounts.isSelected(a.id)}]">
+            <article v-for="a in accounts.visibleList" :key="a.id" class="acc-blade" :class="[!a.enabled ? 'is-disabled' : a.status==='ready' ? (a.verification_state==='verified' ? 'is-ready' : '') : a.status==='cooldown' ? 'is-cooldown' : 'is-error', {'is-selected': accounts.isSelected(a.id)}]">
               <div class="acc-blade-head">
                 <div class="acc-blade-id">
                   <div class="acc-blade-title">
@@ -1395,7 +1421,8 @@
                   <div class="acc-blade-tags">
                     <span class="acc-tag-pill">{{ $providerName(a.provider) }} · {{ a.region==='global' ? '国际' : '国内' }}</span>
                     <span v-if="!a.enabled" class="badge b-off">已停用</span>
-                    <span v-else-if="a.status==='ready'" class="badge b-ok">就绪</span>
+                    <span v-else-if="a.status==='ready' && a.verification_state==='verified'" class="badge b-ok">已验证</span>
+                    <span v-else-if="a.status==='ready'" class="badge b-outline">{{ a.verification_state==='models_only' ? '仅有模型列表' : '待验证' }}</span>
                     <span v-else-if="a.status==='cooldown'" class="badge b-warn">冷却 {{ $fmt.dur(a.retry_after_seconds) }}</span>
                     <span v-else class="badge b-off">{{ $fmt.accountStatus(a) }}</span>
                     <span v-if="a.status==='cooldown' && a.cooldown_scope==='quota_group'" class="acc-tag-pill is-warn" :title="'共享额度组 '+(a.quota_group||'')+' 触发连带冷却'">额度组冷却</span>
@@ -1427,7 +1454,7 @@
                 </div>
                 <div class="acc-quota-sub">
                   <span v-if="accounts.quotaProgress(a)">可用比例 {{ accounts.quotaProgress(a).pct }}% · 总额 {{ $fmt.compact(accounts.quotaProgress(a).total) }} {{ accounts.quotaProgress(a).unit }}</span>
-                  <span v-else>{{ a.quota_supported ? '点击右上角“刷新全部额度”同步' : '上游平台未开放额度查询' }}</span>
+                  <span v-else>{{ a.quota_supported ? '点击右上角“刷新全部额度”同步' : '限额取决于上游响应头' }}</span>
                   <span v-if="a.quota?.checked_at">{{ $fmt.ago(a.quota.checked_at) }}</span>
                 </div>
               </div>
@@ -1453,8 +1480,8 @@
                 </div>
               </div>
 
-              <div v-if="a.has_credential && ($fmt.credExpiringSoon(a.credential_expires_at)==='expired' || $fmt.credExpiringSoon(a.credential_expires_at)==='soon')" class="acc-cooldown-note">
-                凭证状态：{{ $fmt.credExpiringSoon(a.credential_expires_at)==='expired' ? '令牌已过期，请重新授权或上传新凭证' : '令牌即将到期（'+$fmt.credExpiry(a.credential_expires_at)+'）' }}
+              <div v-if="a.has_credential && ($fmt.credExpiringSoon(a.credential_expires_at)==='expired' || $fmt.credExpiringSoon(a.credential_expires_at)==='soon' && (a.provider!=='codearts'||Date.parse(a.credential_expires_at)-Date.now()<600000))" class="acc-cooldown-note">
+                凭证状态：{{ $fmt.credExpiringSoon(a.credential_expires_at)==='expired' ? '临时凭证到期，自动续期失败时请重新授权' : '当前凭证有效期（'+$fmt.credExpiry(a.credential_expires_at)+'）' }}
               </div>
               <div v-if="a.model_cooldowns" class="acc-cooldown-note">
                 模型级冷却中：{{ Object.keys(a.model_cooldowns).join(', ') }}
@@ -1513,7 +1540,8 @@
                     <td>{{ $providerName(a.provider) }}<div class="dim" style="font-size:11px">{{ a.region==='global' ? '国际' : '国内' }}</div></td>
                     <td>
                       <span v-if="!a.enabled" class="badge b-off">已停用</span>
-                      <span v-else-if="a.status==='ready'" class="badge b-ok"><span class="dot"></span>就绪</span>
+                      <span v-else-if="a.status==='ready' && a.verification_state==='verified'" class="badge b-ok">已验证</span>
+                    <span v-else-if="a.status==='ready'" class="badge b-outline">{{ a.verification_state==='models_only' ? '仅有模型列表' : '待验证' }}</span>
                       <span v-else-if="a.status==='cooldown'" class="badge b-warn" :title="a.cooldown_until"><span class="dot"></span>冷却 {{ $fmt.dur(a.retry_after_seconds) }}</span>
                       <span v-else class="badge b-off"><span class="dot"></span>{{ $fmt.accountStatus(a) }}</span>
                       <div v-if="a.status==='cooldown' && a.cooldown_scope==='quota_group'" class="dim" style="font-size:11px">额度组连带冷却</div>
@@ -1573,7 +1601,8 @@
                   <span>运行状态</span>
                   <div>
                     <span v-if="!accountDetail.acc.enabled" class="badge b-off">已停用</span>
-                    <span v-else-if="accountDetail.acc.status==='ready'" class="badge b-ok"><span class="dot"></span>就绪</span>
+                    <span v-else-if="accountDetail.acc.status==='ready' && accountDetail.acc.verification_state==='verified'" class="badge b-ok">已验证</span>
+                    <span v-else-if="accountDetail.acc.status==='ready'" class="badge b-outline">{{ accountDetail.acc.verification_state==='models_only' ? '仅有模型列表' : '待验证' }}</span>
                     <span v-else-if="accountDetail.acc.status==='cooldown'" class="badge b-warn"><span class="dot"></span>冷却 {{ $fmt.dur(accountDetail.acc.retry_after_seconds) }}</span>
                     <span v-else class="badge b-off"><span class="dot"></span>{{ $fmt.accountStatus(accountDetail.acc) }}</span>
                   </div>
@@ -1606,6 +1635,43 @@
               </div>
             </section>
 
+            <section class="accd-hero" aria-label="验证计划与记录">
+              <div class="accd-hero-actions">
+                <b>模型验证</b>
+                <input aria-label="验证模型" list="verification-models" v-model="accountDetail.probeModel" placeholder="模型 ID，手动测试可留空">
+                <datalist id="verification-models"><option v-for="m in (accountDetail.acc.models || [])" :value="m"></option></datalist>
+                <label><input type="checkbox" v-model="accountDetail.probeStream"> 流式验证</label>
+                <label>每 <input type="number" min="15" max="10080" aria-label="验证间隔" style="width:88px" v-model="accountDetail.planMinutes"> 分钟</label>
+                <button class="btn small" :disabled="accountDetail.planBusy || !accountDetail.probeModel.trim() || !accountDetail.acc.has_credential" @click="accountDetail.savePlan(true)">{{ accountDetail.verification?.plan ? '更新计划' : '开启定时验证' }}</button>
+                <button class="btn small" v-if="accountDetail.verification?.plan" :disabled="accountDetail.planBusy" @click="accountDetail.savePlan(false)">关闭计划</button>
+              </div>
+              <div class="accd-hero-actions">
+                <button class="btn small" :disabled="accountDetail.probeBusy || !accountDetail.acc.has_credential" @click="accountDetail.probeAccount('tools')">验证工具调用</button>
+                <button class="btn small" :disabled="accountDetail.probeBusy || !accountDetail.acc.has_credential" @click="accountDetail.probeAccount('responses')">验证 Responses 兼容</button>
+                <span class="hint">专项验证仅手动运行，检查函数参数但不执行工具。</span>
+              </div>
+              <div v-if="accountDetail.acc.reserve_until" class="note info">额度预留 · {{ accountDetail.acc.reserve_label }} · {{ new Date(accountDetail.acc.reserve_until).toLocaleString() }} 恢复候选资格</div>
+              <p v-if="accountDetail.acc.quality">近期请求样本 {{ accountDetail.acc.quality.samples }} · 平滑错误率 {{ (accountDetail.acc.quality.error_rate*100).toFixed(1) }}% · 响应等待 {{ Math.round(accountDetail.acc.quality.wait_ms) }} ms</p>
+              <div v-if="accountDetail.verification?.capabilities?.length">
+                <b>当前凭证 · 近 7 天各项最近结果</b>
+                <p v-for="v in accountDetail.verification.capabilities">{{ v.model }} · {{ ({chat:'文本',stream:'流式',tools:'工具',responses:'Responses',image:'图片',video:'视频'})[v.capability] || v.capability }} · {{ v.status==='success'?'通过':({rate_limit:'限流',quota:'额度不足',auth:'授权失败',model_not_available:'型号不可用',tool_unconfirmed:'未确认函数调用',timeout:'超时'})[v.kind]||'未通过' }} · {{ accountDetail.verifiedTime(v.tested_at) }}</p>
+              </div>
+              <p class="muted">手动测试与定时验证都会发送真实请求，可能消耗额度。定时任务跳过停用和冷却账号，换凭证后需重新开启。</p>
+              <div class="note error" v-if="accountDetail.planError">{{ accountDetail.planError }}</div>
+              <p v-if="accountDetail.verification?.plan">下次验证 {{ accountDetail.verifiedTime(accountDetail.verification.plan.next_run) }} · {{ accountDetail.verification.plan.model }} · {{ accountDetail.verification.plan.stream?'流式':'普通' }} · 每 {{ accountDetail.verification.plan.interval_minutes }} 分钟</p>
+              <details v-if="accountDetail.verification">
+                <summary>最近验证（{{ accountDetail.verification.history.length }} / 50）</summary>
+                <div style="overflow:auto;max-height:300px">
+                  <table><thead><tr><th>时间</th><th>来源</th><th>模型</th><th>结果</th><th>耗时</th></tr></thead>
+                    <tbody><tr v-for="v in accountDetail.verification.history">
+                      <td>{{ accountDetail.verifiedTime(v.tested_at) }}</td><td>{{ v.source==='manual'?'手动':v.source==='media'?'生成':'定时' }} · {{ ({tools:'工具',responses:'Responses',stream:'流式',image:'图片',video:'视频'})[v.capability] || '文本' }}</td>
+                      <td>{{ v.model || '—' }} {{ v.current?'':'（旧凭证）' }}</td>
+                      <td>{{ v.status==='success'?'通过':v.status==='skipped'?'跳过':'失败' }} {{ v.kind && v.kind!==v.status ? $errKind(v.kind) : '' }}</td><td>{{ v.latency_ms }} ms</td>
+                    </tr></tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
             <div v-if="accountDetail.probeResult" class="note" :class="accountDetail.probeResult.status==='success'?'info':'error'" role="status">
               <b>单号测试：{{ accountDetail.probeResult.status==='success' ? '通过' : accountDetail.probeResult.status==='skipped' ? '跳过' : '失败' }}</b>
               · 模型 <span class="mono">{{ accountDetail.probeResult.model || '—' }}</span>
@@ -1626,9 +1692,10 @@
               </div>
               <div class="acc-onboard-body">
                 <div v-if="accountDetail.relogin.step==='form'" class="grid cols-2">
-                  <div class="field" v-if="accountDetail.acc.provider==='gemini'"><label for="relogin-client">Google OAuth 客户端 ID</label><input id="relogin-client" type="text" v-model="accountDetail.relogin.form.client_id" autocomplete="off"></div>
-                  <div class="field" v-if="accountDetail.acc.provider==='gemini'"><label for="relogin-secret">客户端密钥（如需）</label><input id="relogin-secret" type="password" v-model="accountDetail.relogin.form.client_secret" autocomplete="off"></div>
-                  <div class="field" v-if="accountDetail.acc.provider==='gemini'"><label for="relogin-project">Code Assist 项目 ID</label><input id="relogin-project" type="text" v-model="accountDetail.relogin.form.project_id"></div>
+                  <div class="note info" style="grid-column:1/-1" v-if="['muse-code','muse-app'].includes(accountDetail.acc.provider)">将在网关主机重新登录。成功后此账号会切换到内置模式，替换原凭证。取消会保留原账号。</div>
+                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accountDetail.acc.provider)"><label for="relogin-client">OAuth 客户端 ID</label><input id="relogin-client" type="text" v-model="accountDetail.relogin.form.client_id" autocomplete="off"></div>
+                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accountDetail.acc.provider)"><label for="relogin-secret">客户端密钥（如需）</label><input id="relogin-secret" type="password" v-model="accountDetail.relogin.form.client_secret" autocomplete="off"></div>
+                  <div class="field" v-if="['gemini','antigravity'].includes(accountDetail.acc.provider)"><label for="relogin-project">Code Assist 项目 ID</label><input id="relogin-project" type="text" v-model="accountDetail.relogin.form.project_id"></div>
                   <div class="field" v-if="accountDetail.acc.provider==='claude'" style="grid-column:1/-1">
                     <p class="hint">登录本人 Claude 账号重新授权；默认公开客户端留空即可。</p>
                     <details><summary>自有 OAuth 客户端配置（可选）</summary>
@@ -1641,8 +1708,12 @@
                   <div class="err" v-if="accountDetail.relogin.error" style="grid-column:1/-1">{{ accountDetail.relogin.error }}</div>
                 </div>
                 <div v-else-if="accountDetail.relogin.step==='wait'">
-                  <div class="note info">请打开授权链接重新登录本人账号；完成后会自动替换此账号凭证并清除认证故障。取消或超时不会删除原账号。</div>
-                  <div class="field">
+                  <div class="note info" v-if="accountDetail.relogin.mode==='local_browser'">
+                    {{ accountDetail.relogin.progress || '正在准备登录，请留意网关主机上的授权窗口。' }}
+                    <a v-if="accountDetail.relogin.loginLink" class="btn small primary" :href="accountDetail.relogin.loginLink" target="_blank" rel="noopener noreferrer">打开 Meta 授权页 ↗</a>
+                  </div>
+                  <div class="note info" v-else>请打开授权链接重新登录本人账号，完成后会自动替换此账号凭证并清除认证故障。取消或超时不会删除原账号。</div>
+                  <div class="field" v-if="accountDetail.relogin.mode!=='local_browser'">
                     <label>授权链接</label>
                     <div style="display:flex; gap:8px; align-items:center">
                       <input type="text" readonly :value="accountDetail.relogin.authUrl" @focus="$event.target.select()" style="flex:1">
@@ -1673,24 +1744,65 @@
               <!-- 左主栏：剩余额度进度 + 分组模型目录 + 凭证详情 -->
               <div class="accd-col">
                 <div class="panel" id="account-quota-panel">
-                  <div class="panel-head">剩余额度<span class="spacer"></span><button id="account-refresh-quota" class="btn small" :disabled="accountDetail.quotaBusy || !accountDetail.acc.has_credential || !accountDetail.acc.quota_supported" @click="accountDetail.refreshQuota(true)">{{ accountDetail.quotaBusy ? '查询中…' : '刷新额度' }}</button></div>
+                  <div class="panel-head">余额与限额<span class="spacer"></span><button id="account-refresh-quota" class="btn small" :disabled="accountDetail.quotaBusy || !accountDetail.acc.has_credential" @click="accountDetail.refreshQuota(true)">{{ accountDetail.quotaBusy ? '查询中…' : '刷新额度' }}</button></div>
                   <div class="panel-body">
                     <div v-if="accountDetail.quota?.state==='ok' && accountDetail.quota.amounts?.length" class="accd-quota-cards">
-                      <div v-for="q in accountDetail.quota.amounts" :key="q.label" class="accd-quota-card">
+                      <div v-for="q in accountDetail.quota.amounts" :key="q.label+q.unit" class="accd-quota-card">
                         <b>{{ q.label }}</b>
                         <strong>{{ accountDetail.quotaNumber(q.remaining) }} <small>{{ q.unit }}</small></strong>
                         <div v-if="accountDetail.amountPct(q)!==null" class="acc-quota-bar">
                           <i :class="accountDetail.amountPct(q)<=15?'is-err':accountDetail.amountPct(q)<=35?'is-warn':''" :style="{width:accountDetail.amountPct(q)+'%'}"></i>
                         </div>
                         <span class="dim" style="font-size:11px">已用 {{ accountDetail.quotaNumber(q.used) }} · 总额 {{ accountDetail.quotaNumber(q.total) }} {{ q.unit }}</span>
+                        <span class="dim" v-if="q.reset_at">重置时间 {{ new Date(q.reset_at).toLocaleString() }}</span>
                       </div>
                     </div>
                     <p v-else class="dim" id="account-quota-state">{{ accountDetail.quotaBusy ? '正在读取上游额度…' : accountDetail.quotaLabel() }}</p>
                     <p class="hint" style="margin-top:8px">{{ accountDetail.quota?.message || '额度由上游提供；平台未开放查询时显示未知，不用本地调用量推算余额。' }}</p>
+                    <div v-for="report in (accountDetail.quota?.limits || [])" style="margin-top:14px">
+                      <b>{{ report.model }} · 上游响应限额</b>
+                      <div class="hint">采样于 {{ $fmt.time(report.observed_at) }}，可能由多个模型或账号共享。</div>
+                      <div class="accd-quota-cards" v-if="report.windows?.length">
+                        <div class="accd-quota-card" v-for="win in report.windows">
+                          <b>{{ win.label }}</b>
+                          <strong>剩余 {{ accountDetail.quotaNumber(win.remaining) }} {{ win.unit }}</strong>
+                          <span>上限 {{ accountDetail.quotaNumber(win.total) }} {{ win.unit }}</span>
+                          <span v-if="win.reset_at">重置 {{ $fmt.time(win.reset_at) }}</span>
+                        </div>
+                      </div>
+                      <p class="hint" v-if="report.retry_at">可重试时间 {{ $fmt.time(report.retry_at) }}</p>
+                    </div>
                     <p v-if="accountDetail.quota?.checked_at" class="hint">查询时间：{{ $fmt.time(accountDetail.quota.checked_at) }}。普通查询缓存 60 秒，主动刷新至少间隔 5 秒。</p>
                   </div>
                 </div>
 
+                <div class="panel" v-if="accountDetail.acc.image_generation" id="account-media-panel">
+                  <div class="panel-head">媒体生成<span class="spacer"></span>
+                    <select aria-label="媒体类型" :value="accountDetail.mediaKind" :disabled="accountDetail.mediaBusy || accountDetail.mediaResult?.status==='pending'" @change="accountDetail.selectMediaKind($event.target.value)">
+                      <option value="image">图片</option><option v-if="accountDetail.acc.video_generation" value="video">视频</option>
+                    </select>
+                  </div>
+                  <div class="panel-body">
+                    <label class="field" v-if="['grok','openai-compatible'].includes(accountDetail.acc.provider) || (accountDetail.mediaKind==='image' && ['openai','codex'].includes(accountDetail.acc.provider))">操作<select v-model="accountDetail.mediaOp" :disabled="accountDetail.mediaBusy || accountDetail.mediaResult?.status==='pending'"><option value="generations">生成</option><option value="edits">编辑</option><option value="extensions" v-if="accountDetail.mediaKind==='video'">续写视频</option></select></label>
+                    <label class="field" v-if="accountDetail.mediaOp!=='generations'">源素材链接<input type="url" placeholder="https://" v-model="accountDetail.mediaSource"></label>
+                    <label v-if="accountDetail.mediaKind==='image'"><input type="checkbox" v-model="accountDetail.asyncImage" :disabled="accountDetail.mediaBusy || accountDetail.mediaResult?.status==='pending'"> 后台生成，完成后保留 10 分钟，重启清空</label>
+                    <p v-if="accountDetail.acc.provider==='codex'">填写支持图片工具的主模型 ID。生成和编辑均可能消耗订阅额度。</p>
+                    <label class="field">媒体型号<input aria-label="媒体型号" v-model="accountDetail.mediaModel" list="verification-models" placeholder="填写该渠道的图片或视频模型 ID"></label>
+                    <label class="field">生成描述<textarea rows="3" v-model="accountDetail.mediaPrompt" placeholder="描述要生成的内容"></textarea></label>
+                    <p class="hint">使用此账号的上游服务，可能产生费用。视频提交后请保存任务编号，返回的链接可能过期。</p>
+                    <button class="btn small" v-if="accountDetail.mediaResult?.status!=='pending'" :disabled="!accountDetail.acc.enabled || !accountDetail.acc.has_credential || accountDetail.mediaBusy || !accountDetail.mediaModel.trim() || !accountDetail.mediaPrompt.trim()" @click="accountDetail.runMedia(false)">{{ accountDetail.mediaBusy?'提交中…':'提交生成' }}</button>
+                    <button class="btn small" v-else :disabled="accountDetail.mediaBusy" @click="accountDetail.runMedia(true)">{{ accountDetail.mediaBusy?'查询中…':'查询任务进度' }}</button>
+                    <button class="btn small" v-if="accountDetail.acc.provider==='doubao' && accountDetail.mediaKind==='video' && accountDetail.mediaResult?.status==='pending'" :disabled="accountDetail.mediaBusy" @click="accountDetail.cancelMedia()">取消方舟任务</button>
+                    <div class="note error" v-if="accountDetail.mediaError">{{ accountDetail.mediaError }}</div>
+                    <p v-if="accountDetail.mediaResult?.request_id" style="overflow-wrap:anywhere">{{ accountDetail.mediaResult.request_id }} · {{ accountDetail.mediaResult.status==='cancelled'?'已取消':accountDetail.mediaResult.status==='failed'?'失败':accountDetail.mediaResult.status==='done'?'已完成':'处理中' }}</p>
+                    <button v-if="accountDetail.mediaResult?.video?.url && accountDetail.acc.provider==='muse-app'" class="btn small" :disabled="accountDetail.mediaBusy" @click="accountDetail.downloadVideo()">下载视频</button>
+                    <a v-if="accountDetail.mediaResult?.video?.url?.startsWith('https://') || accountDetail.mediaResult?.video?.url?.startsWith('http://')" :href="accountDetail.mediaResult.video.url" target="_blank" rel="noopener noreferrer">打开视频 ↗</a>
+                    <div v-for="image in (accountDetail.mediaResult?.data || [])">
+                      <a v-if="image.url" :href="image.url" target="_blank" rel="noopener noreferrer">打开图片 ↗</a>
+                      <a v-else-if="image.b64_json" download="image" :href="accountDetail.imageSource(image.b64_json)"><img alt="生成结果，点击下载" style="max-width:100%;max-height:380px" :src="accountDetail.imageSource(image.b64_json)"></a>
+                    </div>
+                  </div>
+                </div>
                 <div class="panel">
                   <div class="panel-head">模型目录 · {{ accountDetail.acc.models?.length || 0 }} 个<span class="spacer"></span><button v-if="accountDetail.acc.provider!=='workbuddy' && !accountDetail.modelsEdit" class="btn small" @click="accountDetail.openModelsEdit()">编辑手动型号</button><button id="account-refresh-catalog" class="btn small" :disabled="accountDetail.catalogBusy || !accountDetail.acc.has_credential" @click="accountDetail.refreshCatalog()">{{ accountDetail.catalogBusy ? '查询中…' : '查询上游型号' }}</button></div>
                   <div class="panel-body">
@@ -1714,7 +1826,7 @@
                         <div v-for="grp in accountDetail.groupedModels" :key="grp.id" class="accd-model-group">
                           <div class="accd-model-group-title"><span>{{ grp.label }}</span><small>{{ grp.models.length }}</small></div>
                           <div class="accd-model-chips">
-                            <span v-for="m in grp.models" :key="m" class="accd-model-chip" :class="{'is-proven': accountDetail.isProvenModel(m)}" :title="accountDetail.isProvenModel(m) ? '已在本账号实测成功' : ''">{{ m }}<small v-if="accountDetail.isProvenModel(m)" style="color:var(--ok);margin-left:4px">✓</small></span>
+                            <span v-for="m in grp.models" :key="m" class="accd-model-chip" :class="{'is-proven': accountDetail.isProvenModel(m)}" :title="accountDetail.isProvenModel(m) ? '已在本账号实测成功' : ''">{{ m }}<small class="dim">{{ accountDetail.modelInfoLabel(m) }}</small><small v-if="accountDetail.isProvenModel(m)" style="color:var(--ok);margin-left:4px">✓</small></span>
                           </div>
                         </div>
                       </div>
@@ -2834,11 +2946,23 @@
                       <small>{{ opt.description }}</small>
                     </label>
                   </div>
+                  <label v-if="settings.routing" class="field">用量达到此百分比时预留剩余额度（0 关闭）
+                    <input type="number" min="0" max="100" v-model="settings.threshold" aria-label="额度停调阈值">
+                    <small>仅使用已获取且有明确重置时间的套餐窗口，不主动发起付费请求。自动恢复不会启用手动停用的账号。</small>
+                  </label>
                   <div v-if="settings.routing" class="set-action-row">
                     <button type="button" class="btn primary small" :disabled="settings.routingSaving || !settings.routingDirty" @click="settings.saveRouting()">{{ settings.routingSaving ? '保存中…' : '应用调度策略' }}</button>
                     <span class="hint">修改后立即生效并保存到本地数据库，重启容器后仍保持所选策略。</span>
                   </div>
 
+                  <div class="set-action-row">
+                    <input v-model="settings.diagnoseModel" aria-label="诊断模型" placeholder="型号或渠道/型号">
+                    <button class="btn small" :disabled="!settings.diagnoseModel.trim()" @click="settings.diagnose()">诊断选号</button>
+                    <small>只读检查，不占并发或消耗额度</small>
+                  </div>
+                  <p v-if="settings.diagnoseError" class="err">{{ settings.diagnoseError }}</p>
+                  <p v-if="settings.diagnosis?.length===0">没有匹配账号</p>
+                  <div v-for="r in (settings.diagnosis || [])">{{ r.id }} · {{ settings.reason(r.reason) }} {{ r.until ? new Date(r.until).toLocaleString() : '' }}</div>
                   <div v-if="settings.sessionStats" class="set-affinity-box">
                     <div class="set-affinity-bars">
                       <div class="set-bar-item">

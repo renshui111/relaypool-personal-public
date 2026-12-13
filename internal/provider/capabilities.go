@@ -50,7 +50,7 @@ func CheckinPeriod(t time.Time, capability CheckinCapability) string {
 
 func BrowserLoginSupported(family string) bool {
 	switch family {
-	case "workbuddy", "qoder", "trae", "trae-intl", "codex", "gemini", "claude", "codearts", "officeace":
+	case "grok", "antigravity", "muse-code", "muse-app", "workbuddy", "qoder", "trae", "trae-intl", "codex", "gemini", "claude", "codearts", "officeace":
 		return true
 	}
 	return false
@@ -67,6 +67,7 @@ type BrowserLoginOptions struct {
 }
 
 type BrowserLoginSession struct {
+	Progress, LoginLink                                string
 	Family, Region, AuthURL, Mode, UserCode            string
 	State, Verifier, DeviceAuthID, MachineID, DeviceID string
 	Options                                            BrowserLoginOptions

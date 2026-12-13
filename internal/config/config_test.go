@@ -203,10 +203,10 @@ func TestConfigFileRoundTrip(t *testing.T) {
 // The shipped example must at least parse, so it cannot rot unnoticed.
 func TestExampleConfigParses(t *testing.T) {
 	clearEnv(t)
-	path := filepath.Join("..", "..", "deploy", "config.example.json")
+	path := filepath.Join("..", "..", "examples", "config.example.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Skipf("no example config at %s", path)
+		t.Fatalf("read shipped config %s: %v", path, err)
 	}
 	// A JSON comment would break this, so the example must be pure JSON.
 	var probe map[string]any

@@ -4,9 +4,13 @@
 
 福利中心在线查询 [AI 羊毛牧场](https://github.com/accesaver-byte/ai-yangmao) 的公开只读信息，保留来源、核验时间及官方链接。不复制其代码，不将第三方条目或厂商权益重新授权为本项目内容。接口能力与集成边界见 `docs/BENEFITS.md`。
 
+- 可选协议回放测试读取 [Vercel AI SDK](https://github.com/vercel/ai/tree/2c6308e770ace7cbce9d83e953e123571b5119ba/packages) 的 Apache-2.0 测试数据，独立客户端测试使用 [OpenAI Node SDK](https://github.com/openai/openai-node)。两者均不随网关二进制分发。兼容层参考 [LiteLLM](https://github.com/BerriAI/litellm/tree/ed0f2fefce9a948341d1ddd634dfdc6378e0c19f/litellm/llms) 的非企业版参数映射及测试，保留[上游许可](licenses/protocols/LICENSE-LiteLLM.txt)。
+- 部分平台名称、接口地址和文档链接参考 [models.dev](https://github.com/anomalyco/models.dev) 的公开元数据。版权与 MIT 许可全文见 [LICENSE-models-dev.txt](licenses/protocols/LICENSE-models-dev.txt)，各渠道来源见[接入和核验表](docs/PROVIDERS.md)。
 - Qoder、Trae 协议适配的固定来源、署名与许可见 `internal/provider/subscriptions/NOTICE.md` 和同目录的三个 `LICENSE-*.txt`。
+- Bedrock IAM 请求使用 AWS SDK for Go v2 官方 SigV4 签名器。发行许可见 [AWS SDK](licenses/go/github.com_aws_aws-sdk-go-v2@v1.41.5/LICENSE.txt) 和 [Smithy Go](licenses/go/github.com_aws_smithy-go@v1.24.2/LICENSE)。
 - 控制台的 petite-vue 与 Day.js 使用其原始 MIT 许可证，全文及下载记录在 `licenses/web/`。
 - 华为码道与果办协议研究的项目来源、固定提交和修改说明见 `internal/provider/huawei/NOTICE.md`；Apache-2.0 与 MIT 参考许可全文见 `licenses/huawei/`，不由根目录 MIT 重新授权。
+- 内置 Muse 适配器参考 [muse-cc](https://github.com/Wraient/muse-cc/tree/ef497b7a1421d5ba3cbd6a8fc4584011d9b220d3) 的登录结果格式及 [muse2api](https://github.com/www222fff/muse2api/tree/e316a463756422d078cd30e493306ed86247e3a9) 的浏览器交互逻辑，由网关直接管理独立会话。保留 [muse-cc MIT](licenses/protocols/LICENSE-muse-cc.txt) 和 [muse2api MIT](licenses/protocols/LICENSE-muse2api.txt) 许可。官方 Muse Code 程序仅在用户发起登录时按需下载，浏览器由用户主机提供。二者均不随本项目发行。
 - Go 运行时与 Go 模块的许可由发行构建工具从实际使用的工具链和模块缓存收集到发行包的 `licenses/go/`；模块版本与文件指纹同时保存。没有这些文件的二进制包不能作为完整发行包。
 - `prompts/`、`internal/armor/assets/library.json` 及相关研究资料包含第三方来源内容，其来源声明不等于每段文本均已获得独立的再分发授权。根目录 MIT 不覆盖独立第三方内容；使用、修改或再分发这些资料时应核对对应来源及许可。
 - 2026-11-07 运行提示库使用固定提交的冷咖啡与 Ai-jailbreak 文本改编，按各自 MIT 许可保留版权、许可全文及 Ai-jailbreak 的 ATTRIBUTION，见 `licenses/prompts/`。提取、删除广告及接口适配的具体范围见 `docs/PROMPT-CURATION.md`。

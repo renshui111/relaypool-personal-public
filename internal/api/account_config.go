@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -200,6 +201,10 @@ func (s *Server) handlePutAccountModels(w http.ResponseWriter, r *http.Request) 
 		if record, err := s.store.GetCredential(r.Context(), id); err == nil && len(record.Payload) > 0 {
 			var obj map[string]any
 			if json.Unmarshal(record.Payload, &obj) == nil && obj != nil {
+				if account.Provider == "muse-app" && obj["muse_mode"] == "muse-app" {
+					writeError(w, 400, "invalid_request", "内置 Muse App 使用固定的对话、图片和视频型号")
+					return
+				}
 				if len(cleaned) > 0 {
 					obj["models"] = cleaned
 				} else {
@@ -243,8 +248,9 @@ func (s *Server) handlePutAccountModels(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) poolRoutingView() map[string]any {
 	return map[string]any{
-		"strategy": s.pool.Strategy(),
+		"strategy": s.pool.Strategy(), "threshold": s.pool.Threshold(),
 		"strategies": []map[string]string{
+			{"id": pool.StrategyAdaptive, "label": "质量加权", "description": "综合最近成功率、响应等待、实时并发与账号权重，保留低频恢复机会"},
 			{"id": pool.StrategyRoundRobin, "label": "均匀轮询", "description": "同优先级账号依次轮流处理请求"},
 			{"id": pool.StrategyWeightedRoundRobin, "label": "平滑加权轮询", "description": "按账号权重比例平滑分配请求，不突发挤占高权重号"},
 			{"id": pool.StrategyFillFirst, "label": "优先高权重", "description": "优先填满权重最高的可用账号，满载或冷却后再落到下一号"},
@@ -260,7 +266,8 @@ func (s *Server) handleGetPoolRouting(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePutPoolRouting(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Strategy string `json:"strategy"`
+		Threshold *int   `json:"threshold"`
+		Strategy  string `json:"strategy"`
 	}
 	if err := decodeJSONBody(w, r, &req, 1<<12); err != nil {
 		writeError(w, 400, "invalid_request", "请求 JSON 无效")
@@ -268,17 +275,32 @@ func (s *Server) handlePutPoolRouting(w http.ResponseWriter, r *http.Request) {
 	}
 	strategy := strings.ToLower(strings.TrimSpace(req.Strategy))
 	switch strategy {
-	case pool.StrategyRoundRobin, pool.StrategyWeightedRoundRobin, pool.StrategyFillFirst:
+	case pool.StrategyRoundRobin, pool.StrategyWeightedRoundRobin, pool.StrategyFillFirst, pool.StrategyAdaptive:
 	default:
-		writeError(w, 400, "invalid_request", "路由策略须为 round-robin、weighted-round-robin 或 fill-first")
+		writeError(w, 400, "invalid_request", "不支持该调度策略")
 		return
 	}
+	s.accountMu.Lock()
+	defer s.accountMu.Unlock()
+	threshold := s.pool.Threshold()
+	if req.Threshold != nil {
+		threshold = *req.Threshold
+	}
+	if threshold < 0 || threshold > 100 {
+		writeError(w, 400, "invalid_request", "停调阈值须为 0 至 100 的整数")
+		return
+	}
+	stored := strategy
+	if threshold > 0 {
+		stored += ":" + strconv.Itoa(threshold)
+	}
 	if s.store != nil {
-		if err := s.store.SetSetting(r.Context(), store.SettingPoolRouting, strategy); err != nil {
+		if err := s.store.SetSetting(r.Context(), store.SettingPoolRouting, stored); err != nil {
 			writeError(w, 500, "internal_error", "保存路由策略失败")
 			return
 		}
 	}
+	s.pool.SetThreshold(threshold)
 	s.pool.SetStrategy(strategy)
 	writeJSON(w, http.StatusOK, s.poolRoutingView())
 }

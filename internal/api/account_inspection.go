@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/relaypool/relaypool/internal/provider"
@@ -35,6 +34,7 @@ func (s *Server) invalidateQuotaCache(accountID string) {
 		return
 	}
 	s.inspectionMu.Lock()
+	delete(s.observedLimits, accountID)
 	if s.quotaCache != nil {
 		delete(s.quotaCache, accountID)
 	}
@@ -117,7 +117,7 @@ func (s *Server) queryQuota(ctx context.Context, id string, cred provider.Creden
 		value, err := adapter.FetchQuota(ctx, cred)
 		value.CheckedAt = time.Now().UTC()
 		if err != nil {
-			value = provider.QuotaSnapshot{State: "error", CheckedAt: time.Now().UTC(), Message: "额度查询失败，请检查网络、登录状态或上游额度页面"}
+			value = provider.QuotaSnapshot{State: "error", CheckedAt: time.Now().UTC(), Message: inspectionProblem(err, "额度")}
 		}
 		ttl := time.Minute
 		if value.State != "ok" {
@@ -135,6 +135,10 @@ func (s *Server) queryQuota(ctx context.Context, id string, cred provider.Creden
 
 func (s *Server) handleAccountQuota(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !keyFromRequest(r).Permissions.AllowsAccount(id) {
+		writeError(w, 403, "key_permission_denied", "无权查看此账号")
+		return
+	}
 	account, err := s.store.GetAccount(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -145,12 +149,33 @@ func (s *Server) handleAccountQuota(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := s.inspectAccountQuota(r.Context(), account, r.URL.Query().Get("refresh") == "1")
-	writeJSON(w, http.StatusOK, value)
+	type view struct {
+		provider.QuotaSnapshot
+		Usage *store.AccountTrafficStat `json:"local_usage_24h,omitempty"`
+	}
+	response := view{QuotaSnapshot: value}
+	if usage, err := s.store.AccountTrafficSingle(r.Context(), id, time.Now().Add(-24*time.Hour)); err == nil {
+		response.Usage = &usage
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) inspectAccountQuota(parent context.Context, account store.Account, force bool) provider.QuotaSnapshot {
+	it, ok := s.pool.ByID(account.ID)
+	result := s.fetchAccountQuota(parent, account, force)
+	if ok && it.Binding == account.Runtime.Binding && result.State == "ok" {
+		switch account.Provider {
+		case "antigravity", "codex", "claude", "kimi", "minimax", "glm", "opencode-go", "command-code", "ollama-cloud", "grok":
+			s.pool.ObserveWindows(it, false, result.CheckedAt, quotaWindows(result.Amounts))
+		}
+	}
+	result.Limits = s.limitsFor(parent, account)
+	return result
+}
+
+func (s *Server) fetchAccountQuota(parent context.Context, account store.Account, force bool) provider.QuotaSnapshot {
 	if !s.quotaSupported(account.Provider) {
-		return provider.QuotaSnapshot{State: "unsupported", Message: "此渠道尚未接入余额接口；调用用量不能代替剩余额度"}
+		return provider.QuotaSnapshot{State: "unsupported", Message: "此渠道未提供已接入的余额接口。若实际调用返回限额，将单独显示。"}
 	}
 	if !account.HasCredential {
 		return provider.QuotaSnapshot{State: "unknown", Message: "尚未配置凭证"}
@@ -161,6 +186,9 @@ func (s *Server) inspectAccountQuota(parent context.Context, account store.Accou
 	// No health reset, account enablement, or reward claim is performed here.
 	cred, err := (credentialSource{store: s.store, registry: s.registry}).loadCredentialWithPolicy(ctx, account.ID, true, true)
 	if err != nil {
+		if account.AuthType == "api_key" {
+			return provider.QuotaSnapshot{State: "error", Message: "无法读取 API 凭证，请核对密钥和地区后重新导入"}
+		}
 		return provider.QuotaSnapshot{State: "error", Message: "无法读取或续期积分登录态，请检查网络；持续失败时请重新进行浏览器授权"}
 	}
 	adapter, _ := s.registry.Lookup(account.Provider)
@@ -176,6 +204,11 @@ func (s *Server) inspectAccountQuota(parent context.Context, account store.Accou
 // 直接查询上游目录，不把手填型号伪装成上游返回；失败保留原目录与调度状态。
 func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	permissions := keyFromRequest(r).Permissions
+	if !permissions.AllowsAccount(id) {
+		writeError(w, 403, "key_permission_denied", "无权查看此账号")
+		return
+	}
 	account, err := s.store.GetAccount(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -185,19 +218,43 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	fallback := func(state, message string) {
+		names := []string{}
+		source := "none"
+		if item, ok := s.pool.ByID(id); ok && item.Binding == account.Runtime.Binding {
+			for _, model := range availableModels(item) {
+				if s.keyAllowsModel(permissions, model, item.Provider) {
+					names = append(names, model)
+				}
+			}
+			if len(names) > 0 {
+				source = "local"
+				message += "。以下为本地已知型号，包含手填、缓存或曾成功调用的型号。"
+			}
+		}
+		writeJSON(w, 200, map[string]any{"state": state, "source": source, "models": names, "message": message})
+	}
+	if r.URL.Query().Get("local") == "1" {
+		fallback("local", "仅查询本地目录")
+		return
+	}
 	if !account.HasCredential {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "unknown", "message": "尚未配置凭证"})
+		fallback("unknown", "尚未配置凭证")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	cred, err := (credentialSource{store: s.store, registry: s.registry}).loadCredential(ctx, id, false)
+	cred, err := (credentialSource{store: s.store, registry: s.registry, OnRefreshed: s.pool.ResetCredentialHealth}).loadCredential(ctx, id, true)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "error", "message": "无法读取账号凭证"})
+		fallback("error", "无法读取账号凭证")
 		return
 	}
-	if cred.Provider == "codex" || cred.Field("mode") == "code_assist" {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "unsupported", "message": "此订阅渠道没有已接入的上游目录接口，请填写本人实际可用的型号"})
+	if cred.Field("muse_mode") == "muse-app" {
+		fallback("local", "内置浏览器提供聊天、图片和视频入口，实际权限由 Muse App 决定")
+		return
+	}
+	if (cred.Provider == "antigravity" && cred.Field("mode") != "antigravity") || cred.Field("mode") == "bedrock" || cred.Field("mode") == "vertex" || cred.Field("mode") == "code_assist" {
+		fallback("unsupported", "该渠道需要手动配置型号")
 		return
 	}
 	fields := make(map[string]string, len(cred.Fields))
@@ -208,29 +265,25 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 	cred.Fields = fields
 	adapter, lookupErr := s.registry.Lookup(account.Provider)
 	if lookupErr != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "unsupported", "message": "此渠道没有可用的目录适配器"})
+		fallback("unsupported", "此渠道没有可用的目录适配器")
 		return
 	}
 	models, err := adapter.FetchCatalog(ctx, cred)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "error", "message": "上游目录查询失败，已保留原型号；此平台可能不开放目录接口"})
+		fallback("error", inspectionProblem(err, "模型目录"))
 		return
 	}
-	names := []string{}
-	seen := map[string]bool{}
-	for _, m := range models {
-		name := strings.TrimSpace(m.NativeModel)
-		if name != "" && !seen[name] {
-			names = append(names, name)
-			seen[name] = true
-		}
+	details := catalogDetails(models, cred)
+	names := make([]string, 0, len(details))
+	for _, m := range details {
+		names = append(names, m.ID)
 	}
 	if len(names) > 2048 {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "error", "message": "上游目录超过查询上限，已保留原型号"})
+		fallback("error", "上游目录超过查询上限")
 		return
 	}
 	if len(names) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "unknown", "message": "上游未返回型号，已保留原目录"})
+		fallback("unknown", "上游未返回型号")
 		return
 	}
 	// 网络请求期间允许修改账号；提交目录前确认仍为同一份凭证，避免旧结果覆盖新配置。
@@ -243,5 +296,16 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	s.pool.MergeModels(id, names)
 	s.accountMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"state": "ok", "source": "upstream", "models": names, "checked_at": time.Now().UTC(), "message": "来自上游目录，渠道可能使用短时缓存；目录不等于本账号已获准调用全部型号"})
+	if !permissions.AllModels {
+		permitted := details[:0]
+		names = names[:0]
+		for _, m := range details {
+			if s.keyAllowsModel(permissions, m.ID, account.Provider) {
+				permitted = append(permitted, m)
+				names = append(names, m.ID)
+			}
+		}
+		details = permitted
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"state": "ok", "source": "upstream", "models": names, "details": details, "checked_at": time.Now().UTC(), "message": "来自上游目录，渠道可能使用短时缓存；目录不等于本账号已获准调用全部型号"})
 }

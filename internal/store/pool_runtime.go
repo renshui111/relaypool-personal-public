@@ -9,6 +9,7 @@ import (
 
 // AccountRuntime 只包含健康状态，绝不保存凭证或运行中的并发计数。
 type AccountRuntime struct {
+	Binding        uint64               `json:"binding,omitempty"`
 	DownUntil      time.Time            `json:"-"`
 	LastError      string               `json:"-"`
 	LastKind       string               `json:"-"`
@@ -34,8 +35,8 @@ func (s *Store) UpdatePoolRuntime(ctx context.Context, id string, state AccountR
 	if state.DownUntil.After(time.Now()) || state.GroupDownUntil.After(time.Now()) {
 		status = "cooldown"
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE accounts SET cooldown_until=?, last_error=?, last_error_kind=?, status=?, pool_runtime=?, updated_at=? WHERE id=?`,
-		formatTime(state.DownUntil), state.LastError, state.LastKind, status, string(raw), now(), id)
+	result, err := s.db.ExecContext(ctx, `UPDATE accounts SET cooldown_until=?, last_error=?, last_error_kind=?, status=?, pool_runtime=?, updated_at=? WHERE id=? AND coalesce(json_extract(nullif(pool_runtime,''),'$.binding'),0)=?`,
+		formatTime(state.DownUntil), state.LastError, state.LastKind, status, string(raw), now(), id, state.Binding)
 	if err != nil {
 		return fmt.Errorf("保存账号 %s 的号池状态：%w", id, err)
 	}

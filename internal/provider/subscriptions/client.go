@@ -103,6 +103,7 @@ func (c *Client) do(ctx context.Context, cred provider.Credential, method, endpo
 		client.Timeout = c.timeout
 	}
 	response, err := client.Do(req)
+	provider.ObserveLimits(ctx, response)
 	if err != nil {
 		return nil, &provider.Failure{Status: 502, Message: "订阅上游连接失败", Err: ctx.Err()}
 	}

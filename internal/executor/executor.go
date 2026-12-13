@@ -13,6 +13,7 @@ import (
 
 // Options tunes the executor.
 type Options struct {
+	ObserveLimits func(pool.Item, provider.LimitReport)
 	// MaxAttempts caps how many accounts one client request may try. Without
 	// a cap, a request against a fully broken pool would fan out into one
 	// upstream call per account.
@@ -113,6 +114,7 @@ func (e *Executor) notify(record AttemptRecord) {
 
 // Request is one client completion request.
 type Request struct {
+	SingleAttempt bool
 	// OnAttempt collects only this request's attempts, in dispatch order.
 	OnAttempt AttemptObserver
 	// 适配器已被调用但返回错误时通知入口；凭证读取或选号失败不通知。
@@ -130,8 +132,11 @@ type Request struct {
 	PreferAccount string
 	// OnlyAccount 由管理端设置，严格固定账号；失败时禁止换号。
 	OnlyAccount string
-	// RecoveryProbe 仅用于管理端发起的非流式短消息检查，允许检查冷却和停用账号。
-	RecoveryProbe bool
+	// RecoveryProbe 仅用于管理端手动发起的短消息检查，允许检查冷却和停用账号。
+	CapabilityProbe bool
+	RecoveryProbe   bool
+	RequireText     bool
+	ExpectedAccount *pool.Item
 	// ProviderFilter restricts routing to one channel family.
 	ProviderFilter string
 	// RegionFilter restricts routing to one region.
@@ -146,6 +151,7 @@ type Request struct {
 
 // Result is the outcome of a successful request.
 type Result struct {
+	Media *provider.MediaResult
 	// 流式回复在完整读完后才确认健康，保存原请求的版本避免覆盖较新状态。
 	AttemptItem  pool.Item
 	Chat         *provider.ChatResult
@@ -289,10 +295,15 @@ func (e *Executor) execute(
 		// incremented index to point at the next attempt, so index is the
 		// 1-based count of the attempt about to run.
 		attemptNumber := loop.index
-		result, classified, attemptErr := e.runAdmittedAttempt(ctx, item, p, attemptNumber, attempt)
+		attemptCtx := ctx
+		if e.opts.ObserveLimits != nil {
+			attemptCtx = provider.WithLimitObserver(ctx, func(r provider.LimitReport) { r.Model = modelOf(req); e.opts.ObserveLimits(item, r) })
+		}
+		result, classified, attemptErr := e.runAdmittedAttempt(attemptCtx, item, p, attemptNumber, attempt)
 
 		if attemptErr == nil && result != nil {
-			if result.Stream == nil {
+			if !req.CapabilityProbe && result.Media == nil && result.Stream == nil && (result.Chat == nil || result.Chat.HasOutput()) {
+				e.pool.ObserveQuality(item, time.Since(started), true)
 				e.pool.MarkAttemptOK(item, modelOf(req))
 			}
 			result.AttemptItem = item
@@ -346,7 +357,12 @@ func (e *Executor) execute(
 			}
 		}
 
-		e.pool.MarkAttemptClassified(item, *classified, e.opts.BreakerThreshold)
+		if !req.CapabilityProbe {
+			if classified.Kind == pool.KindUnavailable || classified.Kind == pool.KindRateLimit {
+				e.pool.ObserveQuality(item, time.Since(started), false)
+			}
+			e.pool.MarkAttemptClassified(item, *classified, e.opts.BreakerThreshold)
+		}
 		if current, ok := e.pool.ByID(item.ID); ok && current.RuntimeEpoch == item.RuntimeEpoch && current.CredentialRevision == item.CredentialRevision {
 			// 错误响应也应报告实际退避时间，包括达到熔断阈值后的延长。
 			classified.RetryAfter = e.pool.RetryAfter(current, modelOf(req))
@@ -396,7 +412,7 @@ func (e *Executor) execute(
 // newRouteLoop builds the loop state for a request.
 func (e *Executor) newRouteLoop(req Request) *routeLoop {
 	attempts := e.opts.MaxAttempts
-	if req.OnlyAccount != "" {
+	if req.SingleAttempt || req.OnlyAccount != "" {
 		attempts = 1
 	}
 	if e.pool != nil {
@@ -454,6 +470,10 @@ func (l *routeLoop) pickNext() (pool.Item, error) {
 		result := l.pool.AcquireTarget(l.request.OnlyAccount, modelOf(l.request), l.request.RecoveryProbe)
 		if !result.OK {
 			return pool.Item{}, &noAccountError{reason: result.Reason, retryAt: result.RetryAt}
+		}
+		if expected := l.request.ExpectedAccount; expected != nil && (expected.RuntimeEpoch != result.Item.RuntimeEpoch || expected.Binding != result.Item.Binding) {
+			l.pool.ReleaseItem(result.Item)
+			return pool.Item{}, &noAccountError{reason: pool.ReasonNoAccounts}
 		}
 		l.index++
 		return result.Item, nil

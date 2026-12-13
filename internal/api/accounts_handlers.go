@@ -38,7 +38,15 @@ func (s *Server) handleAccountsOverview(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 		views[i]["traffic"] = trafficMap[acc.ID]
-		if q, ok := cachedQuotas[acc.ID]; ok && acc.HasCredential && s.quotaSupported(acc.Provider) {
+		q, ok := cachedQuotas[acc.ID]
+		q.Limits = s.limitsFor(r.Context(), acc)
+		if acc.HasCredential && ((ok && s.quotaSupported(acc.Provider)) || len(q.Limits) > 0) {
+			if !ok {
+				q.State = "unsupported"
+				if s.quotaSupported(acc.Provider) {
+					q.State = "unknown"
+				}
+			}
 			views[i]["cached_quota"] = q
 		}
 	}
@@ -83,13 +91,13 @@ func (s *Server) handleBatchAccountQuotas(w http.ResponseWriter, r *http.Request
 			}
 		}
 		for _, acc := range accounts {
-			if _, ok := want[acc.ID]; ok {
+			if _, ok := want[acc.ID]; ok && keyFromRequest(r).Permissions.AllowsAccount(acc.ID) {
 				targets = append(targets, acc)
 			}
 		}
 	} else {
 		for _, acc := range accounts {
-			if acc.HasCredential && s.quotaSupported(acc.Provider) {
+			if acc.HasCredential && keyFromRequest(r).Permissions.AllowsAccount(acc.ID) {
 				targets = append(targets, acc)
 			}
 		}
@@ -292,6 +300,7 @@ func (s *Server) handleBatchAccounts(w http.ResponseWriter, r *http.Request) {
 			views = append(views, s.buildAccountView(acc))
 			affected++
 		case "delete":
+			cleanup := s.museProfileCleanup(r.Context(), acc.ID)
 			if err := s.store.DeleteAccount(r.Context(), acc.ID); err != nil {
 				if !errors.Is(err, store.ErrNotFound) {
 					writeError(w, http.StatusInternalServerError, "internal_error", "批量删除账号失败")
@@ -300,6 +309,7 @@ func (s *Server) handleBatchAccounts(w http.ResponseWriter, r *http.Request) {
 				skipped++
 				continue
 			}
+			cleanup()
 			s.pool.Remove(acc.ID)
 			if s.stateWriter != nil {
 				s.stateWriter.forget(acc.ID)
@@ -319,6 +329,10 @@ func (s *Server) handleBatchAccounts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetAccountDetail(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !keyFromRequest(r).Permissions.AllowsAccount(id) {
+		writeError(w, 403, "key_permission_denied", "无权查看此账号")
+		return
+	}
 	account, err := s.store.GetAccount(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -364,6 +378,7 @@ func (s *Server) handleGetAccountDetail(w http.ResponseWriter, r *http.Request) 
 		"checkin_history": checkins,
 	}
 	if cachedQuota := s.cachedAccountQuota(id); cachedQuota != nil && account.HasCredential && s.quotaSupported(account.Provider) {
+		cachedQuota.Limits = s.limitsFor(r.Context(), account)
 		payload["cached_quota"] = cachedQuota
 	}
 	writeJSON(w, http.StatusOK, payload)

@@ -35,7 +35,6 @@ func TestRequestCredentialReloadValidation(t *testing.T) {
 	for _, mode := range []string{"success", "mutated-input", "empty-result", "refresh-provider", "refresh-region", "replacement", "replacement-provider", "replacement-region", "account-provider", "account-region", "deleted", "initial-provider"} {
 		t.Run(mode, func(t *testing.T) {
 			db := openTestStore(t)
-			defer db.Close()
 			const id = "reload-account"
 			seedCredential(t, db, id, "workbuddy")
 			old := `{"access_token":"old"}`

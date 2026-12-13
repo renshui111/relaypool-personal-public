@@ -15,9 +15,24 @@ import (
 // 各平台真实存在的协议差异分别验证，所有密钥都是合成值。
 func TestOfficialProfilesAuthToolsAndThinking(t *testing.T) {
 	for _, p := range Profiles() {
+		// These two non-chat protocols have separate request/stream contract tests.
+		if p.ID == "typesafe" || p.ID == "antigravity" {
+			continue
+		}
 		t.Run(p.ID, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/chat/completions" {
+				if p.ID == "muse-app" && r.URL.Path == "/readyz" {
+					if r.Method != "GET" || r.Header.Get("Authorization") != "" {
+						t.Error("就绪检查不能发送密钥")
+					}
+					io.WriteString(w, `{"ready":true,"driver":{"driver":"browser"}}`)
+					return
+				}
+				path := "/chat/completions"
+				if p.ID == "opencode-zen" || p.ID == "opencode-go" {
+					path = "/openai/v1/chat/completions"
+				}
+				if r.URL.Path != path {
 					t.Error("请求路径错误")
 				}
 				if p.ID == "mimo" {

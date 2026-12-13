@@ -589,7 +589,7 @@ func setStringSlice(target *[]string, value *[]string) {
 }
 
 // ValidRoutingStrategies lists the accepted Routing values.
-var ValidRoutingStrategies = []string{"round-robin", "weighted-round-robin", "fill-first"}
+var ValidRoutingStrategies = []string{"round-robin", "weighted-round-robin", "fill-first", "adaptive"}
 
 // Validate rejects combinations that would silently do the wrong thing.
 func (c *Config) Validate() error {
@@ -614,7 +614,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	switch c.Routing {
-	case "round-robin", "weighted-round-robin", "fill-first":
+	case "round-robin", "weighted-round-robin", "fill-first", "adaptive":
 	default:
 		return fmt.Errorf("routing %q must be one of %s", c.Routing, strings.Join(ValidRoutingStrategies, ", "))
 	}

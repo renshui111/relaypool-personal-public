@@ -61,7 +61,7 @@ func newTestServerNoAdapter(t *testing.T) *Server {
 	st := openTestStore(t)
 
 	srv := New(Options{Config: cfg, Store: st, APIKey: "rp_test"})
-	t.Cleanup(func() { srv.Close(); st.Close() })
+	t.Cleanup(srv.Close)
 	return srv
 }
 

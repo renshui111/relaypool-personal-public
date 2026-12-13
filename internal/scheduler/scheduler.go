@@ -34,7 +34,8 @@ type AccountRef struct {
 	Region   string
 	Enabled  bool
 	// AutoCheckin opts an account into the daily check-in job.
-	AutoCheckin bool
+	AutoCheckin         bool
+	CredentialExpiresAt time.Time
 }
 
 // AccountSource lists the accounts to schedule.
@@ -51,6 +52,7 @@ type AccountSource interface {
 
 // Options tunes the scheduler.
 type Options struct {
+	VerifyDue func(context.Context)
 	// CatalogRefresh is how often each account's catalogue is refreshed.
 	CatalogRefresh time.Duration
 	// CheckinEnabled turns the daily check-in job on or off.
@@ -162,6 +164,22 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 	s.wg.Add(1)
 	go s.cooldownLoop(loopCtx)
+	if s.opts.VerifyDue != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-loopCtx.Done():
+					return
+				case <-ticker.C:
+					s.opts.VerifyDue(loopCtx)
+				}
+			}
+		}()
+	}
 	if s.opts.RetentionDays > 0 && s.pruneLogs != nil {
 		s.wg.Add(1)
 		go s.logPruneLoop(loopCtx)
@@ -174,6 +192,8 @@ func (s *Scheduler) Start(ctx context.Context) {
 	if s.opts.KeepaliveEnabled {
 		s.wg.Add(1)
 		go s.hourlyLoop(loopCtx, "keepalive", s.opts.KeepaliveHours, s.runKeepalive)
+		s.wg.Add(1)
+		go s.shortTokenLoop(loopCtx)
 	}
 
 	log.Printf("scheduler: started (catalog %s, checkin %v, keepalive %v)",
@@ -277,6 +297,13 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 		// A missing credential is expected for an account that has been added
 		// but not yet logged in, so this is not worth a warning on every tick.
 		return
+	}
+	if policy, ok := adapter.(provider.RefreshPolicy); ok && policy.NeedsRefresh(cred) {
+		cred, err = s.refreshAndReload(ctx, account.ID, adapter, cred)
+		if err != nil {
+			log.Printf("scheduler: credential renewal before catalog failed for %s (%s)", account.ID, account.Provider)
+			return
+		}
 	}
 	models, err := adapter.FetchCatalog(ctx, cred)
 	if err != nil {
@@ -424,7 +451,7 @@ func (s *Scheduler) Checkin(ctx context.Context, account AccountRef, manual bool
 
 	var result provider.CheckinResult
 	if policy, ok := adapter.(provider.CheckinRefreshPolicy); ok && policy.NeedsCheckinRefresh(cred) {
-		cred, err = s.refreshForCheckin(ctx, account.ID, adapter, cred)
+		cred, err = s.refreshAndReload(ctx, account.ID, adapter, cred)
 	}
 	if err == nil {
 		result, err = adapter.Checkin(ctx, cred)
@@ -448,10 +475,10 @@ func (s *Scheduler) Checkin(ctx context.Context, account AccountRef, manual bool
 	return result, nil
 }
 
-func (s *Scheduler) refreshForCheckin(ctx context.Context, accountID string, adapter provider.Provider, cred provider.Credential) (provider.Credential, error) {
+func (s *Scheduler) refreshAndReload(ctx context.Context, accountID string, adapter provider.Provider, cred provider.Credential) (provider.Credential, error) {
 	saver, ok := s.accounts.(CredentialSaver)
 	if !ok {
-		return provider.Credential{}, fmt.Errorf("无法持久保存签到登录态，未进行续期")
+		return provider.Credential{}, fmt.Errorf("无法持久保存登录态，未进行续期")
 	}
 	updated, err := refreshWithSnapshot(ctx, adapter, cred)
 	if err != nil {
@@ -467,9 +494,36 @@ func (s *Scheduler) refreshForCheckin(ctx context.Context, accountID string, ada
 		return provider.Credential{}, err
 	}
 	if latest.Provider != cred.Provider {
-		return provider.Credential{}, fmt.Errorf("账号渠道已变化，请重新领取")
+		return provider.Credential{}, fmt.Errorf("账号渠道已变化，请重试")
 	}
 	return latest, nil
+}
+
+// The daily keepalive cannot cover short-lived CodeArts STS credentials.
+// Limit proactive attempts to one per five minutes, with a separate check
+// before any catalog fetch (including the first fetch after a restart).
+func (s *Scheduler) shortTokenLoop(ctx context.Context) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.renewShortTokens(ctx)
+		}
+	}
+}
+func (s *Scheduler) renewShortTokens(ctx context.Context) {
+	for _, a := range s.accounts.SchedulableAccounts() {
+		if ctx.Err() != nil {
+			return
+		}
+		if a.Enabled && a.Provider == "codearts" && !a.CredentialExpiresAt.IsZero() && a.CredentialExpiresAt.Sub(s.now()) < 10*time.Minute {
+			s.keepaliveOne(ctx, a)
+		}
+	}
 }
 
 // runKeepalive refreshes tokens so the account stays warm.
@@ -505,6 +559,15 @@ func (s *Scheduler) keepaliveOne(ctx context.Context, account AccountRef) {
 	// in-flight request.
 	if !cred.ExpiresAt.IsZero() && cred.ExpiresAt.Sub(s.now()) > 6*time.Hour {
 		return
+	}
+	if account.Provider == "codearts" {
+		policy, ok := adapter.(provider.RefreshPolicy)
+		if !ok || !policy.NeedsRefresh(cred) {
+			return
+		}
+		if _, ok := s.accounts.(CredentialSaver); !ok {
+			return
+		}
 	}
 	refreshed, err := refreshWithSnapshot(ctx, adapter, cred)
 	if err != nil {

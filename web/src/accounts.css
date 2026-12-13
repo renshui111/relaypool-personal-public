@@ -4,6 +4,17 @@
 
 .accounts-page,.account-page { display:flex; flex-direction:column; gap:14px; }
 
+.acc-provider-guide { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; font-size:13px; margin:14px 0 6px; }
+.acc-provider-guide a { margin-inline-start:auto; color:var(--accent); }
+.acc-preview { font-size:13px; line-height:1.6; margin-top:12px; overflow-wrap:anywhere; }
+.acc-preview summary { cursor:pointer; font-weight:600; }
+.acc-preview-models { max-height:230px; overflow:auto; margin-top:6px; }
+.acc-preview-models > div { padding:6px 0; display:flex; flex-wrap:wrap; gap:4px 14px; border-top:1px solid var(--line); }
+.acc-preview-models button[aria-pressed="true"] { font-weight:700; border-color:currentColor; }
+.acc-preview-models small { color:var(--dim); }
+.acc-preview-error { color:var(--err); }
+.accd-model-chip { flex-wrap:wrap; overflow-wrap:anywhere; }
+
 /* ---------- 顶部指挥栏 ---------- */
 .acc-page-head {
   display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between;

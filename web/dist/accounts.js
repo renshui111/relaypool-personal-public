@@ -5,7 +5,7 @@
     const key=input?.api_key || input?.OPENAI_API_KEY;
     return typeof key==="string" && key.trim()?{auth_type:"api_key",key}: {auth_type:"oauth",key:""};
   };
-  const state=a=>!a.enabled?"disabled":!a.has_credential?"missing":a.status==="cooldown"?"cooldown":a.status==="ready" && a.ready!==false?"ready":"unverified";
+  const state=a=>!a.enabled?"disabled":!a.has_credential?"missing":a.status==="cooldown"?"cooldown":a.status==="ready" && a.ready!==false && (!a.verification_state || a.verification_state==="verified")?"ready":"unverified";
   const isAttention=a=>["cooldown","missing","unverified"].includes(state(a));
   const num=v=>typeof v==="number" && Number.isFinite(v) && v>=0;
   function stripModelWrappers(modelId){
@@ -80,7 +80,48 @@
     if(!parts.length && a.remote_uid)parts.push("UID:"+a.remote_uid);
     return parts.join(" · ");
   }
+  function buildCredential(f,p) {
+    const models = [...new Set(f.api_models.split(/[\s,，]+/).filter(Boolean))];
+    if (f.auth_type === "api_key" && !f.rawJSON) {
+      if (!f.api_key.trim()) throw Error("请填写该平台的 API 密钥");
+      if (p.models_required && !models.length) throw Error("该平台需要填写实际模型 ID");
+      let endpoint = f.api_base_url.trim().replace(/\/+$/,"");
+      if (!endpoint) throw Error("请填写 API 基础地址");
+      if (/\/(chat\/completions|responses|messages|models)$/.test(endpoint)) throw Error("请填写基础地址，去掉末尾的具体接口路径");
+      if (endpoint.includes("{workspace_id}")) {
+        if (!/^[a-zA-Z0-9-]+$/.test(f.workspace_id.trim())) throw Error("请填写有效的百炼业务空间 ID");
+        endpoint = endpoint.replaceAll("{workspace_id}",f.workspace_id.trim());
+      }
+      const preset=(p.endpoints||[]).find(e=>e.url===f.api_base_url.trim().replace(/\/+$/,""));
+      if (preset && preset.region !== f.region) throw Error("地区与官方地址不一致，请重新选择站点");
+      const apiKey=f.api_key.trim();
+      if (/^(Bearer\s+|\{)/i.test(apiKey)) throw Error("密钥栏只填密钥本身，请去掉 Bearer 前缀或从文件导入 JSON");
+      const credential={base_url:endpoint,api_key:apiKey,models};
+      if(f.provider==="muse-app" && f.bridgeAccount?.trim())credential.bridge_account_id=f.bridgeAccount.trim();
+      return JSON.stringify(credential);
+    }
+    const raw=f.credential.trim();
+    if (!raw) {
+      if (f.provider==="workbuddy") return "";
+      throw Error("请导入本人客户端凭证或使用浏览器授权");
+    }
+    let value;
+    try {value=JSON.parse(raw);} catch {throw Error("凭证不是合法的 JSON");}
+    if (!value || typeof value!=="object" || Array.isArray(value)) throw Error("凭证须为 JSON 对象");
+    if (["qoder","trae","trae-intl"].includes(f.provider)) {
+      if (!value.region && !value.auth?.region) value.region=f.region;
+      if (f.provider==="trae"){value.variant=f.trae_variant;value.scene=f.trae_scene;}
+    }
+    if (f.provider!=="workbuddy" && models.length) value.models=models;
+    if (f.provider==="gemini" && value.type!=="service_account" && value.mode!=="vertex" && !f.rawJSON) {
+      value.mode="code_assist";
+      value.base_url="https://cloudcode-pa.googleapis.com/v1internal";
+      for(const k of ["project_id","client_id","client_secret"]) if(f[k].trim())value[k]=f[k].trim();
+    }
+    return JSON.stringify(value);
+  }
   window.RPAccounts={
+    buildCredential,
     state,credentialKind,classifyModel,quotaProgress,groupModels,identityLabel,
     region(input,family){
       const auth=input.auth || input;const region=auth.region || input.region;
@@ -91,8 +132,8 @@
       try{domain=new URL(domain.includes("://")?domain:"https://"+domain).hostname;}catch{return "";}
       const match=base=>domain===base || domain.endsWith("."+base);
       if(family==="workbuddy"){
-        if(["www.workbuddy.ai","www.codebuddy.ai"].some(match))return "global";
-        if(["codebuddy.cn","copilot.tencent.com"].some(match))return "cn";
+        if(["workbuddy.ai","codebuddy.ai","workbuddy.com"].some(match))return "global";
+        if(["codebuddy.cn","workbuddy.cn","copilot.tencent.com"].some(match))return "cn";
       }
       if(family==="qoder"){if(["qoder.com","qoder.sh"].some(match))return "global";if(match("qoder.cn"))return "cn";}
       if(family==="trae" && match("trae.cn"))return "cn";

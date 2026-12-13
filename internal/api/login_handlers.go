@@ -3,8 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -204,11 +204,12 @@ func (s *Server) handleStartAccountLogin(w http.ResponseWriter, r *http.Request)
 
 // handleAccountLoginStatus polls one login in progress.
 func (s *Server) handleAccountLoginStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	id := r.PathValue("id")
 	pending, ok := s.getLogin(id)
 	if !ok {
 		// Claude 的回调会先保存账号；随后到达的轮询仍能获知完成结果。
-		if s.replyCompletedClaudeLogin(w, r.Context(), id) || s.replyCompletedWorkBuddyLogin(w, r.Context(), id) {
+		if s.replyCompletedMuseLogin(w, r.Context(), id) || s.replyCompletedClaudeLogin(w, r.Context(), id) || s.replyCompletedWorkBuddyLogin(w, r.Context(), id) {
 			return
 		}
 		writeError(w, http.StatusNotFound, "not_found",
@@ -305,8 +306,8 @@ func (s *Server) saveWorkBuddyLogin(r *http.Request, pending pendingLogin, cred 
 		return store.Account{}, errors.New("the account could not be read back")
 	}
 	s.invalidateQuotaCache(targetAccountID)
-	s.pool.ResetCredentialHealth(targetAccountID)
 	s.pool.Upsert(s.accountPoolItem(account))
+	s.pool.ResetCredentialHealth(targetAccountID)
 	return account, nil
 }
 
@@ -338,7 +339,7 @@ func (s *Server) storeBrowserCredential(r *http.Request, pending pendingLogin, c
 			"enterprise_id": cred.EnterpriseID,
 		},
 	})
-	return s.store.UpsertCredential(r.Context(), store.Credential{
+	return s.store.ReplaceCredential(r.Context(), store.Credential{
 		AccountID:    pending.account.ID,
 		RemoteUID:    remoteUID,
 		Format:       workbuddy.CredentialFormat,
@@ -549,6 +550,15 @@ func (s *Server) finishLogin(id string, succeeded bool) bool {
 	s.loginMu.Unlock()
 	if !ok {
 		return false
+	}
+	if pending.flow != nil {
+		if a, err := s.registry.Lookup(pending.provider); err == nil {
+			if closer, ok := a.(interface {
+				EndLogin(*provider.BrowserLoginSession, bool)
+			}); ok {
+				closer.EndLogin(pending.flow.session, succeeded)
+			}
+		}
 	}
 	if pending.provider == workbuddy.Family {
 		if client := s.workbuddyLoginClient(); client != nil {

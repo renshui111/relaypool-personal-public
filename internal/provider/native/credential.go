@@ -38,6 +38,25 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 	}
 	defaults := map[string]string{"claude": "https://api.anthropic.com/v1", "gemini": "https://generativelanguage.googleapis.com/v1beta", "openai": "https://api.openai.com/v1", "codex": "https://chatgpt.com/backend-api/codex"}
 	mode := str(input, "mode")
+	if c.family == "grok" || c.family == "antigravity" {
+		defaultURL := "https://api.x.ai/v1"
+		if c.family == "grok" && str(input, "base_url") == "https://cli-chat-proxy.grok.com/v1" {
+			if !strings.Contains(" "+str(input, "scope")+" ", " grok-cli:access ") {
+				return provider.Credential{}, fmt.Errorf("该入口需要本人已获 grok-cli:access 授权的客户端令牌")
+			}
+			defaultURL = "https://cli-chat-proxy.grok.com/v1"
+		}
+		if c.family == "antigravity" {
+			defaultURL = "https://cloudcode-pa.googleapis.com/v1internal"
+			if str(input, "project_id") == "" {
+				return provider.Credential{}, fmt.Errorf("需要已获授权的项目 ID")
+			}
+		}
+		if mode != c.family || str(input, "access_token") == "" || str(input, "api_key") != "" || (str(input, "base_url") != "" && str(input, "base_url") != defaultURL) {
+			return provider.Credential{}, fmt.Errorf("授权账号仅限官方入口")
+		}
+		defaults[c.family] = defaultURL
+	}
 	if c.family == "gemini" && mode == "code_assist" {
 		defaults[c.family] = "https://cloudcode-pa.googleapis.com/v1internal"
 		if str(input, "project_id") == "" {
@@ -64,7 +83,11 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 		}
 		fields["scope"] = strings.Join(scopes, " ")
 	}
-	if fields["api_key"] == "" && fields["access_token"] == "" {
+	if err := cloudFields(c.family, input, fields); err != nil {
+		return provider.Credential{}, err
+	}
+	mode = fields["mode"]
+	if mode != "vertex" && mode != "bedrock" && fields["api_key"] == "" && fields["access_token"] == "" {
 		return provider.Credential{}, fmt.Errorf("需要 API 密钥或客户端登录态 access_token")
 	}
 	if c.family == "openai" && fields["api_key"] == "" {
@@ -89,8 +112,8 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 			return provider.Credential{}, fmt.Errorf("Codex 登录态缺少 account_id")
 		}
 	}
-	if c.family == "gemini" && mode != "" && mode != "api" && mode != "code_assist" {
-		return provider.Credential{}, fmt.Errorf("Gemini mode 只支持 api 或 code_assist")
+	if c.family == "gemini" && mode != "" && mode != "api" && mode != "vertex" && mode != "code_assist" {
+		return provider.Credential{}, fmt.Errorf("Gemini mode 只支持 api、vertex 或 code_assist")
 	}
 	if mode == "code_assist" && fields["api_key"] != "" {
 		return provider.Credential{}, fmt.Errorf("Code Assist 需要 OAuth 登录态，不能使用 API 密钥")
@@ -112,6 +135,9 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 				return provider.Credential{}, fmt.Errorf("模型名称不能为空")
 			}
 		}
+	}
+	if (mode == "bedrock" || mode == "vertex") && len(models) == 0 {
+		return provider.Credential{}, fmt.Errorf("云服务账号需填写实际可用 models")
 	}
 	fields["models"] = string(marshal(models))
 	expires := expiry(input["expires_at"])
@@ -226,6 +252,8 @@ func (c *Client) refreshOnce(ctx context.Context, key string, cred provider.Cred
 }
 func (c *Client) refreshHTTP(ctx context.Context, cred provider.Credential) (map[string]any, error) {
 	endpoints := map[string]string{"claude": browserlogin.ClaudeTokenURL, "gemini": "https://oauth2.googleapis.com/token", "codex": "https://auth.openai.com/oauth/token"}
+	endpoints["grok"] = "https://auth.x.ai/oauth2/token"
+	endpoints["antigravity"] = endpoints["gemini"]
 	endpoint := endpoints[c.family]
 	if c.tokenURL != "" {
 		endpoint = c.tokenURL
@@ -265,7 +293,7 @@ func (c *Client) refreshHTTP(ctx context.Context, cred provider.Credential) (map
 		for k, v := range payload {
 			form.Set(k, v.(string))
 		}
-		if c.family == "gemini" {
+		if c.family == "gemini" || ((c.family == "grok" || c.family == "antigravity") && cred.Field("client_secret") != "") {
 			form.Set("client_secret", cred.Field("client_secret"))
 		}
 		content = form.Encode()

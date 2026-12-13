@@ -7,14 +7,16 @@ import (
 
 // QuotaAmount 保留平台计量单位；缺失值不当成零，货币不当成 Token。
 type QuotaAmount struct {
-	Label     string   `json:"label"`
-	Unit      string   `json:"unit"`
-	Remaining *float64 `json:"remaining,omitempty"`
-	Used      *float64 `json:"used,omitempty"`
-	Total     *float64 `json:"total,omitempty"`
+	ResetAt   time.Time `json:"reset_at,omitzero"`
+	Label     string    `json:"label"`
+	Unit      string    `json:"unit"`
+	Remaining *float64  `json:"remaining,omitempty"`
+	Used      *float64  `json:"used,omitempty"`
+	Total     *float64  `json:"total,omitempty"`
 }
 
 type QuotaSnapshot struct {
+	Limits    []LimitReport `json:"limits,omitempty"`
 	State     string        `json:"state"`
 	Amounts   []QuotaAmount `json:"amounts,omitempty"`
 	CheckedAt time.Time     `json:"checked_at,omitzero"`

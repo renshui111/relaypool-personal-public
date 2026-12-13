@@ -251,6 +251,33 @@ type ChatResult struct {
 	NativeOutput json.RawMessage
 }
 
+// ValidCompletion excludes refusals and provider errors from account verification.
+func ValidCompletion(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "", "stop", "length", "tool_calls", "function_call", "end_turn", "max_tokens", "tool_use", "stop_sequence":
+		return true
+	}
+	return false
+}
+
+func (c *ChatResult) HasOutput() bool {
+	if c == nil || !ValidCompletion(c.FinishReason) {
+		return false
+	}
+	if strings.TrimSpace(c.Message.ContentText()) != "" {
+		return true
+	}
+	var calls []struct{ Function struct{ Name string } }
+	if json.Unmarshal(c.Message.ToolCalls, &calls) == nil {
+		for _, call := range calls {
+			if strings.TrimSpace(call.Function.Name) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Stream is an open SSE response from an upstream.
 //
 // The adapter is responsible for sanitizing the stream before it reaches the
@@ -258,6 +285,9 @@ type ChatResult struct {
 // flood of empty chunks, so cleaning has to happen in the adapter that knows
 // the quirk.
 type Stream struct {
+	// NormalizeChunk optionally adapts a parsed chat chunk to the common wire
+	// format. Return true only if the transport needs to re-encode the frame.
+	NormalizeChunk func(map[string]any) bool
 	// Body must be closed by the caller.
 	Body io.ReadCloser
 	// ContentType is echoed to the client.

@@ -302,7 +302,31 @@
       get shouldRequestUsage(){const provider=this.selectedAccount?.provider||this.models.find(m=>m.id===this.current.model)?.owned_by;return this.requestUsage && ["openai","openai-compatible","deepseek","grok","qwen","glm","kimi","doubao","hunyuan","mimo"].includes(provider);},
       get enabledAccounts(){return this.accounts.filter(a=>a.enabled && this.accountAllowed(a.id));},
       accountAllowed(id){return !!this.keyPolicy && (this.keyPolicy.all_accounts || this.keyPolicy.account_ids.includes(id));},
-      modelAllowed(id,channel=""){if(!this.keyPolicy)return false;if(this.keyPolicy.all_models)return true;const canon=v=>String(v).trim().toLowerCase().replace(/[_ ]/g,"-");const slash=id.indexOf("/");if(slash>0){channel=id.slice(0,slash);id=id.slice(slash+1);}const resolve=name=>{const value=canon(name);const row=this.models.find(m=>m && (canon(m.id)===value || (m.variants||[]).some(v=>(!channel || v.provider===channel)&&canon(v.model)===value)));return row?canon(row.id):value;};return this.keyPolicy.models.some(rule=>{const at=rule.indexOf("/");return at<0 ? resolve(rule)===resolve(id) : rule.slice(0,at)===channel && resolve(rule.slice(at+1))===resolve(id);});},
+      modelAllowed(id,channel=""){
+        if(!this.keyPolicy)return false;
+        if(this.keyPolicy.all_models)return true;
+        const canon=v=>String(v).trim().toLowerCase().replace(/[_ ]/g,"-");
+        // Pinned accounts and variants already identify the channel. Preserve
+        // any organization prefix in the upstream model name.
+        const slash=id.indexOf("/");
+        if(!channel && slash>0){channel=id.slice(0,slash);id=id.slice(slash+1);}
+        const resolve=name=>{
+          const value=canon(name);
+          const row=this.models.find(m=>m && (canon(m.id)===value ||
+            (m.variants||[]).some(v=>(!channel || v.provider===channel)&&canon(v.model)===value)));
+          return row?canon(row.id):value;
+        };
+        const model=resolve(id);
+        return this.keyPolicy.models.some(rule=>{
+          const at=rule.indexOf("/");
+          if(at<0)return resolve(rule)===model;
+          if(rule.slice(0,at)===channel && resolve(rule.slice(at+1))===model)return true;
+          // Treat organization/name as a bare model only when confirmed
+          // by the permission-filtered server catalog.
+          return canon(rule)===model && this.models.some(m=>canon(m.id)===model &&
+            (m.variants||[]).some(v=>v.provider===channel && canon(v.model)===canon(id)));
+        });
+      },
       get selectedAccount(){return this.accounts.find(a=>a.id===this.current.account);},
       get availableModels(){
         const models=this.current.account ? (this.selectedAccount?.models||[]).map(id=>({id})) : this.models;

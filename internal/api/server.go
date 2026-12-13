@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/relaypool/relaypool/internal/provider"
 	"github.com/relaypool/relaypool/internal/provider/compatible"
 	"github.com/relaypool/relaypool/internal/provider/huawei"
+	"github.com/relaypool/relaypool/internal/provider/muse"
 	"github.com/relaypool/relaypool/internal/provider/native"
 	"github.com/relaypool/relaypool/internal/provider/subscriptions"
 	"github.com/relaypool/relaypool/internal/provider/workbuddy"
@@ -39,9 +41,10 @@ type Options struct {
 
 // Server serves the gateway HTTP API.
 type Server struct {
-	cfg   config.Config
-	store *store.Store
-	mux   *http.ServeMux
+	images imageTasks
+	cfg    config.Config
+	store  *store.Store
+	mux    *http.ServeMux
 	// startedAt anchors uptime reporting.
 	startedAt time.Time
 
@@ -73,11 +76,12 @@ type Server struct {
 	// 管理修改和整池重载串行，避免旧数据库快照覆盖刚生效的配置。
 	accountMu sync.Mutex
 	// 同一服务一次只运行一轮批量测试，避免重复点击消耗上游额度。
-	accountTestMu sync.Mutex
-	loginStartMu  sync.Mutex
-	inspectionMu  sync.Mutex
-	quotaCache    map[string]*quotaCacheEntry
-	benefits      benefitFeed
+	accountTestMu  sync.Mutex
+	loginStartMu   sync.Mutex
+	inspectionMu   sync.Mutex
+	quotaCache     map[string]*quotaCacheEntry
+	observedLimits map[string]limitSamples
+	benefits       benefitFeed
 
 	// 流式响应只限制单次阻塞写入，测试可缩短期限复核慢速连接。
 	streamWriteTimeout time.Duration
@@ -108,7 +112,12 @@ func New(opts Options) *Server {
 	registry.Register(huawei.New(huawei.CodeArts, compatibleConfig))
 	registry.Register(huawei.New(huawei.OfficeAce, compatibleConfig))
 	for _, profile := range compatible.Profiles() {
-		registry.Register(compatible.NewFor(profile.ID, profile.DefaultBaseURL, compatibleConfig))
+		base := compatible.NewFor(profile.ID, profile.DefaultBaseURL, compatibleConfig)
+		if profile.ID == "muse-code" || profile.ID == "muse-app" {
+			registry.Register(muse.New(base, opts.Config.DataDir, compatibleConfig))
+		} else {
+			registry.Register(base)
+		}
 	}
 	registry.Register(compatible.New(compatibleConfig))
 	registry.Register(workbuddy.New(workbuddy.Config{
@@ -124,7 +133,11 @@ func New(opts Options) *Server {
 	if opts.Store != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if savedRouting, err := opts.Store.GetSetting(ctx, store.SettingPoolRouting); err == nil && strings.TrimSpace(savedRouting) != "" {
-			accountPool.SetStrategy(savedRouting)
+			strategy, raw, _ := strings.Cut(savedRouting, ":")
+			accountPool.SetStrategy(strategy)
+			if n, err := strconv.Atoi(raw); err == nil {
+				accountPool.SetThreshold(n)
+			}
 		}
 		cancel()
 	}
@@ -172,6 +185,7 @@ func New(opts Options) *Server {
 		registry:    registry,
 		OnRefreshed: s.pool.ResetCredentialHealth,
 	}, executor.Options{
+		ObserveLimits:        s.captureLimits,
 		MaxAttempts:          defaultAttempts(opts.Config),
 		DefaultCooldown:      opts.Config.Pool.DefaultCooldown,
 		MaxRetryAfter:        opts.Config.Pool.MaxRetryAfter,
@@ -198,6 +212,7 @@ func New(opts Options) *Server {
 	// poll, because polling is exactly what an abandoned login does not do.
 	loginCtx, loginCancel := context.WithCancel(context.Background())
 	s.loginCancel = loginCancel
+	s.images.ctx = loginCtx
 	s.startLoginSweeper(loginCtx)
 	s.routes()
 	return s
@@ -277,10 +292,14 @@ func (s *Server) wireScheduler() {
 		},
 	}
 
+	opts := scheduler.FromConfig(s.cfg)
+	if s.store != nil {
+		opts.VerifyDue = s.verifyDue
+	}
 	s.scheduler = scheduler.New(s.registry, accounts, credentialSource{
 		store:    s.store,
 		registry: s.registry,
-	}, scheduler.FromConfig(s.cfg))
+	}, opts)
 
 	// The sweep callback is how the scheduler clears expired cooldowns without
 	// importing the pool package.
@@ -362,6 +381,7 @@ func (s *Server) persistAccountState(item pool.Item) {
 // It exists so a clean shutdown persists the final cooldown state: a restart
 // immediately after would otherwise let a cooling account be retried.
 func (s *Server) Close() {
+	s.images.stop()
 	// Stop the login sweeper first: it touches the store and the pool, so it
 	// must not run while those are being torn down.
 	if s.loginCancel != nil {
@@ -369,6 +389,14 @@ func (s *Server) Close() {
 	}
 	if s.scheduler != nil {
 		s.scheduler.Stop()
+	}
+	for _, name := range []string{"muse-app", "muse-code"} {
+		if s.registry != nil {
+			adapter, _ := s.registry.Lookup(name)
+			if c, ok := adapter.(*muse.Client); ok {
+				c.Close()
+			}
+		}
 	}
 	if s.stateWriter != nil {
 		s.stateWriter.stop()
@@ -400,6 +428,7 @@ func poolItemFromAccount(account store.Account) pool.Item {
 		ModelBackoff:     account.Runtime.ModelBackoff,
 		ModelLastKind:    account.Runtime.ModelLastKind,
 		ProvenModels:     account.Runtime.ProvenModels,
+		Binding:          account.Runtime.Binding,
 	}
 }
 
@@ -468,6 +497,17 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /v1/models", s.auth(http.HandlerFunc(s.handleUnifiedModels)))
 	s.mux.Handle("POST /v1/chat/completions", s.auth(http.HandlerFunc(s.handleChatCompletions)))
 	s.mux.Handle("POST /v1/messages", s.auth(http.HandlerFunc(s.handleMessages)))
+	for _, route := range []string{"POST /v1/images/edits", "POST /v1/videos/edits", "POST /v1/videos/extensions", "POST /api/v3/contents/generations/tasks", "GET /api/v3/contents/generations/tasks/{id}", "DELETE /api/v3/contents/generations/tasks/{id}", "DELETE /v1/videos/{id}", "POST /v1/tts", "POST /v1/stt", "POST /v1/embeddings", "POST /v1/audio/speech", "POST /v1/audio/transcriptions", "POST /v1/web_search", "POST /v1/x_search", "POST /v1/systemone"} {
+		s.mux.Handle(route, s.auth(http.HandlerFunc(s.handleMedia)))
+	}
+	for _, route := range []string{"POST /v1/images/generations/async", "POST /v1/images/edits/async", "POST /v1/images/batches", "GET /v1/images/tasks/{id}", "DELETE /v1/images/tasks/{id}"} {
+		s.mux.Handle(route, s.auth(http.HandlerFunc(s.handleImageTask)))
+	}
+	s.mux.Handle("POST /v1/images/generations", s.auth(http.HandlerFunc(s.handleMedia)))
+	s.mux.Handle("POST /v1/videos", s.auth(http.HandlerFunc(s.handleMedia)))
+	s.mux.Handle("POST /v1/videos/generations", s.auth(http.HandlerFunc(s.handleMedia)))
+	s.mux.Handle("GET /v1/videos/{id}/content", s.auth(http.HandlerFunc(s.handleMedia)))
+	s.mux.Handle("GET /v1/videos/{id}", s.auth(http.HandlerFunc(s.handleMedia)))
 	s.mux.Handle("POST /v1/responses", s.auth(http.HandlerFunc(s.handleResponses)))
 
 	// Admin surface.
@@ -476,11 +516,14 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/benefits/{id}", s.auth(http.HandlerFunc(s.handleBenefitDetail)))
 	s.mux.Handle("GET /admin/accounts", s.auth(http.HandlerFunc(s.handleListAccounts)))
 	s.mux.Handle("GET /admin/accounts/overview", s.auth(http.HandlerFunc(s.handleAccountsOverview)))
+	s.mux.Handle("POST /admin/accounts/preview", s.auth(http.HandlerFunc(s.handleAccountPreview)))
 	s.mux.Handle("POST /admin/accounts/quotas", s.auth(http.HandlerFunc(s.handleBatchAccountQuotas)))
 	s.mux.Handle("POST /admin/accounts/batch", s.auth(http.HandlerFunc(s.handleBatchAccounts)))
 	s.mux.Handle("POST /admin/accounts/test", s.auth(http.HandlerFunc(s.handleTestAccounts)))
 	s.mux.Handle("POST /admin/accounts/{id}/chat/completions", s.auth(http.HandlerFunc(s.handleAccountChat)))
 	s.mux.Handle("POST /admin/accounts", s.auth(http.HandlerFunc(s.handleCreateAccount)))
+	s.mux.Handle("GET /admin/accounts/{id}/inspect/verification", s.auth(http.HandlerFunc(s.handleVerification)))
+	s.mux.Handle("PUT /admin/accounts/{id}/inspect/verification", s.auth(http.HandlerFunc(s.handleVerification)))
 	s.mux.Handle("GET /admin/accounts/{id}", s.auth(http.HandlerFunc(s.handleGetAccount)))
 	s.mux.Handle("GET /admin/accounts/{id}/inspect/detail", s.auth(http.HandlerFunc(s.handleGetAccountDetail)))
 	s.mux.Handle("GET /admin/accounts/{id}/inspect/quota", s.auth(http.HandlerFunc(s.handleAccountQuota)))
@@ -528,6 +571,7 @@ func (s *Server) routes() {
 
 	// Exposure information, so a client can tell which caution level applies.
 	s.mux.Handle("GET /admin/access", s.auth(http.HandlerFunc(s.handleAccessInfo)))
+	s.mux.Handle("GET /admin/pool/diagnose", s.auth(http.HandlerFunc(s.handleDiagnosis)))
 	s.mux.Handle("GET /admin/pool/routing", s.auth(http.HandlerFunc(s.handleGetPoolRouting)))
 	s.mux.Handle("PUT /admin/pool/routing", s.auth(http.HandlerFunc(s.handlePutPoolRouting)))
 

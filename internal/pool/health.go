@@ -310,6 +310,9 @@ func (p *Pool) MarkDown(id string, d time.Duration, errMsg string) {
 func (p *Pool) CooldownScope(item Item, publicModel string) string {
 	now := time.Now()
 	want := routeModel(publicModel)
+	if !itemDown(item, now) && item.modelReserve(want).After(now) {
+		return want
+	}
 	if want == "" || item.ModelDownUntil == nil {
 		return ""
 	}

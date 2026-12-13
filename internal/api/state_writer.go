@@ -194,8 +194,8 @@ func (w *stateWriter) flush(parent context.Context) {
 
 func runtimeFromItem(item pool.Item) store.AccountRuntime {
 	return store.AccountRuntime{
-		GroupDownUntil: item.GroupDownUntil,
-		DownUntil:      item.DownUntil, LastError: item.LastError, LastKind: item.LastKind,
+		Binding: item.Binding, GroupDownUntil: item.GroupDownUntil,
+		DownUntil: item.DownUntil, LastError: item.LastError, LastKind: item.LastKind,
 		BackoffLevel: item.BackoffLevel, ModelDownUntil: item.ModelDownUntil,
 		ModelBackoff: item.ModelBackoff, ModelLastKind: item.ModelLastKind, ProvenModels: item.ProvenModels,
 	}

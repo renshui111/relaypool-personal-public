@@ -189,6 +189,9 @@ func DecodeCredential(payload []byte) (Credential, error) {
 			Nickname     string `json:"nickname"`
 		} `json:"account"`
 		Auth struct {
+			SnakeAccess  string `json:"access_token"`
+			SnakeRefresh string `json:"refresh_token"`
+			SnakeExpiry  int64  `json:"expires_at"`
 			AccessToken  string `json:"accessToken"`
 			RefreshToken string `json:"refreshToken"`
 			ExpiresAt    int64  `json:"expiresAt"`
@@ -196,11 +199,12 @@ func DecodeCredential(payload []byte) (Credential, error) {
 		} `json:"auth"`
 	}
 	if err := json.Unmarshal(payload, &nested); err == nil {
-		if nested.Auth.AccessToken != "" || nested.Account.UID != "" {
+		token := firstNonEmpty(nested.Auth.AccessToken, nested.Auth.SnakeAccess)
+		if strings.TrimSpace(token) != "" {
 			return Credential{
-				AccessToken:  nested.Auth.AccessToken,
-				RefreshToken: nested.Auth.RefreshToken,
-				ExpiresAt:    nested.Auth.ExpiresAt,
+				AccessToken:  token,
+				RefreshToken: firstNonEmpty(nested.Auth.RefreshToken, nested.Auth.SnakeRefresh),
+				ExpiresAt:    firstNonZero(nested.Auth.ExpiresAt, nested.Auth.SnakeExpiry),
 				Domain:       nested.Auth.Domain,
 				UID:          nested.Account.UID,
 				EnterpriseID: nested.Account.EnterpriseID,

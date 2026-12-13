@@ -2,6 +2,7 @@ package pool
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -510,34 +511,41 @@ func TestBackoffLadderIsCapped(t *testing.T) {
 	}
 }
 
-// A different failure kind must restart the ladder rather than inherit the
-// previous streak's length.
+// A new failure kind restarts the streak. An outstanding cooldown remains
+// binding until its deadline, even if a late failure asks for a shorter wait.
 func TestKindChangeResetsLadder(t *testing.T) {
-	p := New(StrategyRoundRobin)
-	p.Upsert(item("acc_a"))
+	for _, tc := range []struct {
+		name          string
+		elapsed, want time.Duration
+	}{
+		{"keep later deadline", 0, 2 * time.Minute},
+		{"extend active cooldown", 90 * time.Second, time.Minute},
+		{"restart after expiry", 2 * time.Minute, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := New(StrategyRoundRobin)
+				p.SetBreakerCooldown(30*time.Second, 5*time.Minute)
+				p.Upsert(item("acc_a"))
+				for i := 0; i < 3; i++ {
+					p.MarkClassified("acc_a", Classified{Kind: KindRateLimit, Cooldown: time.Minute}, 1)
+				}
+				before, _ := p.ByID("acc_a")
+				if remaining := time.Until(before.DownUntil); before.BackoffLevel != 3 || remaining != 2*time.Minute {
+					t.Fatalf("after rate limits: level=%d, remaining=%s", before.BackoffLevel, remaining)
+				}
 
-	// Trip the ladder with repeats of one kind.
-	for i := 0; i < 3; i++ {
-		p.MarkClassified("acc_a", Classified{Kind: KindRateLimit, Cooldown: time.Minute}, 1)
-	}
-	afterRepeats, _ := p.ByID("acc_a")
-	if afterRepeats.BackoffLevel < 3 {
-		t.Fatalf("expected the ladder to climb past 3, got %d", afterRepeats.BackoffLevel)
-	}
-	repeatCooldown := time.Until(afterRepeats.DownUntil)
-
-	// A different kind is a new problem, so the ladder restarts at step 1
-	// and the resulting cooldown must be shorter than the accumulated one.
-	p.MarkClassified("acc_a", Classified{Kind: KindAuth, Cooldown: time.Minute}, 1)
-	afterChange, _ := p.ByID("acc_a")
-
-	if afterChange.BackoffLevel != 1 {
-		t.Errorf("kind change should restart the ladder at 1, got %d", afterChange.BackoffLevel)
-	}
-	changeCooldown := time.Until(afterChange.DownUntil)
-	if changeCooldown >= repeatCooldown {
-		t.Errorf("kind change should shorten the cooldown: repeat=%s change=%s",
-			repeatCooldown, changeCooldown)
+				time.Sleep(tc.elapsed)
+				p.MarkClassified("acc_a", Classified{Kind: KindAuth, Cooldown: time.Minute}, 1)
+				after, _ := p.ByID("acc_a")
+				if after.LastKind != KindAuth || after.BackoffLevel != 1 {
+					t.Errorf("after kind change: kind=%s, level=%d, want auth at level 1", after.LastKind, after.BackoffLevel)
+				}
+				if remaining := time.Until(after.DownUntil); remaining != tc.want {
+					t.Errorf("cooldown remaining=%s, want %s", remaining, tc.want)
+				}
+			})
+		})
 	}
 }
 

@@ -26,7 +26,9 @@ WorkBuddy 国内聊天与目录默认使用[桌面端身份配置](docs/WORKBUDD
 
 ## 快速启动
 
-先安装并启动 Docker，确保以下命令可用：
+如需从账号池直接登录 Muse App，请在有 Edge 或 Chrome 的桌面会话中运行网关。默认 Docker 容器没有可交互桌面，参见 [Muse 本机接入](docs/MUSE.md)。
+
+使用容器时，先安装并启动 Docker，确保以下命令可用：
 
 ```console
 docker version
@@ -72,6 +74,8 @@ docker exec relaypool /app/relaypool -show-api-key
 | 文档 | 内容 |
 | --- | --- |
 | [Docker 部署](docs/DEPLOYMENT.md) | 环境、安装、端口、出站代理、日常启动停止 |
+| [Muse 客户端与媒体](docs/MUSE.md) | 直接在账号池登录 Muse Code 和 Muse App，无需独立桥接服务。另支持 Meta Model API |
+| [逐平台接入和核验表](docs/PROVIDERS.md) | 54 个渠道的凭证来源、地区与地址、目录、额度和测试覆盖 |
 | [使用说明](docs/USAGE.md) | 平台接入、账号池、密钥、聊天、预设和日志 |
 | [福利中心](docs/BENEFITS.md) | 福利目录、领取步骤、已接入账号一键领取及来源状态 |
 | [更新公告](docs/ANNOUNCEMENTS.md) | 弹窗行为、公告内容维护和随代码发布的方法 |

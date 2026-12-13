@@ -106,6 +106,21 @@ check('统一型号可按平台搜索且显示跨平台提示和原名',()=>{ass
 check('统一名称权限匹配原始拼写但保留平台限制',()=>{assert.equal(vm.modelAllowed('GLM-5-2','workbuddy'),true);assert.equal(vm.modelAllowed('glm.5.2','officeace'),false);});
 vm.current.account='fixture';account.provider='workbuddy';account.models=['GLM-5-2'];
 check('固定账号仍能选中统一名称白名单对应的上游原名',()=>assert.equal(vm.availableModels[0].id,'GLM-5-2'));
+check('聚合渠道白名单保留原始厂商前缀并区分其他渠道',()=>{
+  const prev=vm.models;
+  vm.models=[{id:'openrouter/openai/test',providers:['openrouter'],variants:[{provider:'openrouter',model:'openai/test'}]}];
+  account.provider='openrouter';account.models=['openai/test'];vm.keyPolicy.models=['openrouter/openai/test'];
+  assert.equal(vm.availableModels[0].id,'openai/test');
+  assert.equal(vm.modelAllowed('openai/test','deepinfra'),false);
+  vm.current.account='';
+  assert.equal(vm.availableModels[0].id,'openrouter/openai/test');
+  vm.keyPolicy.models=['openai/test'];
+  assert.equal(vm.availableModels.length,0);
+  vm.models=[{id:'org/test',providers:['deepinfra'],variants:[{provider:'deepinfra',model:'Org/test'}]}];
+  vm.keyPolicy.models=['org/test'];
+  assert.equal(vm.availableModels.length,1);
+  vm.models=prev;account.provider='workbuddy';account.models=['GLM-5-2'];
+});
 vm.keyPolicy=null;vm.current.account='';
 check('权限读取失败时统一型号仍不可选',()=>assert.equal(vm.availableModels.length,0));
 const blocks=scope.window.RPChat.parseBlocks('前文说明\n```go\nfmt.Println("<div>hi</div>")\n```\n后文总结');

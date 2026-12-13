@@ -45,7 +45,7 @@ func finish(value string) string {
 		return "tool_calls"
 	case "max_tokens", "MAX_TOKENS":
 		return "length"
-	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+	case "refusal", "content_filter", "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
 		return "content_filter"
 	default:
 		return "stop"
@@ -59,7 +59,7 @@ func functionCall(id, name, args string, signature string) map[string]any {
 	return out
 }
 func convertResult(family string, root map[string]any, model string) (*provider.ChatResult, error) {
-	if err, ok := root["error"]; ok {
+	if err, ok := root["error"]; ok && err != nil {
 		return nil, &provider.Failure{Status: 502, Message: "平台返回错误响应", Body: string(marshal(err))}
 	}
 	result := &provider.ChatResult{ID: str(root, "id"), Model: model, Created: time.Now().Unix(), Message: provider.Message{Role: "assistant"}, FinishReason: "stop"}
@@ -120,6 +120,9 @@ func convertResult(family string, root map[string]any, model string) (*provider.
 		}
 		if status == "incomplete" {
 			result.FinishReason = "length"
+			if str(object(root["incomplete_details"]), "reason") == "content_filter" {
+				result.FinishReason = "content_filter"
+			}
 		}
 		if native := str(root, "model"); native != "" {
 			result.Model = native

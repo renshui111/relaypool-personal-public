@@ -15,6 +15,7 @@ import (
 // field without teaching Upsert about it fails this test rather than silently
 // resetting cooldowns in production.
 var runtimeStateFields = []string{
+	"Quality", "ReserveUntil", "ReserveLabel", "planWindow", "headerWindow",
 	"InFlight",
 	"Ready",
 	"DownUntil",
@@ -36,6 +37,7 @@ var runtimeStateFields = []string{
 // configFields are the Item fields a CALLER supplies. An Upsert is expected to
 // overwrite these, so they are excluded from the preservation contract.
 var configFields = []string{
+	"Binding",
 	"ID",
 	"Name",
 	"Provider",
@@ -112,6 +114,11 @@ func TestUpsertPreservesEveryRuntimeField(t *testing.T) {
 	seeded.ProvenModels = []string{"deepseek-v4-pro"}
 	seeded.StateVersion = 7
 
+	p.SetThreshold(80)
+	seeded.Quality = Quality{Samples: 4}
+	seeded.planWindow = Snapshot{At: time.Now(), Windows: []Window{{"week", 86, time.Now().Add(time.Hour)}}}
+	seeded.headerWindow = Snapshot{At: time.Now(), Windows: []Window{{"day", 97, time.Now().Add(time.Minute)}}}
+	seeded.recompute(80)
 	p.Upsert(seeded)
 
 	// A configuration refresh arrives carrying no runtime state at all, which is
@@ -131,6 +138,9 @@ func TestUpsertPreservesEveryRuntimeField(t *testing.T) {
 	}
 
 	// The runtime state must survive.
+	if stored.ReserveLabel != "week" || !stored.ReserveUntil.Equal(seeded.ReserveUntil) || stored.Quality.Samples != 4 || len(stored.headerWindow.Windows) != 1 || len(stored.planWindow.Windows) != 1 {
+		t.Fatal("lost adaptive state")
+	}
 	if stored.InFlight != 3 {
 		t.Errorf("InFlight reset to %d, want 3", stored.InFlight)
 	}

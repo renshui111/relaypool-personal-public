@@ -64,6 +64,7 @@
   const routingNames = {
     "round-robin": "均匀轮询",
     "weighted-round-robin": "平滑加权轮询",
+    "adaptive":"质量加权",
     "fill-first": "优先高权重",
   };
   const refreshPreference = "relaypool.overview.autoRefresh";
@@ -397,7 +398,7 @@
             if (a.enabled) {
               c.enabled++;
               c.inflight += number(a.in_flight);
-              if (a.ready === true) c.verified++;
+              if (a.verification_state ? a.verification_state==="verified" : a.ready === true) c.verified++;
               for (const m of a.models || []) if (m) models.add(m);
             }
           }
