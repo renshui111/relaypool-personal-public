@@ -125,6 +125,30 @@ Muse App 的可选字段 `bridge_account_id` 是桥接服务内的账号 ID。�
 
 ## 联调范围
 
+### 2026.12.14.3 发布前核验
+
+2026-12-14 在 Windows x64 上用 Go 1.26.9 单独开启以下 5 项测试，全部通过。测试使用临时数据目录，未提交个人账号凭证，也未调用付费模型。
+
+| 测试 | 实测范围 | 用时 |
+| --- | --- | ---: |
+| `TestOfficialCodeInstaller` | 下载 Muse Code，核对文件大小和 SHA-256，检查缓存复用并执行 `login --help` | 43.80 秒 |
+| `TestAppBrowserLoginAndRestore` | 真实浏览器访问本机模拟站点，验证登录及重启恢复 | 12.47 秒 |
+| `TestAppBrowserFixedProxy` | 本机模拟站点验证固定代理认证、会话恢复和断线处理 | 12.71 秒 |
+| `TestAppPublicLoginWindow` | 打开 Muse 官网，确认登录入口可见 | 4.26 秒 |
+| `TestMusePublicEgress` | Go 与 Chromium 都通过指定代理访问 ipify，本次出口 IP 一致 | 3.02 秒 |
+
+在单独的 PowerShell 会话中运行下列命令。需要可见桌面、浏览器、网络和约 400 MiB 的安装包下载流量。核对每个测试的 `PASS`，跳过的项目不能计为通过。
+
+```powershell
+$env:RELAYPOOL_TEST_MUSE_DOWNLOAD = '1'
+$env:RELAYPOOL_TEST_MUSE_BROWSER = '1'
+$env:RELAYPOOL_TEST_MUSE_LANDING = '1'
+$env:RELAYPOOL_TEST_MUSE_IP = '1'
+go test -mod=readonly -count=1 -v -timeout 10m -run '^Test(OfficialCodeInstaller|AppBrowserLoginAndRestore|AppBrowserFixedProxy|AppPublicLoginWindow|MusePublicEgress)$' ./internal/provider/muse ./internal/api
+```
+
+### 其他接入测试
+
 内置模式可用 `go test -count=1 ./internal/provider/muse ./internal/api` 测试。设置 `RELAYPOOL_TEST_MUSE_BROWSER=1` 会用真实浏览器访问本机模拟站点，核对模拟登录、重启后恢复、对话、用量和媒体。设置 `RELAYPOOL_TEST_MUSE_DOWNLOAD=1` 会另行下载官方程序并执行 `login --help`。这些测试没有完成真人授权或产生上游推理费用。
 
 外部模式使用 [muse-cc ef497b7](https://github.com/Wraient/muse-cc/tree/ef497b7a1421d5ba3cbd6a8fc4584011d9b220d3) 的实际 HTTP 处理程序加本地模拟 Meta 上游，以及 [muse2api e316a46](https://github.com/www222fff/muse2api/tree/e316a463756422d078cd30e493306ed86247e3a9) 的 FastAPI 应用加合成测试驱动。验证了目录、普通与流式聊天和 Responses。Muse App 另测了图片数据、视频提交、轮询及 MP4 字节传输。视频为测试占位字节，没有验证真实播放、生成质量、实际套餐权限和客户端登录续期。
