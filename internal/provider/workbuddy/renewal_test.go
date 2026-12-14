@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/relaypool/relaypool/internal/provider"
 )
 
 func TestIssuerRenewalAfterCNRejection(t *testing.T) {
@@ -51,6 +53,8 @@ func TestRenewalRejectionBoundaries(t *testing.T) {
 		status, expected   int
 	}{
 		{"both denied", "www.codebuddy.cn", "<html>secret</html>", 401, 2},
+		{"generic json", "www.codebuddy.cn", `{"code":401,"message":"Unauthorized"}`, 401, 2},
+		{"business error", "www.codebuddy.cn", `{"code":12999,"message":"secret"}`, 401, 1},
 		{"international", "www.workbuddy.ai", "", 401, 1},
 		{"untrusted", "www.codebuddy.cn.example.com", "", 401, 1},
 		{"session gone", "www.codebuddy.cn", `{"code":12153,"message":"secret"}`, 401, 1},
@@ -76,6 +80,12 @@ func TestRenewalRejectionBoundaries(t *testing.T) {
 				out, err := c.Refresh(t.Context(), cred.toProvider("a"))
 				if err == nil || len(out.Raw) > 0 || strings.Contains(err.Error(), "secret") {
 					t.Fatal("unsafe renewal result")
+				}
+				if tc.status == 401 {
+					want := map[string]string{"both denied": "workbuddy_issuer_denied", "generic json": "workbuddy_issuer_denied", "business error": "workbuddy_refresh_denied", "invalid grant": "workbuddy_invalid_grant", "session gone": "12153"}[tc.name]
+					if f, ok := provider.AsFailure(err); !ok || f.Code != want || f.Body != "" {
+						t.Fatal("incorrect denial category")
+					}
 				}
 			}
 			check()

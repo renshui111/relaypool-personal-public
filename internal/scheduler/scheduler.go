@@ -330,9 +330,10 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 }
 
 type catalogDenial struct {
-	binding        uint64
-	at             time.Time
-	issuerDeniedAt time.Time
+	binding       uint64
+	at            time.Time
+	renewalAt     time.Time
+	renewalReason string
 }
 
 type catalogRetryKey struct {
@@ -351,7 +352,8 @@ func (s *Scheduler) RecordCatalogStatus(id string, binding uint64, err error) {
 		}
 		return
 	}
-	if catalogHTTPStatus(err) != 401 {
+	reason := renewalReason(err)
+	if catalogHTTPStatus(err) != 401 && reason != "session_expired" {
 		return
 	}
 	if s.catalogDenied == nil {
@@ -365,19 +367,39 @@ func (s *Scheduler) RecordCatalogStatus(id string, binding uint64, err error) {
 	}
 	v := catalogDenial{binding: binding, at: now}
 	if previous := s.catalogDenied[id]; previous.binding == binding {
-		v.issuerDeniedAt = previous.issuerDeniedAt
+		v.renewalAt, v.renewalReason = previous.renewalAt, previous.renewalReason
 	}
-	if f, ok := provider.AsFailure(err); ok && f.Code == "workbuddy_issuer_denied" {
-		v.issuerDeniedAt = now
+	if reason != "" {
+		v.renewalAt, v.renewalReason = now, reason
 	}
 	s.catalogDenied[id] = v
 }
 
-func (s *Scheduler) IssuerDenied(id string, binding uint64) bool {
+// Only expose fixed categories. Upstream error text can echo credentials.
+func renewalReason(err error) string {
+	if f, ok := provider.AsFailure(err); ok {
+		switch f.Code {
+		case "12153":
+			return "session_expired"
+		case "workbuddy_invalid_grant":
+			return "invalid_grant"
+		case "workbuddy_refresh_denied":
+			return "gateway_denied"
+		case "workbuddy_issuer_denied":
+			return "issuer_denied"
+		}
+	}
+	return ""
+}
+
+func (s *Scheduler) CatalogRenewalReason(id string, binding uint64) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.catalogDenied[id]
-	return ok && v.binding == binding && !v.issuerDeniedAt.IsZero() && s.now().Sub(v.issuerDeniedAt) < time.Hour
+	if ok && v.binding == binding && s.now().Sub(v.renewalAt) < time.Hour {
+		return v.renewalReason
+	}
+	return ""
 }
 func (s *Scheduler) CatalogDenied(id string, binding uint64) bool {
 	s.mu.Lock()
@@ -425,7 +447,7 @@ func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.P
 	}
 	fresh, e := s.refreshAndReload(ctx, cred.AccountID, adapter, latest)
 	if e != nil {
-		log.Printf("scheduler: workbuddy catalog renewal failed; status=%d", catalogHTTPStatus(e))
+		log.Printf("scheduler: workbuddy catalog renewal failed; status=%d reason=%q", catalogHTTPStatus(e), renewalReason(e))
 		return nil, cred, e
 	}
 	models, e := adapter.FetchCatalog(ctx, fresh)

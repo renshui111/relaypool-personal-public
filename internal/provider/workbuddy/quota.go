@@ -60,7 +60,7 @@ func (c *Client) FetchQuota(ctx context.Context, req provider.Credential) (provi
 		raw, readErr := io.ReadAll(io.LimitReader(response.Body, (4<<20)+1))
 		response.Body.Close()
 		if response.StatusCode != http.StatusOK {
-			return provider.QuotaSnapshot{}, fmt.Errorf("额度查询被上游拒绝（%d）", response.StatusCode)
+			return provider.QuotaSnapshot{}, classifyHTTP(response.StatusCode, response.Header.Get("Retry-After"), "")
 		}
 		var envelope struct {
 			Code *int `json:"code"`

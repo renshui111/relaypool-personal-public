@@ -16,6 +16,17 @@ func quotaEnvelope(accounts string) string {
 	return `{"code":0,"data":{"Response":{"Data":{"Accounts":` + accounts + `}}}}`
 }
 
+func TestQuotaDenialPreservesStatusOnly(t *testing.T) {
+	c := New(Config{})
+	c.http.Transport = checkinBusinessTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 401, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("secret"))}, nil
+	})
+	_, err := c.FetchQuota(t.Context(), Credential{AccessToken: "test", UID: "user", Domain: "www.codebuddy.cn"}.toProvider("a"))
+	if f, ok := provider.AsFailure(err); !ok || f.Status != 401 || f.Body != "" || f.KindHint != "auth" || strings.Contains(err.Error(), "secret") {
+		t.Fatal("missing or unsafe quota denial")
+	}
+}
+
 func TestQuotaResourceValuesAndUnknown(t *testing.T) {
 	for _, tc := range []struct {
 		name, body         string

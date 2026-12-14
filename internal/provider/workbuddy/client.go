@@ -662,8 +662,15 @@ func (c *Client) requestRenewal(ctx context.Context, cred Credential, issuer boo
 		if code == fmt.Sprint(codeSessionDead) || containsAny(message, textSessionDead) {
 			return Credential{}, newFailure(resp.StatusCode, "auth", "12153", "WorkBuddy 上游会话已失效", nil)
 		}
-		if resp.StatusCode == http.StatusUnauthorized && (body == "" || strings.HasPrefix(body, "<") || body == "Unauthorized") {
-			return Credential{}, newFailure(resp.StatusCode, "auth", "", "WorkBuddy 续期被拒绝（401）", nil)
+		if resp.StatusCode == http.StatusUnauthorized {
+			switch {
+			case containsAny(body, "invalid_grant", "Invalid refresh token", "Refresh token expired", "Stale token"):
+				return Credential{}, newFailure(401, "auth", "workbuddy_invalid_grant", "WorkBuddy 刷新凭证已被拒绝", nil)
+			case body == "", strings.HasPrefix(body, "<"), strings.EqualFold(body, "Unauthorized"), strings.EqualFold(body, "401 Authorization Required"), code == "401", code == "" && strings.EqualFold(message, "Unauthorized"):
+				return Credential{}, newFailure(401, "auth", "", "WorkBuddy 续期被拒绝（401）", nil)
+			default:
+				return Credential{}, newFailure(401, "auth", "workbuddy_refresh_denied", "WorkBuddy 网关拒绝续期（401）", nil)
+			}
 		}
 		f := classifyHTTP(resp.StatusCode, resp.Header.Get("Retry-After"), "")
 		f.Code = "refresh_rejected"

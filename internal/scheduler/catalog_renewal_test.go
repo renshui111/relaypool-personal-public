@@ -159,11 +159,15 @@ func TestCatalogDenialExpiresAndFollowsBinding(t *testing.T) {
 	}
 	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401, Code: "workbuddy_issuer_denied"})
 	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401})
-	if !s.IssuerDenied("a", 2) || s.IssuerDenied("a", 3) {
+	if s.CatalogRenewalReason("a", 2) != "issuer_denied" || s.CatalogRenewalReason("a", 3) != "" {
 		t.Fatal("wrong renewal evidence")
 	}
 	s.RecordCatalogStatus("a", 2, nil)
-	if s.IssuerDenied("a", 2) {
+	if s.CatalogRenewalReason("a", 2) != "" {
 		t.Fatal("stale renewal evidence")
+	}
+	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401, Code: "12153"})
+	if s.CatalogRenewalReason("a", 2) != "session_expired" {
+		t.Fatal("missing session evidence")
 	}
 }

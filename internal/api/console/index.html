@@ -1658,7 +1658,13 @@
                 <button class="btn small" :disabled="accountDetail.probeBusy || !accountDetail.acc.has_credential" @click="accountDetail.probeAccount('responses')">验证 Responses 兼容</button>
                 <span class="hint">专项验证仅手动运行，检查函数参数但不执行工具。</span>
               </div>
-              <div v-if="accountDetail.acc.refresh_issuer_denied" class="note error">WorkBuddy 国内网关和签发站续期均返回 401。原凭证已保留，自动续期会暂停一小时。若其他客户端已有更新的登录态，可导入该账号的最新凭证。持续失败时再重新授权。</div>
+              <div v-if="accountDetail.acc.refresh_rejection" class="note error">
+                <span v-if="accountDetail.acc.refresh_rejection === 'issuer_denied'">WorkBuddy 国内网关和签发站续期均返回 401。</span>
+                <span v-else-if="accountDetail.acc.refresh_rejection === 'session_expired'">WorkBuddy 报告登录会话已失效（12153）。</span>
+                <span v-else-if="accountDetail.acc.refresh_rejection === 'invalid_grant'">WorkBuddy 已拒绝当前刷新凭证。</span>
+                <span v-else>WorkBuddy 网关拒绝续期（401）。</span>
+                原凭证已保留，自动续期会暂停一小时。若有该账号更新的登录态，可导入最新凭证。持续失败时再重新授权。
+              </div>
               <div v-else-if="accountDetail.acc.catalog_auth_failed" class="note error">上游目录最近返回 401。请检查授权和站点，必要时重新登录。已有的型号与历史测试结果不能证明当前仍有权限。</div>
               <div v-if="accountDetail.acc.reserve_until" class="note info">额度预留 · {{ accountDetail.acc.reserve_label }} · {{ new Date(accountDetail.acc.reserve_until).toLocaleString() }} 恢复候选资格</div>
               <p v-if="accountDetail.acc.quality">近期请求样本 {{ accountDetail.acc.quality.samples }} · 平滑错误率 {{ (accountDetail.acc.quality.error_rate*100).toFixed(1) }}% · 响应等待 {{ Math.round(accountDetail.acc.quality.wait_ms) }} ms</p>
