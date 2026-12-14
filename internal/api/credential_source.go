@@ -24,6 +24,11 @@ type credentialSource struct {
 	store       *store.Store
 	registry    *provider.Registry
 	OnRefreshed func(string)
+	OnRevoked   func(provider.Credential, uint64)
+}
+
+func (s *Server) requestCredentials() credentialSource {
+	return credentialSource{store: s.store, registry: s.registry, OnRefreshed: s.pool.ResetCredentialHealth, OnRevoked: s.recordCredentialRevocation}
 }
 
 // CredentialFor loads and decodes an account's credential.
@@ -54,6 +59,9 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 	record, err := c.store.GetCredential(ctx, accountID)
 	if err != nil {
 		return provider.Credential{}, err
+	}
+	if record.Revoked {
+		return provider.Credential{}, fmt.Errorf("%w: 当前凭证已撤销，请重新授权", provider.ErrNotReady)
 	}
 	if binding, ok := parent.Value(verificationBindingKey{}).(uint64); ok {
 		account, err := c.store.GetAccount(ctx, accountID)
@@ -87,12 +95,25 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 		// Refresh may reuse its input buffer; compare the original persisted
 		// bytes, not memory the adapter was allowed to modify.
 		previous := append([]byte(nil), record.Payload...)
+		var binding uint64
+		checkRevocation := c.OnRevoked != nil && cred.Provider == workbuddy.Family && !cred.ExpiresAt.IsZero() && !cred.ExpiresAt.After(time.Now())
+		if checkRevocation {
+			account, e := c.store.GetAccount(refreshCtx, accountID)
+			if e != nil || !account.CredentialUpdatedAt.Equal(record.UpdatedAt) {
+				return provider.Credential{}, fmt.Errorf("凭证读取失败或已更换，请重试")
+			}
+			binding = account.Runtime.Binding
+		}
 		updated, err := adapter.Refresh(refreshCtx, cred)
 		if err != nil {
 			if cred.Provider == workbuddy.Family && workbuddy.RejectedRenewal(err) && refreshCtx.Err() == nil {
 				// Reload once with renewal disabled, including the binding check.
 				if latest, e := c.loadCredential(refreshCtx, accountID, false); e == nil && workbuddy.AdoptRotation(cred, latest) {
 					return latest, nil
+				}
+				if checkRevocation && workbuddy.RevokedAndUnusable(cred, err, false, time.Now()) {
+					cred.Raw = previous
+					c.OnRevoked(cred, binding)
 				}
 			}
 			return provider.Credential{}, err
@@ -127,7 +148,7 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 				return provider.Credential{}, fmt.Errorf("验证期间凭证已更换")
 			}
 		}
-		if latest.Provider != record.Provider || latest.Region != record.Region {
+		if latest.Revoked || latest.Provider != record.Provider || latest.Region != record.Region {
 			return provider.Credential{}, fmt.Errorf("账号渠道或地区已变化，请重新发起请求")
 		}
 		cred, err = adapter.DecodeCredential(latest.Payload)

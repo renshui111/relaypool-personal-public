@@ -31,6 +31,7 @@ type Account struct {
 	AuthType  string
 	// 只读凭证元数据；查询账号不解密、不返回凭证正文。
 	HasCredential          bool
+	CredentialRevoked      bool
 	CredentialExpiresAt    time.Time
 	CredentialFormat       string
 	CredentialNickname     string
@@ -80,6 +81,7 @@ type Credential struct {
 	Format       string
 	AuthType     string
 	Payload      []byte
+	Revoked      bool
 	Nickname     string
 	Domain       string
 	EnterpriseID string
@@ -107,7 +109,7 @@ const accountJoinedColumns = `accounts.id, accounts.name, accounts.remote_uid, a
   accounts.armor_preset, accounts.created_at, accounts.updated_at, accounts.pool_runtime, accounts.quota_scope, accounts.quota_group, accounts.quota_expires_at,
   (ac.account_id IS NOT NULL), COALESCE(cm.expires_at, ''), COALESCE(ac.format, ''),
   COALESCE(cm.nickname, ''), COALESCE(cm.domain, ''), COALESCE(cm.enterprise_id, ''),
-  COALESCE(NULLIF(ac.updated_at, ''), COALESCE(cm.updated_at, ''))`
+  COALESCE(NULLIF(ac.updated_at, ''), COALESCE(cm.updated_at, '')), COALESCE(ac.revoked,0)`
 
 const accountJoinedFrom = ` FROM accounts
   LEFT JOIN account_credentials ac ON ac.account_id = accounts.id
@@ -248,6 +250,38 @@ func (s *Store) GetAccount(ctx context.Context, id string) (Account, error) {
 	return a, nil
 }
 
+// JobAccount contains the fields used by the timers. Do not load credentials,
+// model lists or the complete per-model health history on each timer tick.
+type JobAccount struct {
+	ID, Name, Provider, Region, CredentialFormat string
+	Enabled, AutoCheckin                         bool
+	CredentialExpiresAt                          time.Time
+	Binding                                      uint64
+}
+
+func (s *Store) ListJobAccounts(ctx context.Context) ([]JobAccount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.name,a.provider,a.provider_region,a.enabled,a.auto_checkin,
+ coalesce(c.format,''),coalesce(m.expires_at,''),coalesce(json_extract(nullif(a.pool_runtime,''),'$.binding'),0)
+ FROM accounts a LEFT JOIN account_credentials c ON a.id=c.account_id
+ LEFT JOIN credential_metadata m ON m.account_id=a.id
+ WHERE coalesce(c.revoked,0)=0 ORDER BY a.provider,a.provider_region,a.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []JobAccount
+	for rows.Next() {
+		var row JobAccount
+		var expires string
+		if err := rows.Scan(&row.ID, &row.Name, &row.Provider, &row.Region, &row.Enabled, &row.AutoCheckin, &row.CredentialFormat, &expires, &row.Binding); err != nil {
+			return nil, err
+		}
+		row.CredentialExpiresAt = parseTime(expires)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 // ListAccounts returns every account, enabled and disabled alike, ordered so
 // the console shows a stable list.
 func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
@@ -302,6 +336,7 @@ func scanAccount(sc scanner) (Account, error) {
 		&a.LastCheckinMsg, &armorPreset, &createdRaw, &updatedRaw, &runtimeRaw, &a.QuotaScope, &a.QuotaGroup, &quotaExpiresRaw,
 		&a.HasCredential, &credentialExpiresRaw, &a.CredentialFormat,
 		&a.CredentialNickname, &a.CredentialDomain, &a.CredentialEnterpriseID, &credentialUpdatedRaw,
+		&a.CredentialRevoked,
 	); err != nil {
 		return Account{}, err
 	}
@@ -376,8 +411,9 @@ func (s *Store) upsertCredential(ctx context.Context, c Credential, replace bool
 INSERT INTO account_credentials (account_id, format, payload, updated_at)
 VALUES (?,?,?,?)
 ON CONFLICT(account_id) DO UPDATE SET
-  format = excluded.format, payload = excluded.payload, updated_at = excluded.updated_at`,
-		c.AccountID, c.Format, payload, stamp); err != nil {
+  format = excluded.format, payload = excluded.payload, updated_at = excluded.updated_at,
+  revoked = CASE WHEN ? THEN 0 ELSE account_credentials.revoked END`,
+		c.AccountID, c.Format, payload, stamp, replace); err != nil {
 		return fmt.Errorf("store: upsert credential for %s: %w", c.AccountID, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -431,14 +467,14 @@ func (s *Store) GetCredential(ctx context.Context, accountID string) (Credential
 	// database/sql refuses the conversion.
 	var updatedRaw, expiresRaw string
 	err := s.db.QueryRowContext(ctx, `
-SELECT c.format, c.payload, c.updated_at,
+SELECT c.format, c.payload, c.updated_at, c.revoked,
        COALESCE(m.nickname,''), COALESCE(m.domain,''), COALESCE(m.enterprise_id,''), COALESCE(m.expires_at,''),
        a.provider, a.provider_region
 FROM account_credentials c
 JOIN accounts a ON a.id = c.account_id
 LEFT JOIN credential_metadata m ON m.account_id = c.account_id
 WHERE c.account_id = ?`, accountID).Scan(
-		&out.Format, &out.Payload, &updatedRaw,
+		&out.Format, &out.Payload, &updatedRaw, &out.Revoked,
 		&out.Nickname, &out.Domain, &out.EnterpriseID, &expiresRaw, &out.Provider, &out.Region)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

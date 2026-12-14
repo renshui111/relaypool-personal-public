@@ -111,6 +111,9 @@ func (s *Server) handleVerification(w http.ResponseWriter, r *http.Request) {
 	if s.scheduler != nil && s.scheduler.CatalogDenied(id, item.Binding) {
 		state = "catalog_auth_failed"
 	}
+	if item.CredentialRevoked {
+		state = "credential_revoked"
+	}
 	if !item.Enabled {
 		state = "disabled"
 	}
@@ -175,7 +178,7 @@ func (s *Server) verifyNext(ctx context.Context) bool {
 	if !ok || item.Binding != plan.Binding {
 		return true
 	}
-	if !item.Enabled || item.LastKind == pool.KindAuth || item.LastKind == pool.KindNotReady || s.pool.RetryAfter(item, plan.Model) > 0 || (!item.QuotaExpiresAt.IsZero() && !item.QuotaExpiresAt.After(now)) {
+	if !item.Enabled || item.CredentialRevoked || item.LastKind == pool.KindAuth || item.LastKind == pool.KindNotReady || s.pool.RetryAfter(item, plan.Model) > 0 || (!item.QuotaExpiresAt.IsZero() && !item.QuotaExpiresAt.After(now)) {
 		return true
 	}
 	s.verifyAccount(ctx, item, plan.Model, "scheduled", plan.Stream)

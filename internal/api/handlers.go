@@ -44,7 +44,7 @@ func (s *Server) modelCatalog(p store.KeyPermissions) []map[string]any {
 	byModel := map[string]string{} // 裸型号 -> 第一个提供它的渠道
 	providers := map[string]bool{}
 	for _, item := range snapshot {
-		if !item.Enabled || !p.AllowsAccount(item.ID) {
+		if !item.Enabled || item.CredentialRevoked || !p.AllowsAccount(item.ID) {
 			continue
 		}
 		items = append(items, item)
@@ -146,7 +146,13 @@ func (s *Server) buildAccountViewFromPool(account store.Account, item pool.Item,
 	view["browser_login_supported"] = provider.BrowserLoginSupported(account.Provider)
 	if hasLive {
 		applyLiveRuntime(view, item)
-		if s.scheduler != nil && s.scheduler.CatalogDenied(item.ID, item.Binding) {
+		if item.CredentialRevoked {
+			view["credential_revoked"] = true
+			view["refresh_rejection"] = "refresh_revoked"
+			view["verification_state"] = "credential_revoked"
+			view["status"] = "not_ready"
+			view["ready"] = false
+		} else if s.scheduler != nil && s.scheduler.CatalogDenied(item.ID, item.Binding) {
 			view["catalog_auth_failed"] = true
 			view["verification_state"] = "catalog_auth_failed"
 			if reason := s.scheduler.CatalogRenewalReason(item.ID, item.Binding); account.Provider == "workbuddy" && reason != "" {

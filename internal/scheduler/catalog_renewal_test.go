@@ -33,7 +33,7 @@ func TestCatalogAdoptsAlreadyCommittedRotation(t *testing.T) {
 	latest := cred
 	latest.Fields = map[string]string{"uid": "u", "access_token": "refreshed", "refresh_token": "next"}
 	h.creds.byID["a"] = latest
-	models, got, err := h.scheduler.RetryRejectedCatalog(t.Context(), p, cred, &provider.Failure{Status: 401})
+	models, got, err := h.scheduler.RetryRejectedCatalog(t.Context(), p, cred, 0, &provider.Failure{Status: 401})
 	_, _, calls := p.counts()
 	if err != nil || len(models) != 1 || got.Field("access_token") != "refreshed" || calls != 0 || p.queries != 1 {
 		t.Fatal("should use new pair once without renewal", err)
@@ -159,6 +159,7 @@ func TestCatalogDenialExpiresAndFollowsBinding(t *testing.T) {
 		t.Fatal("wrong credential binding")
 	}
 	s.RecordCatalogStatus("a", 1, nil)
+	s.RecordCatalogStatus("a", 1, &provider.Failure{Status: 401})
 	if !s.CatalogDenied("a", 2) {
 		t.Fatal("stale response cleared current failure")
 	}
@@ -183,5 +184,39 @@ func TestCatalogDenialExpiresAndFollowsBinding(t *testing.T) {
 	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401, Code: "12153"})
 	if s.CatalogRenewalReason("a", 2) != "refresh_12153" {
 		t.Fatal("misclassified ambiguous renewal denial")
+	}
+}
+
+func TestRevokeOnlyWhenBothTokensUnavailable(t *testing.T) {
+	now := time.Now()
+	h := newHarness(t, now, account("a"))
+	cred := h.creds.byID["a"]
+	n := 0
+	h.scheduler.opts.OnRevoked = func(c provider.Credential, b uint64) {
+		if b != 9 || c.AccountID != "a" {
+			t.Fatal("wrong binding")
+		}
+		n++
+	}
+	for _, f := range []*provider.Failure{
+		{Status: 500, Code: "12153", Type: "refresh_revoked"},
+		{Status: 401}, {Status: 403}, {Status: 429}, {Status: 500}, {Status: 401, Code: "12153"}, {Status: 401, Code: "12153", Type: "token_format"},
+	} {
+		h.scheduler.noteRevocation(cred, 9, f, true)
+	}
+	revoked := &provider.Failure{Status: 401, Code: "12153", Type: "refresh_revoked"}
+	h.scheduler.noteRevocation(cred, 9, revoked, false)
+	cred.ExpiresAt = now.Add(time.Minute)
+	h.scheduler.noteRevocation(cred, 9, revoked, false)
+	if n != 0 {
+		t.Fatal("premature revocation")
+	}
+	h.scheduler.noteRevocation(cred, 9, revoked, true)
+	cred.ExpiresAt = now.Add(-time.Minute)
+	h.scheduler.noteRevocation(cred, 9, revoked, false)
+	cred.Provider = "other"
+	h.scheduler.noteRevocation(cred, 9, revoked, true)
+	if n != 2 {
+		t.Fatal("unexpected total", n)
 	}
 }

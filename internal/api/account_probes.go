@@ -260,7 +260,7 @@ func (s *Server) probeAccount(parent context.Context, original pool.Item, model 
 	if model == "" {
 		adapter, err := s.registry.Lookup(original.Provider)
 		if err == nil {
-			cred, err := (credentialSource{store: s.store, registry: s.registry, OnRefreshed: s.pool.ResetCredentialHealth}).CredentialForContext(ctx, original.ID)
+			cred, err := s.requestCredentials().CredentialForContext(ctx, original.ID)
 			if err != nil {
 				result.Kind = pool.KindAuth
 				result.Message = "缺少有效凭证，请更新登录态或 API 密钥"

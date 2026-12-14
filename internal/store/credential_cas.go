@@ -41,13 +41,47 @@ func (s *Store) ReplaceCredentialIfUnchanged(ctx context.Context, previous []byt
 		return false, err
 	}
 	stamp := now()
-	if _, err := tx.ExecContext(ctx, "UPDATE account_credentials SET payload=?,format=?,updated_at=? WHERE account_id=?", payload, c.Format, stamp, c.AccountID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE account_credentials SET payload=?,format=?,updated_at=?,revoked=0 WHERE account_id=?", payload, c.Format, stamp, c.AccountID); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE credential_metadata SET expires_at=?,updated_at=? WHERE account_id=?", formatTime(c.ExpiresAt), stamp, c.AccountID); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// MarkCredentialRevoked only affects the exact stored version that was rejected.
+// It never disables the account or changes the credential and its update time.
+func (s *Store) MarkCredentialRevoked(ctx context.Context, id string, previous []byte, binding uint64) (bool, error) {
+	if len(previous) == 0 {
+		return false, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var stored []byte
+	err = tx.QueryRowContext(ctx, `SELECT c.payload FROM account_credentials c JOIN accounts a ON a.id=c.account_id
+WHERE c.account_id=? AND c.revoked=0 AND a.provider='workbuddy'
+AND coalesce(json_extract(nullif(a.pool_runtime,''),'$.binding'),0)=?`, id, binding).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	plain, err := s.decryptCredential(id, stored)
+	if err != nil || !bytes.Equal(previous, plain) {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE account_credentials SET revoked=1 WHERE account_id=?", id); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

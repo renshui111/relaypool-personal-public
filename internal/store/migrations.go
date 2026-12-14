@@ -316,4 +316,7 @@ CREATE INDEX video_accounts ON video_jobs(account_id);
  ALTER TABLE video_jobs ADD COLUMN operation TEXT NOT NULL DEFAULT '';
  ALTER TABLE video_jobs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
 `},
+	{filename: "021_credential_revocation.sql", sql: `
+ ALTER TABLE account_credentials ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1));
+`},
 }

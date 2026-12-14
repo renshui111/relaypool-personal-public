@@ -191,6 +191,7 @@ func (p *Pool) Diagnose(q RouteQuery) []Diagnosis {
 	for _, it := range p.items {
 		tmp := it
 		tmp.Enabled = true
+		tmp.CredentialRevoked = false
 		tmp.Ready = nil
 		if !routeMatches(tmp, q) {
 			continue
@@ -202,6 +203,8 @@ func (p *Pool) Diagnose(q RouteQuery) []Diagnosis {
 		switch {
 		case !it.Enabled:
 			row.Reason = "disabled"
+		case it.CredentialRevoked:
+			row.Reason = "credential_revoked"
 		case it.Ready != nil && !*it.Ready:
 			row.Reason = "not_ready"
 		case !itemCouldServeModel(it, q.PublicModel):

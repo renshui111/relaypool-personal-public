@@ -174,6 +174,9 @@ func (s *Server) inspectAccountQuota(parent context.Context, account store.Accou
 }
 
 func (s *Server) fetchAccountQuota(parent context.Context, account store.Account, force bool) provider.QuotaSnapshot {
+	if account.CredentialRevoked {
+		return provider.QuotaSnapshot{State: "error", Message: "当前凭证已撤销，请重新授权后查询额度"}
+	}
 	if !s.quotaSupported(account.Provider) {
 		return provider.QuotaSnapshot{State: "unsupported", Message: "此渠道未提供已接入的余额接口。若实际调用返回限额，将单独显示。"}
 	}
@@ -184,7 +187,7 @@ func (s *Server) fetchAccountQuota(parent context.Context, account store.Account
 	defer cancel()
 	// Only providers with a quota-specific policy renew expiring credentials.
 	// No health reset, account enablement, or reward claim is performed here.
-	cred, err := (credentialSource{store: s.store, registry: s.registry}).loadCredentialWithPolicy(ctx, account.ID, true, true)
+	cred, err := (credentialSource{store: s.store, registry: s.registry, OnRevoked: s.recordCredentialRevocation}).loadCredentialWithPolicy(ctx, account.ID, true, true)
 	if err != nil {
 		if account.AuthType == "api_key" {
 			return provider.QuotaSnapshot{State: "error", Message: "无法读取 API 凭证，请核对密钥和地区后重新导入"}
@@ -195,7 +198,7 @@ func (s *Server) fetchAccountQuota(parent context.Context, account store.Account
 	quota := adapter.(provider.QuotaProvider)
 	value := s.queryQuota(ctx, account.ID, cred, quota, force)
 	current, currentErr := s.store.GetCredential(ctx, account.ID)
-	if currentErr != nil || !bytes.Equal(current.Payload, cred.Raw) {
+	if currentErr != nil || current.Revoked || !bytes.Equal(current.Payload, cred.Raw) {
 		value = provider.QuotaSnapshot{State: "unknown", Message: "账号凭证已变化，请重新查询额度"}
 	}
 	return value
@@ -244,7 +247,11 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	cred, err := (credentialSource{store: s.store, registry: s.registry, OnRefreshed: s.pool.ResetCredentialHealth}).loadCredential(ctx, id, true)
+	if account.CredentialRevoked {
+		fallback("error", "当前凭证已撤销，请重新授权后查询目录")
+		return
+	}
+	cred, err := s.requestCredentials().loadCredential(ctx, id, true)
 	if err != nil {
 		fallback("error", "无法读取账号凭证")
 		return
@@ -273,7 +280,7 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 		s.scheduler.RecordCatalogStatus(id, account.Runtime.Binding, err)
 	}
 	if err != nil && account.Enabled && account.Provider == "workbuddy" && s.scheduler != nil && (account.CredentialExpiresAt.IsZero() || time.Until(account.CredentialExpiresAt) > 10*time.Minute) {
-		models, cred, err = s.scheduler.RetryRejectedCatalog(ctx, adapter, cred, err)
+		models, cred, err = s.scheduler.RetryRejectedCatalog(ctx, adapter, cred, account.Runtime.Binding, err)
 		s.scheduler.RecordCatalogStatus(id, account.Runtime.Binding, err)
 	}
 	if err != nil {
@@ -296,12 +303,12 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 	// 网络请求期间允许修改账号；提交目录前确认仍为同一份凭证，避免旧结果覆盖新配置。
 	s.accountMu.Lock()
 	current, currentErr := s.store.GetCredential(ctx, id)
-	if currentErr != nil || !bytes.Equal(current.Payload, cred.Raw) {
+	if currentErr != nil || current.Revoked || !bytes.Equal(current.Payload, cred.Raw) {
 		s.accountMu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"state": "unknown", "message": "账号凭证已变化，请重新查询上游型号"})
 		return
 	}
-	s.pool.MergeModels(id, names)
+	s.pool.MergeModelsForBinding(id, account.Runtime.Binding, names)
 	s.accountMu.Unlock()
 	if !permissions.AllModels {
 		permitted := details[:0]

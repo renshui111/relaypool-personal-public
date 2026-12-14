@@ -35,6 +35,15 @@ func RejectedRenewal(err error) bool {
 	return ok && (f.Status == http.StatusUnauthorized || f.Code == "12153")
 }
 
+// RevokedAndUnusable requires a specific issuer signal and independent
+// evidence that the access token can no longer be used.
+func RevokedAndUnusable(c provider.Credential, err error, catalogDenied bool, now time.Time) bool {
+	f, ok := provider.AsFailure(err)
+	return c.Provider == Family && ok && f.Code == "12153" && f.Type == "refresh_revoked" &&
+		(f.Status == http.StatusUnauthorized || f.Status == http.StatusOK) &&
+		(catalogDenied || (!c.ExpiresAt.IsZero() && !c.ExpiresAt.After(now)))
+}
+
 type renewal struct {
 	done  chan struct{}
 	value Credential

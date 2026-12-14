@@ -33,13 +33,15 @@ type StoreAccounts struct {
 	// OnCatalog receives a freshly fetched catalogue. It is a callback rather
 	// than a method so the scheduler never imports the pool package, which
 	// would invert the dependency direction.
-	OnCatalog           func(accountID string, models []provider.ModelInfo)
+	OnCatalog           func(accountID string, binding uint64, models []provider.ModelInfo)
 	OnCredentialRefresh func(accountID string)
 }
 
 // SchedulableAccounts merges the durable account rows with the volatile state.
 func (a StoreAccounts) SchedulableAccounts() []AccountRef {
-	accounts, err := a.Store.ListAccounts(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	accounts, err := a.Store.ListJobAccounts(ctx)
 	if err != nil {
 		// A store failure yields no work rather than a partial, misleading
 		// list: scheduling against an incomplete set could skip an account's
@@ -66,7 +68,7 @@ func (a StoreAccounts) SchedulableAccounts() []AccountRef {
 			AutoCheckin:         account.AutoCheckin,
 			CredentialExpiresAt: account.CredentialExpiresAt,
 			CredentialFormat:    account.CredentialFormat,
-			Binding:             account.Runtime.Binding,
+			Binding:             account.Binding,
 		}
 		if volatile, ok := state[account.ID]; ok {
 			// The pool is the live source for enablement: an operator who
@@ -91,11 +93,11 @@ func (a StoreAccounts) LastCheckinAt(ctx context.Context, accountID string) (tim
 }
 
 // MergeCatalog installs a freshly fetched catalogue.
-func (a StoreAccounts) MergeCatalog(accountID string, models []provider.ModelInfo) {
+func (a StoreAccounts) MergeCatalog(accountID string, binding uint64, models []provider.ModelInfo) {
 	if a.OnCatalog == nil {
 		return
 	}
-	a.OnCatalog(accountID, models)
+	a.OnCatalog(accountID, binding, models)
 }
 
 // SaveRefreshedCredential persists a credential the keep-alive job refreshed.

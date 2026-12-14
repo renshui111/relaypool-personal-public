@@ -73,3 +73,50 @@ func TestWorkBuddyRotationSurvivesDisconnectAndRespectsReplacement(t *testing.T)
 		t.Fatal("wrong stored token")
 	}
 }
+
+func TestRevocationComparesEncryptedPayloadAndBinding(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "revoked.db")
+	key := make([]byte, 32)
+	s, err := OpenWithCredentialKey(ctx, path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a, err := s.CreateAccount(ctx, Account{Name: "sample", Provider: "workbuddy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Credential{AccountID: a.ID, Format: "workbuddy-oauth-v1", Payload: []byte(`{"refresh_token":"test"}`)}
+	if err := s.ReplaceCredential(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	a, err = s.GetAccount(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		raw     []byte
+		binding uint64
+		want    bool
+	}{
+		{c.Payload, a.Runtime.Binding - 1, false}, {[]byte("different"), a.Runtime.Binding, false}, {c.Payload, a.Runtime.Binding, true}, {c.Payload, a.Runtime.Binding, false},
+	} {
+		ok, e := s.MarkCredentialRevoked(ctx, a.ID, tc.raw, tc.binding)
+		if e != nil || ok != tc.want {
+			t.Fatal("bad CAS result", ok, e)
+		}
+	}
+	if err := s.UpsertCredential(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	other, err := OpenWithCredentialKey(ctx, path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	got, err := other.GetCredential(ctx, a.ID)
+	if err != nil || !got.Revoked || string(got.Payload) != string(c.Payload) {
+		t.Fatal("revocation lost on reopening", err)
+	}
+}

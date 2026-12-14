@@ -371,7 +371,7 @@ func (p *Pool) Acquire(id string) bool {
 		return false
 	}
 	item := &p.items[idx]
-	if !item.Enabled || (item.Ready != nil && !*item.Ready) || itemDown(*item, time.Now()) || itemSaturated(*item) {
+	if !item.Enabled || item.CredentialRevoked || (item.Ready != nil && !*item.Ready) || itemDown(*item, time.Now()) || itemSaturated(*item) {
 		return false
 	}
 	item.InFlight++
@@ -388,6 +388,9 @@ func (p *Pool) AcquireTarget(id, model string, probe bool) PickResult {
 		return PickResult{Reason: ReasonNoAccounts}
 	}
 	item := &p.items[idx]
+	if item.CredentialRevoked {
+		return PickResult{Reason: ReasonNoAccounts}
+	}
 	if !probe {
 		if !item.Enabled || (item.Ready != nil && !*item.Ready) {
 			return PickResult{Reason: ReasonNoAccounts}
@@ -485,6 +488,15 @@ func (p *Pool) modelHasCooldown(item *Item, now time.Time) bool {
 // Proven models are unioned in: an upstream catalog snapshot can omit a model
 // that is demonstrably being served, and dropping it would strand that route.
 func (p *Pool) MergeModels(id string, models []string) {
+	p.mergeModels(id, nil, models)
+}
+
+// Directory responses from before a reauthorization belong to the old account.
+func (p *Pool) MergeModelsForBinding(id string, binding uint64, models []string) {
+	p.mergeModels(id, &binding, models)
+}
+
+func (p *Pool) mergeModels(id string, binding *uint64, models []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	idx, ok := p.indexed[id]
@@ -492,6 +504,9 @@ func (p *Pool) MergeModels(id string, models []string) {
 		return
 	}
 	item := &p.items[idx]
+	if item.CredentialRevoked || (binding != nil && item.Binding != *binding) {
+		return
+	}
 	merged := make([]string, 0, len(models)+len(item.ProvenModels))
 	seen := map[string]struct{}{}
 	for _, m := range models {
@@ -615,7 +630,10 @@ func (p *Pool) Snapshot() []map[string]any {
 			"quota_group":      item.QuotaGroup,
 			"quota_expires_at": item.QuotaExpiresAt,
 		}
-		if item.Ready != nil {
+		if item.CredentialRevoked {
+			entry["ready"] = false
+			entry["credential_revoked"] = true
+		} else if item.Ready != nil {
 			entry["ready"] = *item.Ready
 		}
 		if deadline := item.AccountDownUntil(); deadline.After(now) {

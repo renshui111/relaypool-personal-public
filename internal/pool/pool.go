@@ -177,6 +177,7 @@ func (p *Pool) upsertLocked(item Item) {
 			item.ModelsAt = existing.ModelsAt
 		}
 		if item.Binding == existing.Binding {
+			item.CredentialRevoked = existing.CredentialRevoked || item.CredentialRevoked
 			item.Quality = existing.Quality
 			item.planWindow, item.headerWindow = existing.planWindow, existing.headerWindow
 			item.recompute(p.threshold)
@@ -267,6 +268,23 @@ func (p *Pool) ByID(id string) (Item, bool) {
 		return Item{}, false
 	}
 	return p.items[idx].Clone(), true
+}
+
+// SchedulingFlags omits model lists, cooldown maps and other routing data
+// which background timers do not need.
+type SchedulingFlags struct {
+	ID                   string
+	Enabled, AutoCheckin bool
+}
+
+func (p *Pool) SchedulingFlags() []SchedulingFlags {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]SchedulingFlags, 0, len(p.items))
+	for _, it := range p.items {
+		out = append(out, SchedulingFlags{ID: it.ID, Enabled: it.Enabled && !it.CredentialRevoked, AutoCheckin: it.AutoCheckin})
+	}
+	return out
 }
 
 // Items returns copies of every account.

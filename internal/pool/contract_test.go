@@ -32,6 +32,7 @@ var runtimeStateFields = []string{
 	"StateVersion",
 	"RuntimeEpoch",
 	"CredentialRevision",
+	"CredentialRevoked",
 }
 
 // configFields are the Item fields a CALLER supplies. An Upsert is expected to

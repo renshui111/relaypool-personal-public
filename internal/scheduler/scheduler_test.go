@@ -176,7 +176,7 @@ func (f *fakeAccounts) LastCheckinAt(_ context.Context, accountID string) (time.
 	return f.lastCheckin[accountID], nil
 }
 
-func (f *fakeAccounts) MergeCatalog(accountID string, models []provider.ModelInfo) {
+func (f *fakeAccounts) MergeCatalog(accountID string, _ uint64, models []provider.ModelInfo) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.catalogs[accountID] = models

@@ -171,6 +171,7 @@ type Item struct {
 	RuntimeEpoch uint64
 	// CredentialRevision 防止旧凭证请求的迟到结果覆盖新凭证状态。
 	CredentialRevision uint64
+	CredentialRevoked  bool
 	Binding            uint64
 }
 
@@ -183,7 +184,10 @@ func (i Item) Clone() Item {
 	out.ModelDownUntil = cloneTimeMap(i.ModelDownUntil)
 	out.ModelBackoff = cloneIntMap(i.ModelBackoff)
 	out.ModelLastKind = cloneStringMap(i.ModelLastKind)
-	if i.Ready != nil {
+	if i.CredentialRevoked {
+		ready := false
+		out.Ready = &ready
+	} else if i.Ready != nil {
 		ready := *i.Ready
 		out.Ready = &ready
 	}
@@ -399,7 +403,7 @@ func routeMatches(item Item, q RouteQuery) bool {
 			return false
 		}
 	}
-	if !item.Enabled {
+	if !item.Enabled || item.CredentialRevoked {
 		return false
 	}
 	if item.Ready != nil && !*item.Ready {

@@ -180,11 +180,7 @@ func New(opts Options) *Server {
 		sessions:  sessions,
 	}
 
-	s.executor = executor.New(accountPool, registry, sessions, credentialSource{
-		store:       opts.Store,
-		registry:    registry,
-		OnRefreshed: s.pool.ResetCredentialHealth,
-	}, executor.Options{
+	s.executor = executor.New(accountPool, registry, sessions, s.requestCredentials(), executor.Options{
 		ObserveLimits:        s.captureLimits,
 		MaxAttempts:          defaultAttempts(opts.Config),
 		DefaultCooldown:      opts.Config.Pool.DefaultCooldown,
@@ -258,6 +254,28 @@ func (s *Server) loadArmor() {
 	s.loadArmorCustomization()
 }
 
+// The credential may have changed while the issuer was replying. Verify
+// the durable binding and payload, then guard the live revision separately.
+func (s *Server) recordCredentialRevocation(cred provider.Credential, binding uint64) {
+	if cred.Provider != workbuddy.Family || len(cred.Raw) == 0 || s.store == nil {
+		return
+	}
+	before, ok := s.pool.ByID(cred.AccountID)
+	if !ok || before.Binding != binding || before.CredentialRevoked {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), credentialLoadTimeout)
+	defer cancel()
+	saved, err := s.store.MarkCredentialRevoked(ctx, cred.AccountID, cred.Raw, binding)
+	if err != nil {
+		log.Printf("scheduler: failed to persist credential revocation for %s", cred.AccountID)
+		return
+	}
+	if saved && s.pool.MarkCredentialRevoked(cred.AccountID, binding, before.CredentialRevision, before.RuntimeEpoch) {
+		s.invalidateQuotaCache(cred.AccountID)
+	}
+}
+
 // wireScheduler builds the background job runner.
 //
 // The scheduler is wired through callbacks rather than given the pool directly,
@@ -270,7 +288,7 @@ func (s *Server) wireScheduler() {
 		// The pool is the live view of enablement, so a disabled account stops
 		// being scheduled immediately.
 		States: func() []scheduler.AccountState {
-			items := s.pool.Items()
+			items := s.pool.SchedulingFlags()
 			out := make([]scheduler.AccountState, 0, len(items))
 			for _, item := range items {
 				out = append(out, scheduler.AccountState{
@@ -283,18 +301,19 @@ func (s *Server) wireScheduler() {
 		},
 		// A fetched catalogue goes straight into the pool, which merges it with
 		// the proven-model list so a snapshot omission cannot strand a model.
-		OnCatalog: func(accountID string, models []provider.ModelInfo) {
+		OnCatalog: func(accountID string, binding uint64, models []provider.ModelInfo) {
 			names := make([]string, 0, len(models))
 			for _, model := range models {
 				names = append(names, model.NativeModel)
 			}
-			s.pool.MergeModels(accountID, names)
+			s.pool.MergeModelsForBinding(accountID, binding, names)
 		},
 	}
 
 	opts := scheduler.FromConfig(s.cfg)
 	if s.store != nil {
 		opts.VerifyDue = s.verifyDue
+		opts.OnRevoked = s.recordCredentialRevocation
 	}
 	s.scheduler = scheduler.New(s.registry, accounts, credentialSource{
 		store:    s.store,
@@ -406,29 +425,30 @@ func (s *Server) Close() {
 // poolItemFromAccount converts a stored account into a pool entry.
 func poolItemFromAccount(account store.Account) pool.Item {
 	return pool.Item{
-		ID:               account.ID,
-		Name:             account.Name,
-		Provider:         account.Provider,
-		Region:           account.Region,
-		Enabled:          account.Enabled,
-		Priority:         account.Priority,
-		Weight:           account.Weight,
-		MaxInflight:      account.MaxInflight,
-		DropSystemPrompt: account.DropSystemPrompt,
-		AutoCheckin:      account.AutoCheckin,
-		DownUntil:        account.CooldownUntil,
-		LastError:        account.LastError,
-		LastKind:         account.LastErrorKind,
-		QuotaScope:       account.QuotaScope,
-		QuotaGroup:       account.QuotaGroup,
-		QuotaExpiresAt:   account.QuotaExpiresAt,
-		GroupDownUntil:   account.Runtime.GroupDownUntil,
-		BackoffLevel:     account.Runtime.BackoffLevel,
-		ModelDownUntil:   account.Runtime.ModelDownUntil,
-		ModelBackoff:     account.Runtime.ModelBackoff,
-		ModelLastKind:    account.Runtime.ModelLastKind,
-		ProvenModels:     account.Runtime.ProvenModels,
-		Binding:          account.Runtime.Binding,
+		ID:                account.ID,
+		Name:              account.Name,
+		Provider:          account.Provider,
+		Region:            account.Region,
+		Enabled:           account.Enabled,
+		Priority:          account.Priority,
+		Weight:            account.Weight,
+		MaxInflight:       account.MaxInflight,
+		DropSystemPrompt:  account.DropSystemPrompt,
+		AutoCheckin:       account.AutoCheckin,
+		DownUntil:         account.CooldownUntil,
+		LastError:         account.LastError,
+		LastKind:          account.LastErrorKind,
+		QuotaScope:        account.QuotaScope,
+		QuotaGroup:        account.QuotaGroup,
+		QuotaExpiresAt:    account.QuotaExpiresAt,
+		GroupDownUntil:    account.Runtime.GroupDownUntil,
+		BackoffLevel:      account.Runtime.BackoffLevel,
+		ModelDownUntil:    account.Runtime.ModelDownUntil,
+		ModelBackoff:      account.Runtime.ModelBackoff,
+		ModelLastKind:     account.Runtime.ModelLastKind,
+		ProvenModels:      account.Runtime.ProvenModels,
+		Binding:           account.Runtime.Binding,
+		CredentialRevoked: account.CredentialRevoked,
 	}
 }
 

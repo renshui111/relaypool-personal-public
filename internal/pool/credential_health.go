@@ -2,6 +2,24 @@ package pool
 
 import "time"
 
+// A rejected credential is not a cooldown. Manual cooldown clearing and
+// late successes must not readmit it. Only a new credential clears the flag.
+func (p *Pool) MarkCredentialRevoked(id string, binding, revision, epoch uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	idx, ok := p.indexed[id]
+	if !ok {
+		return false
+	}
+	item := &p.items[idx]
+	if item.Binding != binding || item.CredentialRevision != revision || item.RuntimeEpoch != epoch {
+		return false
+	}
+	item.CredentialRevoked = true
+	item.StateVersion++
+	return true
+}
+
 // 更换凭证后仅清除认证类故障，保留真实额度或限流，避免误清冷却。
 func (p *Pool) ResetCredentialHealth(id string) {
 	p.mu.Lock()
@@ -12,6 +30,7 @@ func (p *Pool) ResetCredentialHealth(id string) {
 	}
 	item := &p.items[index]
 	item.Ready = nil
+	item.CredentialRevoked = false
 	item.CredentialRevision++
 	if item.LastKind == KindAuth || item.LastKind == KindNotReady {
 		item.DownUntil = time.Time{}

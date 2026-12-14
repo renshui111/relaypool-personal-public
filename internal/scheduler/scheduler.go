@@ -51,12 +51,13 @@ type AccountSource interface {
 	// LastCheckinAt reports when an account last checked in successfully.
 	LastCheckinAt(ctx context.Context, accountID string) (time.Time, error)
 	// MergeCatalog installs a freshly fetched catalogue for an account.
-	MergeCatalog(accountID string, models []provider.ModelInfo)
+	MergeCatalog(accountID string, binding uint64, models []provider.ModelInfo)
 }
 
 // Options tunes the scheduler.
 type Options struct {
 	VerifyDue func(context.Context)
+	OnRevoked func(provider.Credential, uint64)
 	// CatalogRefresh is how often each account's catalogue is refreshed.
 	CatalogRefresh time.Duration
 	// CheckinEnabled turns the daily check-in job on or off.
@@ -307,8 +308,10 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 	renewed := false
 	if policy, ok := adapter.(provider.RefreshPolicy); ok && policy.NeedsRefresh(cred) {
 		renewed = true
+		original := cred
 		cred, err = s.refreshAndReload(ctx, account.ID, adapter, cred)
 		if err != nil {
+			s.noteRevocation(original, account.Binding, err, false)
 			s.RecordCatalogStatus(account.ID, account.Binding, err)
 			log.Printf("scheduler: credential renewal before catalog failed for %s (%s)", account.ID, account.Provider)
 			return
@@ -317,7 +320,7 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 	models, err := adapter.FetchCatalog(ctx, cred)
 	s.RecordCatalogStatus(account.ID, account.Binding, err)
 	if err != nil && !renewed && s.opts.KeepaliveEnabled {
-		models, _, err = s.RetryRejectedCatalog(ctx, adapter, cred, err)
+		models, _, err = s.RetryRejectedCatalog(ctx, adapter, cred, account.Binding, err)
 		s.RecordCatalogStatus(account.ID, account.Binding, err)
 	}
 	if err != nil {
@@ -327,7 +330,7 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 	if ctx.Err() != nil {
 		return
 	}
-	s.accounts.MergeCatalog(account.ID, models)
+	s.accounts.MergeCatalog(account.ID, account.Binding, models)
 }
 
 type catalogDenial struct {
@@ -367,6 +370,9 @@ func (s *Scheduler) RecordCatalogStatus(id string, binding uint64, err error) {
 		}
 	}
 	v := catalogDenial{binding: binding, at: now}
+	if previous, ok := s.catalogDenied[id]; ok && previous.binding > binding {
+		return
+	}
 	if previous := s.catalogDenied[id]; previous.binding == binding {
 		v.renewalAt, v.renewalReason = previous.renewalAt, previous.renewalReason
 	}
@@ -419,9 +425,16 @@ func catalogHTTPStatus(err error) int {
 	return 0
 }
 
+// A refresh rejection alone does not prove that the access token has failed.
+func (s *Scheduler) noteRevocation(cred provider.Credential, binding uint64, err error, catalog401 bool) {
+	if s.opts.OnRevoked != nil && workbuddy.RevokedAndUnusable(cred, err, catalog401, s.now()) {
+		s.opts.OnRevoked(cred, binding)
+	}
+}
+
 // Retry only a read-only WorkBuddy catalog. A valid local expiry does not
 // guarantee upstream acceptance. Never replay a generation or reward claim.
-func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.Provider, cred provider.Credential, err error) ([]provider.ModelInfo, provider.Credential, error) {
+func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.Provider, cred provider.Credential, binding uint64, err error) ([]provider.ModelInfo, provider.Credential, error) {
 	if ctx.Err() != nil || adapter.Family() != "workbuddy" || cred.Provider != "workbuddy" || cred.AccountID == "" || catalogHTTPStatus(err) != 401 {
 		return nil, cred, err
 	}
@@ -456,6 +469,7 @@ func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.P
 	}
 	fresh, e := s.refreshAndReload(ctx, cred.AccountID, adapter, latest)
 	if e != nil {
+		s.noteRevocation(latest, binding, e, true)
 		log.Printf("scheduler: workbuddy catalog renewal failed; status=%d reason=%q", catalogHTTPStatus(e), renewalReason(e))
 		return nil, cred, e
 	}
@@ -601,7 +615,11 @@ func (s *Scheduler) Checkin(ctx context.Context, account AccountRef, manual bool
 
 	var result provider.CheckinResult
 	if policy, ok := adapter.(provider.CheckinRefreshPolicy); ok && policy.NeedsCheckinRefresh(cred) {
+		original := cred
 		cred, err = s.refreshAndReload(ctx, account.ID, adapter, cred)
+		if err != nil {
+			s.noteRevocation(original, account.Binding, err, false)
+		}
 	}
 	if err == nil {
 		result, err = adapter.Checkin(ctx, cred)
@@ -745,6 +763,7 @@ func (s *Scheduler) refreshDue(ctx context.Context, account AccountRef, short bo
 	}
 	refreshed, err := refreshWithSnapshot(ctx, adapter, cred)
 	if err != nil {
+		s.noteRevocation(cred, account.Binding, err, false)
 		if !errorsIs(err, provider.ErrUnsupported) {
 			log.Printf("scheduler: keepalive for %s (%s) failed", account.ID, account.Provider)
 		}

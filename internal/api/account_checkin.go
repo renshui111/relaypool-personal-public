@@ -50,7 +50,11 @@ func (s *Server) handleAccountCheckin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "account_disabled", "请先启用账号再领取奖励")
 		return
 	}
-	result, err := s.scheduler.Checkin(r.Context(), scheduler.AccountRef{ID: a.ID, Provider: a.Provider, Region: a.Region, CredentialFormat: a.CredentialFormat, Enabled: a.Enabled}, true)
+	if a.CredentialRevoked {
+		writeError(w, 409, "credential_revoked", "当前凭证已撤销，请重新授权后签到")
+		return
+	}
+	result, err := s.scheduler.Checkin(r.Context(), scheduler.AccountRef{ID: a.ID, Provider: a.Provider, Region: a.Region, CredentialFormat: a.CredentialFormat, Enabled: a.Enabled, Binding: a.Runtime.Binding}, true)
 	// A claim may change the balance even if verification subsequently fails.
 	// Do not show the pre-claim cached balance when the console reloads.
 	s.inspectionMu.Lock()
