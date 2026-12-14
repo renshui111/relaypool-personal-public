@@ -66,6 +66,8 @@ type completedLogin struct {
 
 // startLoginRequest is the body of POST /admin/accounts/login/start.
 type startLoginRequest struct {
+	ProxyURL  string `json:"proxy_url"`
+	route     *egressRoute
 	AccountID string `json:"account_id"`
 	Name      string `json:"name"`
 	Provider  string `json:"provider"`
@@ -121,6 +123,17 @@ func (s *Server) handleStartAccountLogin(w http.ResponseWriter, r *http.Request)
 	if providerName == "" {
 		providerName = workbuddy.Family
 	}
+	if req.ProxyURL != "" {
+		if existingAccount != nil {
+			writeError(w, 400, "invalid_request", "重新授权沿用当前出口，请在账号详情修改")
+			return
+		}
+		var ok bool
+		req.route, ok = s.prepareEgress(w, r, providerName, req.ProxyURL)
+		if !ok {
+			return
+		}
+	}
 	if providerName != workbuddy.Family {
 		s.startProviderLogin(w, r, req, providerName, existingAccount)
 		return
@@ -135,7 +148,10 @@ func (s *Server) handleStartAccountLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	client := s.workbuddyLoginClient()
+	client := s.workbuddyLoginClient(strings.TrimSpace(req.AccountID))
+	if req.route != nil {
+		client, _ = req.route.adapter.(*workbuddy.Client)
+	}
 	if client == nil {
 		writeError(w, http.StatusServiceUnavailable, "provider_unavailable",
 			"the workbuddy adapter is not configured, so a browser login cannot be started")
@@ -190,6 +206,10 @@ func (s *Server) handleStartAccountLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if !s.saveInitialEgress(w, r, account.ID, req.route) {
+		client.CancelLogin(loginID)
+		return
+	}
 	s.beginLoginWithID(loginID, account, existingAccount != nil, providerName, global)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -236,7 +256,7 @@ func (s *Server) handleAccountLoginStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	client := s.workbuddyLoginClient()
+	client := s.workbuddyLoginClient(pending.account.ID)
 	if client == nil {
 		writeError(w, http.StatusServiceUnavailable, "provider_unavailable", "the workbuddy adapter is not configured")
 		return
@@ -371,11 +391,15 @@ func (s *Server) replyCompletedWorkBuddyLogin(w http.ResponseWriter, ctx context
 // workbuddyLoginClient returns the workbuddy adapter, or nil when it is not
 // registered. It is looked up by name so this file does not need to know how
 // the registry is built.
-func (s *Server) workbuddyLoginClient() *workbuddy.Client {
+func (s *Server) workbuddyLoginClient(ids ...string) *workbuddy.Client {
 	if s.registry == nil {
 		return nil
 	}
-	adapter, err := s.registry.Lookup(workbuddy.Family)
+	var id string
+	if len(ids) > 0 {
+		id = ids[0]
+	}
+	adapter, err := s.registry.LookupForAccount(workbuddy.Family, id)
 	if err != nil {
 		return nil
 	}
@@ -552,7 +576,7 @@ func (s *Server) finishLogin(id string, succeeded bool) bool {
 		return false
 	}
 	if pending.flow != nil {
-		if a, err := s.registry.Lookup(pending.provider); err == nil {
+		if a, err := s.registry.LookupForAccount(pending.provider, pending.account.ID); err == nil {
 			if closer, ok := a.(interface {
 				EndLogin(*provider.BrowserLoginSession, bool)
 			}); ok {
@@ -561,7 +585,7 @@ func (s *Server) finishLogin(id string, succeeded bool) bool {
 		}
 	}
 	if pending.provider == workbuddy.Family {
-		if client := s.workbuddyLoginClient(); client != nil {
+		if client := s.workbuddyLoginClient(pending.account.ID); client != nil {
 			client.CancelLogin(id)
 		}
 	}
@@ -641,6 +665,7 @@ func (s *Server) discardIncompleteAccount(ctx context.Context, id string) bool {
 		return false
 	}
 	s.pool.Remove(id)
+	s.egress.set(id, nil)
 	return true
 }
 

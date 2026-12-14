@@ -140,6 +140,7 @@ func (s *Server) buildAccountView(account store.Account) map[string]any {
 
 func (s *Server) buildAccountViewFromPool(account store.Account, item pool.Item, hasLive bool) map[string]any {
 	view := accountView(account)
+	view["egress"] = s.egress.view(account)
 	view["quota_supported"] = s.quotaSupported(account.Provider)
 	view["image_generation"] = provider.SupportsMedia(account.Provider, "image")
 	view["video_generation"] = provider.SupportsMedia(account.Provider, "video")
@@ -301,6 +302,7 @@ func applyLiveRuntime(view map[string]any, item pool.Item) {
 }
 
 type createAccountRequest struct {
+	ProxyURL         string    `json:"proxy_url"`
 	Name             string    `json:"name"`
 	Provider         string    `json:"provider"`
 	Region           string    `json:"region"`
@@ -425,6 +427,10 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "unsupported_checkin", accountCheckinCapability(account).Note)
 		return
 	}
+	route, ok := s.prepareEgress(w, r, provider, req.ProxyURL)
+	if !ok {
+		return
+	}
 	created, err := s.store.CreateAccount(r.Context(), account)
 	if err != nil {
 		log.Printf("admin: create account: %v", err)
@@ -432,12 +438,17 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.saveInitialEgress(w, r, created.ID, route) {
+		return
+	}
 	// The credential is stored against the ID the store just assigned, which is
 	// why CreateAccount returns the row: reading it back afterwards would be
 	// racy under concurrent creates.
 	if strings.TrimSpace(req.Credential) != "" {
 		if err := s.attachCredential(r, created, req); err != nil {
-			_ = s.store.DeleteAccount(r.Context(), created.ID)
+			if s.store.DeleteAccount(r.Context(), created.ID) == nil {
+				s.egress.set(created.ID, nil)
+			}
 			writeError(w, http.StatusInternalServerError, "internal_error", "保存凭证失败")
 			return
 		}
@@ -519,6 +530,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	// Removing it from the pool is what actually stops traffic: the store row
 	// alone would leave the scheduler still routing to a deleted account.
 	s.pool.Remove(id)
+	s.egress.set(id, nil)
 	if s.stateWriter != nil {
 		s.stateWriter.forget(id)
 	}

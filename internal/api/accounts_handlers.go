@@ -311,6 +311,7 @@ func (s *Server) handleBatchAccounts(w http.ResponseWriter, r *http.Request) {
 			}
 			cleanup()
 			s.pool.Remove(acc.ID)
+			s.egress.set(acc.ID, nil)
 			if s.stateWriter != nil {
 				s.stateWriter.forget(acc.ID)
 			}

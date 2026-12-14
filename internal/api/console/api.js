@@ -191,6 +191,8 @@
     diagnose: model=>request("GET","/admin/pool/diagnose?model="+encodeURIComponent(model)),
 
     // ---- 账号 ----
+    setAccountEgress: (id, data) => request("PUT", "/admin/accounts/" + encodeURIComponent(id) + "/egress", data),
+    testAccountEgress: id => request("POST", "/admin/accounts/" + encodeURIComponent(id) + "/egress/test", {}),
     listAccounts: () => request("GET", "/admin/accounts"),
     accountsOverview: (window = "24h") =>
       request("GET", "/admin/accounts/overview" + (window ? "?window=" + encodeURIComponent(window) : "")),

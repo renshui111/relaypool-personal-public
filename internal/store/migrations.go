@@ -319,4 +319,10 @@ CREATE INDEX video_accounts ON video_jobs(account_id);
 	{filename: "021_credential_revocation.sql", sql: `
  ALTER TABLE account_credentials ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1));
 `},
+	{filename: "022_account_egress.sql", sql: `
+CREATE TABLE account_egress (
+ account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+ proxy_secret TEXT NOT NULL
+);
+`},
 }

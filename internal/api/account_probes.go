@@ -258,7 +258,7 @@ func (s *Server) probeAccount(parent context.Context, original pool.Item, model 
 		}
 	}
 	if model == "" {
-		adapter, err := s.registry.Lookup(original.Provider)
+		adapter, err := s.registry.LookupForAccount(original.Provider, original.ID)
 		if err == nil {
 			cred, err := s.requestCredentials().CredentialForContext(ctx, original.ID)
 			if err != nil {

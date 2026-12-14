@@ -42,6 +42,7 @@ type Options struct {
 // Server serves the gateway HTTP API.
 type Server struct {
 	images imageTasks
+	egress egressRoutes
 	cfg    config.Config
 	store  *store.Store
 	mux    *http.ServeMux
@@ -93,42 +94,72 @@ func (s *Server) Armor() *armor.Registry { return s.armor }
 // Scheduler exposes the background job runner.
 func (s *Server) Scheduler() *scheduler.Scheduler { return s.scheduler }
 
+// Every call builds new transports and provider-local state for this route.
+func buildProviders(cfg config.Config, only string) *provider.Registry {
+	registry := provider.NewRegistry()
+	nativeConfig := native.Config{Timeout: cfg.Upstream.Timeout, HeaderTimeout: cfg.Upstream.HeaderTimeout, IdleTimeout: cfg.Upstream.IdleTimeout, ProxyURL: cfg.Upstream.ProxyURL}
+	if only == "" || only == "claude" {
+		registry.Register(native.NewClaude(nativeConfig))
+	}
+	if only == "" || only == "gemini" {
+		registry.Register(native.NewGemini(nativeConfig))
+	}
+	if only == "" || only == "openai" {
+		registry.Register(native.NewOpenAI(nativeConfig))
+	}
+	if only == "" || only == "codex" {
+		registry.Register(native.NewCodex(nativeConfig))
+	}
+	subscriptionConfig := subscriptions.Config{Timeout: cfg.Upstream.Timeout, HeaderTimeout: cfg.Upstream.HeaderTimeout, IdleTimeout: cfg.Upstream.IdleTimeout, ProxyURL: cfg.Upstream.ProxyURL}
+	if only == "" || only == "qoder" {
+		registry.Register(subscriptions.NewQoder(subscriptionConfig))
+	}
+	if only == "" || only == "trae" {
+		registry.Register(subscriptions.NewTrae(subscriptionConfig))
+	}
+	if only == "" || only == "trae-intl" {
+		registry.Register(subscriptions.NewTraeIntl(subscriptionConfig))
+	}
+	compatibleConfig := compatible.Config{Timeout: cfg.Upstream.Timeout, HeaderTimeout: cfg.Upstream.HeaderTimeout, IdleTimeout: cfg.Upstream.IdleTimeout, ProxyURL: cfg.Upstream.ProxyURL}
+	if only == "" || only == huawei.CodeArts {
+		registry.Register(huawei.New(huawei.CodeArts, compatibleConfig))
+	}
+	if only == "" || only == huawei.OfficeAce {
+		registry.Register(huawei.New(huawei.OfficeAce, compatibleConfig))
+	}
+	for _, profile := range compatible.Profiles() {
+		if only != "" && profile.ID != only {
+			continue
+		}
+		base := compatible.NewFor(profile.ID, profile.DefaultBaseURL, compatibleConfig)
+		if profile.ID == "muse-code" || profile.ID == "muse-app" {
+			registry.Register(muse.New(base, cfg.DataDir, compatibleConfig))
+		} else {
+			registry.Register(base)
+		}
+	}
+	if only == "" || only == compatible.Family {
+		registry.Register(compatible.New(compatibleConfig))
+	}
+	if only == "" || only == workbuddy.Family {
+		registry.Register(workbuddy.New(workbuddy.Config{
+			Timeout:         cfg.Upstream.Timeout,
+			HeaderTimeout:   cfg.Upstream.HeaderTimeout,
+			IdleTimeout:     cfg.Upstream.IdleTimeout,
+			ProxyURL:        cfg.Upstream.ProxyURL,
+			UserAgent:       cfg.Upstream.UserAgent,
+			IdentityProfile: cfg.Upstream.WorkBuddyIdentity,
+		}))
+	}
+	return registry
+}
+
 // New builds a Server with every route registered.
 //
 // The pool is seeded from the store here, so a restart resumes with the
 // accounts the operator configured instead of an empty pool.
 func New(opts Options) *Server {
-	registry := provider.NewRegistry()
-	nativeConfig := native.Config{Timeout: opts.Config.Upstream.Timeout, HeaderTimeout: opts.Config.Upstream.HeaderTimeout, IdleTimeout: opts.Config.Upstream.IdleTimeout, ProxyURL: opts.Config.Upstream.ProxyURL}
-	registry.Register(native.NewClaude(nativeConfig))
-	registry.Register(native.NewGemini(nativeConfig))
-	registry.Register(native.NewOpenAI(nativeConfig))
-	registry.Register(native.NewCodex(nativeConfig))
-	subscriptionConfig := subscriptions.Config{Timeout: opts.Config.Upstream.Timeout, HeaderTimeout: opts.Config.Upstream.HeaderTimeout, IdleTimeout: opts.Config.Upstream.IdleTimeout, ProxyURL: opts.Config.Upstream.ProxyURL}
-	registry.Register(subscriptions.NewQoder(subscriptionConfig))
-	registry.Register(subscriptions.NewTrae(subscriptionConfig))
-	registry.Register(subscriptions.NewTraeIntl(subscriptionConfig))
-	compatibleConfig := compatible.Config{Timeout: opts.Config.Upstream.Timeout, HeaderTimeout: opts.Config.Upstream.HeaderTimeout, IdleTimeout: opts.Config.Upstream.IdleTimeout, ProxyURL: opts.Config.Upstream.ProxyURL}
-	registry.Register(huawei.New(huawei.CodeArts, compatibleConfig))
-	registry.Register(huawei.New(huawei.OfficeAce, compatibleConfig))
-	for _, profile := range compatible.Profiles() {
-		base := compatible.NewFor(profile.ID, profile.DefaultBaseURL, compatibleConfig)
-		if profile.ID == "muse-code" || profile.ID == "muse-app" {
-			registry.Register(muse.New(base, opts.Config.DataDir, compatibleConfig))
-		} else {
-			registry.Register(base)
-		}
-	}
-	registry.Register(compatible.New(compatibleConfig))
-	registry.Register(workbuddy.New(workbuddy.Config{
-		Timeout:         opts.Config.Upstream.Timeout,
-		HeaderTimeout:   opts.Config.Upstream.HeaderTimeout,
-		IdleTimeout:     opts.Config.Upstream.IdleTimeout,
-		ProxyURL:        opts.Config.Upstream.ProxyURL,
-		UserAgent:       opts.Config.Upstream.UserAgent,
-		IdentityProfile: opts.Config.Upstream.WorkBuddyIdentity,
-	}))
-
+	registry := buildProviders(opts.Config, "")
 	accountPool := pool.New(opts.Config.Routing)
 	if opts.Store != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -199,6 +230,7 @@ func New(opts Options) *Server {
 	s.stateWriter.start()
 	accountPool.SetObserver(s.stateWriter.observe)
 
+	s.initEgress()
 	s.reloadAccounts()
 	s.wireScheduler()
 	s.loadArmor()
@@ -551,6 +583,8 @@ func (s *Server) routes() {
 	s.mux.Handle("PATCH /admin/accounts/{id}", s.auth(http.HandlerFunc(s.handlePatchAccount)))
 	s.mux.Handle("POST /admin/accounts/{id}/cooldown/clear", s.auth(http.HandlerFunc(s.handleClearAccountCooldown)))
 	s.mux.Handle("PUT /admin/accounts/{id}/models", s.auth(http.HandlerFunc(s.handlePutAccountModels)))
+	s.mux.Handle("PUT /admin/accounts/{id}/egress", s.auth(http.HandlerFunc(s.handleAccountEgress)))
+	s.mux.Handle("POST /admin/accounts/{id}/egress/test", s.auth(http.HandlerFunc(s.handleTestEgress)))
 	s.mux.Handle("DELETE /admin/accounts/{id}", s.auth(http.HandlerFunc(s.handleDeleteAccount)))
 	s.mux.Handle("POST /admin/accounts/{id}/enabled", s.auth(http.HandlerFunc(s.handleSetAccountEnabled)))
 	s.mux.Handle("PUT /admin/accounts/{id}/credential", s.auth(http.HandlerFunc(s.handlePutCredential)))

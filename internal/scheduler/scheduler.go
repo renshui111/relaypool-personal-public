@@ -294,7 +294,7 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 	// entire sequential sweep. A shorter parent deadline still takes priority.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	adapter, err := s.registry.Lookup(account.Provider)
+	adapter, err := s.registry.LookupForAccount(account.Provider, account.ID)
 	if err != nil {
 		log.Printf("scheduler: catalog: %s: %v", account.ID, err)
 		return
@@ -604,7 +604,7 @@ func (s *Scheduler) Checkin(ctx context.Context, account AccountRef, manual bool
 		}
 	}
 
-	adapter, err := s.registry.Lookup(account.Provider)
+	adapter, err := s.registry.LookupForAccount(account.Provider, account.ID)
 	if err != nil {
 		return provider.CheckinResult{}, err
 	}
@@ -723,7 +723,7 @@ func (s *Scheduler) keepaliveOne(ctx context.Context, account AccountRef) {
 func (s *Scheduler) refreshDue(ctx context.Context, account AccountRef, short bool) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	adapter, err := s.registry.Lookup(account.Provider)
+	adapter, err := s.registry.LookupForAccount(account.Provider, account.ID)
 	if err != nil {
 		return
 	}

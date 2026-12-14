@@ -69,7 +69,7 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 			return provider.Credential{}, fmt.Errorf("验证期间凭证已更换")
 		}
 	}
-	adapter, err := c.registry.Lookup(record.Provider)
+	adapter, err := c.registry.LookupForAccount(record.Provider, accountID)
 	if err != nil {
 		return provider.Credential{}, err
 	}

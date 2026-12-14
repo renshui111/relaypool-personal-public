@@ -122,6 +122,7 @@ func (s *Server) handleAccountPreview(w http.ResponseWriter, r *http.Request) {
 		Region       string `json:"region"`
 		AuthType     string `json:"auth_type"`
 		Credential   string `json:"credential"`
+		ProxyURL     string `json:"proxy_url"`
 		QueryCatalog bool   `json:"query_catalog"`
 	}
 	if err := decodeJSONBody(w, r, &req, 1<<20); err != nil || req.Credential == "" {
@@ -132,6 +133,13 @@ func (s *Server) handleAccountPreview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 400, "invalid_request", "未知渠道")
 		return
+	}
+	route, ok := s.prepareEgress(w, r, req.Provider, req.ProxyURL)
+	if !ok {
+		return
+	}
+	if route != nil {
+		adapter = route.adapter
 	}
 	var entry map[string]any
 	for _, p := range s.providerEntries() {

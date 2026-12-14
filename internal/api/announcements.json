@@ -1,23 +1,43 @@
 {
-  "release": "2026.12.13.2",
-  "published_on": "2026-12-13",
-  "title": "渠道能力与账号核验",
-  "summary": "添加账号时可查看各渠道的文字、图片、视频、保活和授权能力。具体权限取决于使用的模型和凭证。",
+  "release": "2026.12.14.1",
+  "published_on": "2026-12-14",
+  "title": "账号独立网络出口",
+  "summary": "在账号详情或首次浏览器授权时绑定固定代理。未绑定的账号沿用原有网络设置。",
   "changes": [
     {
-      "title": "查询额度和目录",
-      "description": "新增 Novita 余额、OpenRouter 账户余额、可选 New API 和 Sub2API 额度查询。魔搭和 FriendliAI 可读取公开目录。部分手填渠道支持保存前尝试查询。"
+      "title": "独立连接池",
+      "description": "绑定后，网关的模型调用、额度查询、续期和重新授权请求使用该账号的代理。代理不可用时不会自动切回直连。"
     },
     {
-      "title": "图片和视频",
-      "description": "新增智谱、百炼、MiniMax、魔搭等渠道的媒体操作。Gemini 支持 Veo 视频任务及文件读取。生成可能产生费用。"
+      "title": "手动检测出口",
+      "description": "通过已保存代理向 api.ipify.org 查询 IP，提示最近 15 分钟检测到的重复出口。检测不携带平台凭证。"
     },
     {
-      "title": "登录与签到",
-      "description": "OpenRouter 可通过官方授权页换取密钥。New API 签到需另外提供本人用户令牌和用户 ID，授权后可按需启用。"
+      "title": "适用范围",
+      "description": "授权网页遵循浏览器网络设置。Muse App 和 Muse Code 的独立进程暂不支持此功能。固定代理无法保证独立公网 IP 或账号可用性。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.13.2",
+      "published_on": "2026-12-13",
+      "title": "渠道能力与账号核验",
+      "summary": "添加账号时可查看各渠道的文字、图片、视频、保活和授权能力。具体权限取决于使用的模型和凭证。",
+      "changes": [
+        {
+          "title": "查询额度和目录",
+          "description": "新增 Novita 余额、OpenRouter 账户余额、可选 New API 和 Sub2API 额度查询。魔搭和 FriendliAI 可读取公开目录。部分手填渠道支持保存前尝试查询。"
+        },
+        {
+          "title": "图片和视频",
+          "description": "新增智谱、百炼、MiniMax、魔搭等渠道的媒体操作。Gemini 支持 Veo 视频任务及文件读取。生成可能产生费用。"
+        },
+        {
+          "title": "登录与签到",
+          "description": "OpenRouter 可通过官方授权页换取密钥。New API 签到需另外提供本人用户令牌和用户 ID，授权后可按需启用。"
+        }
+      ]
+    },
     {
       "release": "2026.12.13.1",
       "published_on": "2026-12-13",

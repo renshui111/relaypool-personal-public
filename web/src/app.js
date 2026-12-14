@@ -572,6 +572,7 @@
         priority: 50,
         quota_scope: "account",
         quota_group: "",
+        proxy_url: "",
         api_base_url: "",
         api_key: "",
         api_models: "",bridgeAccount:"",
@@ -800,7 +801,7 @@
           const probe=tryCatalog&&this.selectedProvider.catalog_probe&&this.usesAPIKey;
           const credential=RPAccounts.buildCredential(f,probe?{...this.selectedProvider,models_required:false}:this.selectedProvider);
           if(!credential)throw Error("检查前请先填写凭证");
-          const data=await RP.previewAccount({provider:f.provider,region:f.region,auth_type:f.rawJSON?"":f.auth_type,credential,
+          const data=await RP.previewAccount({provider:f.provider,proxy_url:f.proxy_url,region:f.region,auth_type:f.rawJSON?"":f.auth_type,credential,
             query_catalog:!!probe || (this.usesAPIKey && !this.selectedProvider.models_required)});
           if(current())this.preview=data;
         } catch(e) {
@@ -831,6 +832,7 @@
 	  },
 
       selectProvider() {
+        this.form.proxy_url="";
         this.clearPreview();
         this.form.rawJSON=false;this.form.auto_checkin=false;
         const p=this.selectedProvider;
@@ -988,6 +990,7 @@
         try {
           const body = {
             name: (vm.form.name || "").trim(),
+            proxy_url: vm.form.proxy_url,
             provider: vm.form.provider || "workbuddy",
             region: vm.form.region || "cn",
             weight: Number(vm.form.weight) || 0,
@@ -1060,19 +1063,19 @@
           try{const g=JSON.parse(this.form.credential);if(g.gateway==="newapi"&&g.checkin_user_id&&g.checkin_user_token)return this.selectedProvider.newapi_checkin;}catch{}
         }
         return this.selectedProvider.checkin_by_region?.[this.form.region] || this.selectedProvider.checkin || {supported:false,note:"无需签到"};},
-      selectLoginProvider() {const p=this.providers.find(p=>p.id===this.login.form.provider);this.login.form.region=p?.default_region || "global";this.login.form.client_id="";this.login.form.client_secret="";this.login.form.project_id="";this.login.form.redirect_uri="";},
+      selectLoginProvider() {const p=this.providers.find(p=>p.id===this.login.form.provider);this.login.form.proxy_url="";this.login.form.region=p?.default_region || "global";this.login.form.client_id="";this.login.form.client_secret="";this.login.form.project_id="";this.login.form.redirect_uri="";},
       login: {
         open:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
         mode:"device",progress:"",loginLink:"",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
-        form:{provider:"workbuddy",region:"cn",name:"",models:"",client_id:"",client_secret:"",project_id:"",redirect_uri:""},
+        form:{provider:"workbuddy",region:"cn",name:"",proxy_url:"",models:"",client_id:"",client_secret:"",project_id:"",redirect_uri:""},
         _timer:null,_deadline:0,_interval:3000,_polling:false,_epoch:0,
         openPanel() {
           this.close();this.open=true;this.step="form";this.error="";this.done=false;this.authUrl="";this.userCode="";this.callbackInput="";
-          this.form={provider:"workbuddy",region:"cn",name:"",models:"",client_id:"",client_secret:"",project_id:"",redirect_uri:""};
+          this.form={provider:"workbuddy",region:"cn",name:"",proxy_url:"",models:"",client_id:"",client_secret:"",project_id:"",redirect_uri:""};
         },
         close() {
           this._epoch++;this.stopPolling();if(this.loginId&&!this.done)RP.cancelLogin(this.loginId).catch(()=>{});
-          this.open=false;this.loginId="";this.form.client_secret="";this.callbackInput="";this.callbackError="";this.nextStep="";this.starting=false;this._polling=false;
+          this.open=false;this.loginId="";this.form.proxy_url="";this.form.client_secret="";this.callbackInput="";this.callbackError="";this.nextStep="";this.starting=false;this._polling=false;
         },
         stopPolling(){if(this._timer){clearInterval(this._timer);this._timer=null;}},
         startPolling(){this.stopPolling();this._timer=setInterval(()=>this.poll(),this._interval);this.poll();},
@@ -1108,7 +1111,7 @@
           if(L._epoch!==epoch||!L.open){RP.cancelLogin(r.login_id).catch(()=>{});return;}
           // 授权入口来自上游，不能允许 javascript 等可执行地址。
           const authURL=new URL(r.auth_url);if(!['https:','http:'].includes(authURL.protocol) || authURL.username || authURL.password){RP.cancelLogin(r.login_id).catch(()=>{});throw new Error('授权服务返回了无效的登录地址');}
-          L.form.client_secret="";L.loginId=r.login_id;L.authUrl=authURL.href;L.mode=r.mode || "device";L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
+          L.form.proxy_url="";L.form.client_secret="";L.loginId=r.login_id;L.authUrl=authURL.href;L.mode=r.mode || "device";L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
           L.step="wait";L._interval=Math.max(2000,Number(r.poll_interval_seconds || 3)*1000);L._deadline=Date.now()+Number(r.expires_in_seconds || 600)*1000;
           L.progress="";L.loginLink="";L.startPolling();if(L.mode!=="local_browser")window.open(L.authUrl,"_blank","noopener,noreferrer");
         }catch(e){if(L._epoch===epoch)L.error=e.message;}finally{if(L._epoch===epoch)L.starting=false;}
@@ -1164,6 +1167,33 @@
       catalog: null,
       catalogBusy: false,
       cooldownBusy: false,
+      egressText: "", egressBusy: false, egressResult: "", egressError: "",
+      async changeEgress(action) {
+        if (!vm.acc || vm.egressBusy) return;
+        const id = vm.acc.id, base = RP.baseUrl();
+        const current = () => vm.acc?.id === id && RP.baseUrl() === base;
+        if (action === "inherit" && !window.confirm("恢复全局网络设置后，账号可能直接联网。确认解除绑定？")) return;
+        vm.egressBusy = true;
+        vm.egressError = vm.egressResult = "";
+        try {
+          if (action === "test") {
+            const result = await RP.testAccountEgress(id);
+            if (!current()) return;
+            vm.egressResult = "出口 IP " + result.ip;
+            if (result.other_accounts) vm.egressError = "近 15 分钟另有 " + result.other_accounts + " 个账号检测到相同 IP。";
+          } else {
+            const data = action === "inherit" ? {inherit:true} : {proxy_url:vm.egressText.trim()};
+            const route = await RP.setAccountEgress(id, data);
+            if (!current()) return;
+            vm.egressText = "";
+            vm.acc.egress = route;
+            vm.quota = null;
+            vm.egressResult = route.enabled ? "已绑定，建议检测实际出口 IP。" : "已恢复全局网络设置。";
+          }
+        } catch(e) {
+          if (current()) vm.egressError = e.message;
+        } finally { vm.egressBusy = false; }
+      },
       probeBusy: false,
       probeModel: "",
       probeResult: null,
@@ -1444,6 +1474,7 @@
         vm.loading = true;
         vm.error = "";
         vm.acc = null;
+        vm.egressText = vm.egressError = vm.egressResult = "";
         vm.armorList = null;
         vm.quota = null;
         vm.traffic24h = null;

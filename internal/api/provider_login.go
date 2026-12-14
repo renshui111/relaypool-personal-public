@@ -30,7 +30,10 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 		writeError(w, 400, "unsupported_provider", "此平台没有已接入的浏览器授权，请使用官方 API 密钥或本人可用登录态")
 		return
 	}
-	adapter, err := s.registry.Lookup(family)
+	adapter, err := s.registry.LookupForAccount(family, strings.TrimSpace(req.AccountID))
+	if req.route != nil {
+		adapter = req.route.adapter
+	}
 	if err != nil {
 		writeError(w, 400, "unsupported_provider", "平台未配置")
 		return
@@ -126,6 +129,9 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 		account = created
 		loginID = account.ID
 	}
+	if !s.saveInitialEgress(w, r, account.ID, req.route) {
+		return
+	}
 	s.loginMu.Lock()
 	if s.logins == nil {
 		s.logins = map[string]pendingLogin{}
@@ -156,8 +162,12 @@ func (s *Server) pollProviderLogin(w http.ResponseWriter, r *http.Request, p pen
 		writeJSON(w, 200, map[string]any{"status": loginExpired})
 		return
 	}
-	adapter, _ := s.registry.Lookup(p.provider)
-	login := adapter.(provider.BrowserLoginAdapter)
+	adapter, _ := s.registry.LookupForAccount(p.provider, p.account.ID)
+	login, ok := adapter.(provider.BrowserLoginAdapter)
+	if !ok {
+		writeError(w, 503, "provider_unavailable", "账号出口不可用")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	raw, done, err := login.PollBrowserLogin(ctx, p.flow.session)
@@ -249,7 +259,7 @@ func (s *Server) completeProviderLogin(ctx context.Context, p pendingLogin, call
 	if !ok || current.flow != p.flow {
 		return provider.ErrNotReady
 	}
-	adapter, err := s.registry.Lookup(p.provider)
+	adapter, err := s.registry.LookupForAccount(p.provider, p.account.ID)
 	if err != nil {
 		return provider.ErrUnsupported
 	}

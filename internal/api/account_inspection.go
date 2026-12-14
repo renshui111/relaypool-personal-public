@@ -194,8 +194,11 @@ func (s *Server) fetchAccountQuota(parent context.Context, account store.Account
 		}
 		return provider.QuotaSnapshot{State: "error", Message: "无法读取或续期积分登录态，请检查网络；持续失败时请重新进行浏览器授权"}
 	}
-	adapter, _ := s.registry.Lookup(account.Provider)
-	quota := adapter.(provider.QuotaProvider)
+	adapter, _ := s.registry.LookupForAccount(account.Provider, account.ID)
+	quota, ok := adapter.(provider.QuotaProvider)
+	if !ok {
+		return provider.QuotaSnapshot{State: "error", Message: "账号出口不可用"}
+	}
 	value := s.queryQuota(ctx, account.ID, cred, quota, force)
 	current, currentErr := s.store.GetCredential(ctx, account.ID)
 	if currentErr != nil || current.Revoked || !bytes.Equal(current.Payload, cred.Raw) {
@@ -270,7 +273,7 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	fields["models"] = "[]"
 	cred.Fields = fields
-	adapter, lookupErr := s.registry.Lookup(account.Provider)
+	adapter, lookupErr := s.registry.LookupForAccount(account.Provider, account.ID)
 	if lookupErr != nil {
 		fallback("unsupported", "此渠道没有可用的目录适配器")
 		return

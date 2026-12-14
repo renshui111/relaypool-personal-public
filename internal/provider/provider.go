@@ -444,7 +444,8 @@ func NewFailure(status int, kindHint, code, message string, cause error) *Failur
 
 // Registry holds the registered provider families.
 type Registry struct {
-	providers map[string]Provider
+	providers     map[string]Provider
+	accountLookup func(string) (Provider, bool)
 }
 
 // NewRegistry creates an empty registry.
@@ -459,6 +460,21 @@ func (r *Registry) Register(p Provider) {
 		r.providers = map[string]Provider{}
 	}
 	r.providers[strings.ToLower(strings.TrimSpace(p.Family()))] = p
+}
+
+// SetAccountLookup installs a resolver once, before starting request handling.
+// A bound but unavailable route must never fall back to the shared client.
+func (r *Registry) SetAccountLookup(resolve func(string) (Provider, bool)) { r.accountLookup = resolve }
+func (r *Registry) LookupForAccount(family, id string) (Provider, error) {
+	if r != nil && r.accountLookup != nil && id != "" {
+		if p, bound := r.accountLookup(id); bound {
+			if p == nil || !strings.EqualFold(p.Family(), family) {
+				return nil, fmt.Errorf("%w: 账号出口不可用", ErrNotReady)
+			}
+			return p, nil
+		}
+	}
+	return r.Lookup(family)
 }
 
 // Lookup finds a provider by family name.

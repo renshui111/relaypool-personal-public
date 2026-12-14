@@ -269,7 +269,7 @@ func (e *Executor) execute(
 		}
 
 		loop.lastAccountID, loop.lastProvider = item.ID, item.Provider
-		p, err := e.registry.Lookup(item.Provider)
+		p, err := e.registry.LookupForAccount(item.Provider, item.ID)
 		if err != nil {
 			e.pool.ReleaseItem(item)
 			// A missing adapter is a configuration problem, not a transient
@@ -689,7 +689,7 @@ func (e *Executor) invalidateCatalog(accountID string) {
 	if !ok {
 		return
 	}
-	p, err := e.registry.Lookup(item.Provider)
+	p, err := e.registry.LookupForAccount(item.Provider, item.ID)
 	if err != nil {
 		return
 	}
