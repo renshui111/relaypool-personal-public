@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -216,8 +217,26 @@ func (c *Client) Forget(id string) {
 		c.mu.Unlock()
 		<-guard.busy
 	}()
-	os.RemoveAll(filepath.Join(c.root, "profiles", id))
+	if err := removeClosedProfile(filepath.Join(c.root, "profiles", id), time.Sleep); err != nil {
+		// Avoid exposing the profile name or local paths in the log.
+		log.Print("muse: browser profile cleanup failed after retries")
+	}
 }
+
+// A Chromium child may finish writing cache files after its parent exits.
+// Hold the per-profile lock through a quiet interval even after RemoveAll
+// succeeds. Only retry the already validated, abandoned profile.
+func removeClosedProfile(path string, wait func(time.Duration)) error {
+	for _, delay := range [...]time.Duration{200 * time.Millisecond, 300 * time.Millisecond, 500 * time.Millisecond, 800 * time.Millisecond} {
+		err := os.RemoveAll(path)
+		wait(delay)
+		if _, statErr := os.Lstat(path); err == nil && errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+	}
+	return os.RemoveAll(path)
+}
+
 func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 	var stored struct {
 		Profile string `json:"muse_profile"`

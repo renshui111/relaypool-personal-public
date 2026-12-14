@@ -19,6 +19,8 @@ Windows 本机可以在未提交的 `.env` 中指定 `COMPOSE_FILE=compose.yml;c
 2. 在官网首页点击 **Log in**，完成本人授权，进入新对话。首次进入不直接请求未登录时会返回 401 的对话地址。窗口关闭后网关重新打开独立目录验证会话恢复。
 3. 返回账号详情检测出口。内置浏览器的实际登录、对话、额度和媒体使用同一固定代理。支持 HTTP(S) 和免密 SOCKS5，代理密码不出现在浏览器启动参数中。浏览器授权期间、生成视频以及浏览器忙碌时不能修改出口。
 
+取消授权时，网关等待浏览器退出并复查本次登录的临时目录。若 Chromium 子进程在退出时再次写入缓存，网关会重试清理，额外等待时间合计最多 1.8 秒。清理失败会记录 `browser profile cleanup failed after retries`。重新授权中途取消会保留之前已保存的会话，请勿手动删除整个 `/data/muse/profiles`。
+
 图形版额外安装 Chromium 和中文字体，只读挂载 WSLg 的 Wayland 套接字，不挂载宿主浏览器目录或 Docker 管理套接字，不新增监听端口。保留非 root、只读根目录、禁止提权、丢弃全部 Linux 能力及浏览器沙箱。图形版使用调整过的系统调用过滤配置，允许 Chromium 在用户命名空间内建立隔离环境。仅在受信任的本机使用，容器进程可以连接桌面显示服务。
 
 如果启动时提示 `wayland-0` 不存在，请检查 WSLg 会话和 Docker Desktop 后端。重启 WSL 或 Docker Desktop 后显示套接字可能重新创建，必要时用相同的两个配置文件加 `--force-recreate` 重建网关。回到轻量版可移除本机 `COMPOSE_FILE` 设置，使用 `docker compose -f compose.yml up -d --build --wait`。勿使用 `down -v`。
@@ -127,15 +129,15 @@ Muse App 的可选字段 `bridge_account_id` 是桥接服务内的账号 ID。�
 
 ### 2026.12.14.3 发布前核验
 
-2026-12-14 在 Windows x64 上用 Go 1.26.9 单独开启以下 5 项测试，全部通过。测试使用临时数据目录，未提交个人账号凭证，也未调用付费模型。
+2026-12-14 在 Windows x64 上用 Go 1.26.9 在全量回归中开启以下 5 项测试，全部通过。测试使用临时数据目录，未提交个人账号凭证，也未调用付费模型。
 
 | 测试 | 实测范围 | 用时 |
 | --- | --- | ---: |
-| `TestOfficialCodeInstaller` | 下载 Muse Code，核对文件大小和 SHA-256，检查缓存复用并执行 `login --help` | 43.80 秒 |
-| `TestAppBrowserLoginAndRestore` | 真实浏览器访问本机模拟站点，验证登录及重启恢复 | 12.47 秒 |
-| `TestAppBrowserFixedProxy` | 本机模拟站点验证固定代理认证、会话恢复和断线处理 | 12.71 秒 |
-| `TestAppPublicLoginWindow` | 打开 Muse 官网，确认登录入口可见 | 4.26 秒 |
-| `TestMusePublicEgress` | Go 与 Chromium 都通过指定代理访问 ipify，本次出口 IP 一致 | 3.02 秒 |
+| `TestOfficialCodeInstaller` | 下载 Muse Code，核对文件大小和 SHA-256，检查缓存复用并执行 `login --help` | 46.82 秒 |
+| `TestAppBrowserLoginAndRestore` | 真实浏览器访问本机模拟站点，验证登录及重启恢复 | 12.54 秒 |
+| `TestAppBrowserFixedProxy` | 本机模拟站点验证固定代理认证、会话恢复和断线处理 | 12.02 秒 |
+| `TestAppPublicLoginWindow` | 打开 Muse 官网，确认登录入口可见 | 7.63 秒 |
+| `TestMusePublicEgress` | Go 与 Chromium 都通过指定代理访问 ipify，本次出口 IP 一致 | 2.18 秒 |
 
 在单独的 PowerShell 会话中运行下列命令。需要可见桌面、浏览器、网络和约 400 MiB 的安装包下载流量。核对每个测试的 `PASS`，跳过的项目不能计为通过。
 
