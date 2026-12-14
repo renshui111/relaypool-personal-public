@@ -76,7 +76,12 @@ type BrowserLoginOptions struct {
 	Models       []string `json:"models"`
 }
 
+// GoogleADC contains only the credentials created by this isolated login.
+type GoogleADC struct{ ClientID, ClientSecret, RefreshToken string }
+
 type BrowserLoginSession struct {
+	GoogleADC                                          func(string) (GoogleADC, error) `json:"-"`
+	EndGrant                                           func()                          `json:"-"`
 	Progress, LoginLink                                string
 	Family, Region, AuthURL, Mode, UserCode            string
 	State, Verifier, DeviceAuthID, MachineID, DeviceID string

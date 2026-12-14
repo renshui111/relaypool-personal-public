@@ -26,7 +26,7 @@
 | [OpenAI](https://platform.openai.com/api-keys) `openai` | 项目 API Key，原生 Responses 协议 | 401 |
 | [Codex](https://developers.openai.com/codex/auth/) `codex` | 浏览器授权或本人 auth.json，需账号 ID | 查询 Codex 可见目录、套餐百分比、重置时间和可选积分。失败保留手填型号 |
 | [Anthropic](https://console.anthropic.com/settings/keys) `claude` | API 密钥、浏览器授权、Claude Code 导出、Bedrock API Key 或 IAM | API 401，分页目录，按返回展示上下文和输出限制 |
-| [Google AI Studio](https://aistudio.google.com/apikey) `gemini` | API 密钥、Code Assist 或 Vertex 服务账号 | API 403，分页筛选 generateContent，Code Assist 手填 |
+| [Google AI Studio](https://aistudio.google.com/apikey) `gemini` | API 密钥、Code Assist 或 Vertex 服务账号 | API 403，分页筛选 generateContent，Code Assist 按上游分型号额度发现模型，可手填 |
 | [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance) `deepseek` | 开放平台密钥，默认地址 https://api.deepseek.com | 401，账户余额 |
 | [xAI](https://docs.x.ai/developers/rest-api-reference/inference/models) `grok` | 控制台 API Key 或自有客户端 OAuth（实验） | 两站 401 |
 | [百炼](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) `qwen` | 北京、新加坡、东京或美国业务空间密钥，选择专属域名时填实际空间 ID | 同站点分页查询，北京和美国公共域名 401 |
@@ -72,7 +72,7 @@
 
 ## 对照 Sub2API 补充的接入方式
 
-对照 [Sub2API v0.2.29 的平台清单](https://github.com/Wei-Shaw/sub2api/blob/v0.2.29/backend/internal/domain/platforms.go) 和[测试服务](https://github.com/Wei-Shaw/sub2api/blob/v0.2.29/backend/internal/service/account_test_service.go)核对 14 个平台。已有 Anthropic、OpenAI、Gemini、Grok、Kimi、智谱、DeepSeek、MiniMax 和 Ollama Cloud。以下 5 个平台增加 6 个入口。平台有对应入口只说明具备下表列出的接入方式。Grok 和 Antigravity 可使用获准的自有客户端进行实验性 OAuth 登录。没有移植第三方登录客户端或复用其授权材料。
+对照 [Sub2API v0.2.29 的平台清单](https://github.com/Wei-Shaw/sub2api/blob/v0.2.29/backend/internal/domain/platforms.go) 和[测试服务](https://github.com/Wei-Shaw/sub2api/blob/v0.2.29/backend/internal/service/account_test_service.go)核对 14 个平台。已有 Anthropic、OpenAI、Gemini、Grok、Kimi、智谱、DeepSeek、MiniMax 和 Ollama Cloud。以下 5 个平台增加 6 个入口。平台有对应入口只说明具备下表列出的接入方式。Grok 可以在网关预设自有 xAI 客户端。Gemini 与 Antigravity 支持[Google 授权和项目发现](GOOGLE-LOGIN.md)。
 
 | 平台与渠道 ID | 基础地址及密钥 | 模型与测试范围 |
 | --- | --- | --- |
@@ -81,7 +81,7 @@
 | [Command Code](https://commandcode.ai/docs/provider) `command-code` | `https://api.commandcode.ai/provider/v1`，Provider API Key | 公开 116。Claude 走 Messages，GPT 按入口选择 Chat 或 Responses。按个人或组织读取积分和限额 |
 | [Cline](https://docs.cline.bot/api/overview) `cline` | `https://api.cline.bot/api/v1`，Cline API Key | 公开 357。保留厂商前缀。分别读取积分和 ClinePass 周期用量 |
 | [TypeSafe / Jev](https://api.typesafe.ai/openapi.json) `typesafe` | `https://api.typesafe.ai/v1`，TypeSafe API Key | 无密钥查询目录返回 403。单条用户消息包含结构化评估参数，响应为答案 JSON。流式一次性返回结果 |
-| [Antigravity 网关](https://github.com/Wei-Shaw/sub2api/tree/v0.2.29#antigravity-support) `antigravity` | 自有 Sub2API 服务地址加 `/antigravity`，使用该服务的网关密钥 | 手填 `claude-*` 或 `gemini-*` 具体型号。分别测试 `/v1/messages` 和 `/v1beta/models`。另可使用获授权的 Google OAuth 客户端及项目尝试直连和型号额度查询 |
+| [Antigravity 网关](https://github.com/Wei-Shaw/sub2api/tree/v0.2.29#antigravity-support) `antigravity` | 自有 Sub2API 服务地址加 `/antigravity`，使用该服务的网关密钥 | 手填 `claude-*` 或 `gemini-*` 具体型号。分别测试 `/v1/messages` 和 `/v1beta/models`。另可通过 Google 登录尝试直连、项目发现和型号额度查询 |
 
 OpenCode 只展示公开目录中与本地分流规则匹配的文本模型。以账户填写的地址为准，目录中的第三方地址不会接收密钥。型号或协议变更后可能需要更新分流规则。
 
@@ -107,7 +107,7 @@ TypeSafe 接收的用户消息文本示例为 `{"state":"OK","questions":{"check
 
 [本次改动与分项核验](POOL-UPGRADE.md)说明了云服务导入、额度预留和媒体任务的边界。详见[逐渠道测试表](POOL-TESTS.csv)。
 
-54 个渠道统一返回本地已知模型、查询状态及最近的上游限额信息。主动查询余额、积分或套餐窗口的 20 个渠道为 Novita、已显式配置的兼容网关、 Codex、Claude、Antigravity、Grok、Ollama Cloud、 WorkBuddy、CodeArts、OfficeAce、DeepSeek、Kimi、硅基流动、OpenRouter、智谱、MiniMax、OpenCode Go、Cline、Command Code 和 Muse App，需满足对应凭证及站点条件。其他渠道目前只解析上游实际提供的限额响应头，并展示网关本地用量。限额缺失时保留未知，模型目录缺失时保留已知型号。
+54 个渠道统一返回本地已知模型、查询状态及最近的上游限额信息。可查询余额、积分、套餐窗口或授权时用量快照的 22 个渠道为 Gemini Code Assist、Muse Code、 Novita、已显式配置的兼容网关、 Codex、Claude、Antigravity、Grok、Ollama Cloud、 WorkBuddy、CodeArts、OfficeAce、DeepSeek、Kimi、硅基流动、OpenRouter、智谱、MiniMax、OpenCode Go、Cline、Command Code 和 Muse App，需满足对应凭证及站点条件。其他渠道目前只解析上游实际提供的限额响应头，并展示网关本地用量。限额缺失时保留未知，模型目录缺失时保留已知型号。
 
 [Meta](https://dev.meta.ai/docs/pricing-rate-limits)、[Groq](https://console.groq.com/docs/rate-limits) 和 [Anthropic](https://platform.claude.com/docs/en/api/rate-limits) 等接口会按请求和套餐返回不同窗口。本项目按账号及型号保留最近 8 组响应头快照，不持久化。未给出重置时间的窗口在 5 分钟后失效，重启和更换凭证都会清除。
 

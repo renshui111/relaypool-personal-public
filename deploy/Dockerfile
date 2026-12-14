@@ -49,7 +49,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
 RUN go run ./scripts/collect-go-licenses.go /out/licenses/go
 
 # ---- runtime ----
-FROM alpine:3.22
+FROM alpine:3.22 AS runtime
 ARG MUSE_BROWSER=0
 
 # ca-certificates is required for the outbound TLS calls to the providers.
@@ -99,3 +99,11 @@ HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
     CMD wget -qO- http://127.0.0.1:8787/healthz || exit 1
 
 ENTRYPOINT ["/app/relaypool"]
+
+# Official CLI runs isolated Application Default Credentials login only.
+# Keep the unconfigured docker build target small for API-key deployments.
+FROM runtime AS google-login
+COPY --from=gcr.io/google.com/cloudsdktool/google-cloud-cli:alpine@sha256:2468c00a6f56d66323315dd14d7e9345a576a2afcc0739dffdeabed66ec56161 /google-cloud-sdk /google-cloud-sdk
+RUN HOME=/tmp CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=true CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=true /google-cloud-sdk/bin/gcloud version --format=json >/dev/null
+
+FROM runtime AS minimal

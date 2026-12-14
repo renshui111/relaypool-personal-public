@@ -22,7 +22,7 @@ func (s *Server) providerEntries() []map[string]any {
 		{"id": "trae", "name": "Trae 国内聊天登录态", "auth_types": []string{"oauth"}, "default_region": "cn", "regions": []string{"cn"}, "note": "导入本人国内完整账户 JSON：access_token、uid、machine_id、device_id；保留原设备信息。可选 variant=solo/cn、scene=solo_work_lite/chat_v3。国际版请选择 Trae 国际远程会话渠道。", "documentation": "https://www.trae.cn"},
 		{"id": "workbuddy", "name": "WorkBuddy 订阅", "auth_types": []string{"oauth"}, "browser_login": true, "default_base_url": "", "note": "保留原有国内、海外浏览器授权。"},
 		{"id": "claude", "name": "Claude / Anthropic", "auth_types": []string{"api_key", "oauth"}, "default_base_url": "https://api.anthropic.com/v1", "note": "支持官方 API、浏览器授权和本人 Claude Code 登录态导入；本机接收回调，局域网和远程可回填授权码，登录态加密保存并自动续期。模型权限与用量以该账号上游返回为准。"},
-		{"id": "gemini", "name": "Gemini / Google", "auth_types": []string{"api_key", "oauth"}, "default_base_url": "https://generativelanguage.googleapis.com/v1beta", "note": "官方 API 或 Code Assist 登录态；Code Assist 需要 project_id，自动刷新需要对应 OAuth 客户端配置。"},
+		{"id": "gemini", "name": "Gemini / Google", "auth_types": []string{"api_key", "oauth"}, "default_base_url": "https://generativelanguage.googleapis.com/v1beta", "note": "官方 API 或 Code Assist 登录态。浏览器授权后自动查询可用项目。"},
 		{"id": "openai", "name": "OpenAI 官方 API", "auth_types": []string{"api_key"}, "default_base_url": "https://api.openai.com/v1", "note": "通过原生 Responses API 接入；ChatGPT 订阅请选择 Codex。"},
 		{"id": "codex", "name": "ChatGPT / Codex 登录态", "auth_types": []string{"oauth"}, "default_base_url": "https://chatgpt.com/backend-api/codex", "note": "浏览器授权或导入本人 Codex auth.json。自动读取可用型号和订阅窗口，也可手填型号。"},
 		{"id": "openai-compatible", "name": "其他 OpenAI 兼容服务", "auth_types": []string{"api_key"}, "default_base_url": "", "note": "适用于本人配置的兼容服务或独立登录态网关，基础地址需含接口前缀。"},
@@ -38,7 +38,9 @@ func (s *Server) providerEntries() []map[string]any {
 		}
 		if id == "grok" || id == "antigravity" {
 			entry["auth_types"] = []string{"api_key", "oauth"}
-			entry["browser_login_note"] = "使用自己获准的 OAuth 客户端 ID。Antigravity 另需已开通权限的 Google 项目 ID。"
+			if id == "grok" {
+				entry["browser_login_note"] = "使用自己获准的 xAI OAuth 客户端 ID。"
+			}
 		}
 		entry["browser_login"] = provider.BrowserLoginSupported(id)
 		entry["text_generation"] = id != "typesafe"
@@ -109,8 +111,8 @@ func (s *Server) providerEntries() []map[string]any {
 			entry["regions"] = []string{"cn", "global"}
 			entry["default_region"] = "cn"
 		}
-		if id == "gemini" {
-			entry["browser_login_note"] = "需要自己的 Google OAuth 客户端 ID、对应密钥（如需）及 Code Assist 项目 ID"
+		if id == "gemini" || id == "antigravity" {
+			entry["browser_login_note"] = "用 Google 账号登录，自动识别 Code Assist 项目。网关没有配置 OAuth 客户端时，使用 Google Cloud CLI 并回填一次性验证码。"
 		}
 		if id == "claude" {
 			entry["browser_login_note"] = "在本人浏览器同意授权，本机可自动保存；远程部署请复制完整授权码（包含 # 后的状态）。可配置获准的自有 OAuth 客户端与注册回调地址。"

@@ -73,9 +73,9 @@ func TestRenewalMatrix(t *testing.T) {
 						check(false, true, true)
 					case "qoder", "trae":
 						check(true, false, true)
-					case "gemini", "trae-intl":
+					case "trae-intl":
 						check(true, false, false)
-					case "grok", "antigravity", "codex", "claude":
+					case "gemini", "grok", "antigravity", "codex", "claude":
 						check(true, true, false)
 					default:
 						t.Fatal("unclassified login")

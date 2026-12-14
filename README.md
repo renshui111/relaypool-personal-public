@@ -26,6 +26,8 @@ WorkBuddy 国内聊天与目录默认使用[桌面端身份配置](docs/WORKBUDD
 
 ## 快速启动
 
+账号池的浏览器授权支持直接点选 14 个平台。Gemini 和 Antigravity 可使用 Google Cloud CLI 授权并查找项目，详见[登录步骤和适用条件](docs/GOOGLE-LOGIN.md)。需要固定代理时，先打开高级设置。
+
 Windows 桌面版和启用 WSLg 的 Docker Desktop 均可直接弹窗登录 Muse App。Docker Desktop 用户请先看 [Muse 容器配置](docs/MUSE.md)，在启动时指定 `-f compose.yml -f compose.wslg.yml`。默认轻量镜像不包含浏览器。
 
 使用容器时，先安装并启动 Docker，确保以下命令可用：

@@ -143,7 +143,7 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 		fallback("local", "内置浏览器提供聊天、图片和视频入口，实际权限由 Muse App 决定")
 		return
 	}
-	if (cred.Provider == "antigravity" && cred.Field("mode") != "antigravity") || cred.Field("mode") == "bedrock" || cred.Field("mode") == "vertex" || cred.Field("mode") == "code_assist" {
+	if (cred.Provider == "antigravity" && cred.Field("mode") != "antigravity") || cred.Field("mode") == "bedrock" || cred.Field("mode") == "vertex" {
 		fallback("unsupported", "该渠道需要手动配置型号")
 		return
 	}

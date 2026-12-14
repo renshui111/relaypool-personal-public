@@ -43,8 +43,8 @@
 | Qoder | 设备或任务刷新令牌、本人 PAT 换取，含签到前检查 | PAT 和刷新授权均失效 |
 | Trae 国内及国际 | 按对应地区和客户端配置刷新。国内签到前检查，国际站不发国内签到 | 缺少对应客户端授权或设备信息 |
 | Claude、Codex | 订阅 OAuth 令牌、额度查询前检查 | API Key、Bedrock IAM 密钥及外部临时安全令牌需由签发方管理 |
-| Gemini | Code Assist 的 Google OAuth 刷新，Vertex 服务账号按请求签发访问令牌 | 需要有效客户端配置，保密客户端另需密钥。API Key 和服务账号私钥不自动轮换 |
-| Grok、Antigravity | 本人获准的 OAuth 客户端和刷新令牌 | 常规 API Key 和外部网关密钥不自动轮换，直连权限以平台实际授予为准 |
+| Gemini | [Code Assist](GOOGLE-LOGIN.md) 的 Google OAuth 刷新，含查询额度前检查。Vertex 服务账号按请求签发访问令牌 | 需要有效客户端配置，保密客户端另需密钥。API Key 和服务账号私钥不自动轮换 |
+| Grok、Antigravity | Grok 使用获准的 xAI 客户端，Antigravity 使用 Google 登录。均需刷新令牌及对应客户端 | 常规 API Key 和外部网关密钥不自动轮换，直连权限以平台实际授予为准 |
 | Muse Code | 使用本次授权的模型密钥读取账号目录。设备授权令牌不入库 | 密钥失效需重新授权，查询用量不会重新签发密钥 |
 | Muse App | 每日保活时仅访问空闲的内置浏览器会话。默认 22 点，不发消息，不参与 5 分钟短令牌续期 | 上游是否延长会话取决于站点，失效后需重新授权。外部桥接由对应服务维护会话 |
 | 其他渠道 | 保持各自 API 密钥或本地服务模式 | 不自动换发厂商密钥。Ollama Cloud 的网页用量会话过期需本人更新 |

@@ -196,7 +196,7 @@ func (s *Server) handleAccountPreview(w http.ResponseWriter, r *http.Request) {
 		switch cred.Field("models") {
 		case "", "null", "[]":
 			result["state"] = "unknown"
-			result["message"] = "登录态格式通过。该订阅没有自动目录，请补充本人可用的实际模型 ID 后再测活。"
+			result["message"] = "登录态格式通过。保存后可从 Google 额度窗口读取型号，未返回名称时可手动补充。"
 		}
 	}
 	if req.QueryCatalog && auth == "api_key" {

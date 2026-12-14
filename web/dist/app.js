@@ -511,23 +511,16 @@
       vm.applyRouteQuery(target.query);
     }
 
-    // The account detail page is keyed by a path parameter, so switching from
-    // one account to another must re-run its init.
     if (vmKey === "accountDetail") {
-      const alreadyLoaded = vm.acc && vm.acc.id === target.param;
-      if (!alreadyLoaded) {
+      // Show the page immediately, including slow and failed requests.
+      if (app.route !== "account" || vm.acc?.id !== target.param) {
         vm.stopProbe?.();
         vm.relogin?.close?.();
-        try {
-          await vm.init(target.param);
-        } catch (e) {
-          reportErr(e, "加载账号失败");
-        }
+        app.routeParam = target.param;
+        const ready = vm.init(target.param);
+        app.route = "account";
+        await ready;
       }
-      if (generation !== navGeneration) return; // superseded
-      // Commit the route only now that the page has data to render.
-      app.route = target.name;
-      app.routeParam = target.param;
       return;
     }
 
@@ -556,6 +549,53 @@
   // ===== 概览 =====
   // 概览独立管理展示状态，保持原路由和管理接口不变。
   function newOverviewVM() { return RPOverview.createVM(reactive); }
+
+  // Open a blank tab during the click, before the asynchronous login request.
+  // Never pass an opener reference or the console URL to the provider.
+  async function launchLogin(L, request) {
+    if(L.starting || L.loginId || !L.open)return;
+    const epoch=L._epoch;
+    L.starting=true;L.error="";L.popupBlocked=false;
+    let tab=null, pending="";
+    try {
+      if(!["muse-app","muse-code"].includes(request.provider)){
+        try {
+          tab=window.open("about:blank","_blank");
+          if(tab){
+            tab.opener=null;
+            const meta=tab.document.createElement("meta");
+            meta.name="referrer";meta.content="no-referrer";tab.document.head.append(meta);
+            tab.document.body.textContent="正在准备授权页面…";
+          }
+        }catch{tab?.close();tab=null;}
+      }
+      const r=await RP.startLogin(request);
+      pending=r.login_id;
+      if(L._epoch!==epoch || !L.open)return;
+      const url=new URL(r.auth_url);
+      if(!pending || !["https:","http:"].includes(url.protocol) || url.username || url.password)
+        throw Error("授权服务返回了无效的登录地址");
+      L.form.client_secret="";
+      if("proxy_url" in L.form)L.form.proxy_url="";
+      L.loginId=pending;pending="";L.authUrl=url.href;L.mode=r.mode || "device";
+      L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
+      L.step="wait";L._interval=Math.max(2000,Number(r.poll_interval_seconds || 3)*1000);
+      L._deadline=Date.now()+Number(r.expires_in_seconds || 600)*1000;
+      L.progress="";L.loginLink="";L.startPolling();
+      if(L.mode!=="local_browser"){
+        L.popupBlocked=true;
+        if(tab && !tab.closed){
+          try{tab.location.replace(L.authUrl);tab=null;L.popupBlocked=false;}catch{}
+        }
+      }
+    }catch(e){
+      if(L._epoch===epoch){L.error=e.message || "启动授权失败";if(request.provider==="grok")L.advanced=true;}
+    }finally{
+      if(pending)RP.cancelLogin(pending).catch(()=>{});
+      tab?.close();
+      if(L._epoch===epoch)L.starting=false;
+    }
+  }
 
   // ===== 账号列表 =====
   function newAccountsVM() {
@@ -1063,19 +1103,19 @@
           try{const g=JSON.parse(this.form.credential);if(g.gateway==="newapi"&&g.checkin_user_id&&g.checkin_user_token)return this.selectedProvider.newapi_checkin;}catch{}
         }
         return this.selectedProvider.checkin_by_region?.[this.form.region] || this.selectedProvider.checkin || {supported:false,note:"无需签到"};},
-      selectLoginProvider() {const p=this.providers.find(p=>p.id===this.login.form.provider);this.login.form.proxy_url="";this.login.form.region=p?.default_region || "global";this.login.form.client_id="";this.login.form.client_secret="";this.login.form.project_id="";this.login.form.redirect_uri="";},
+      selectLoginProvider() {const p=this.providers.find(p=>p.id===this.login.form.provider);this.login.form.proxy_url="";this.login.form.models="";this.login.form.region=p?.default_region || "global";this.login.form.client_id="";this.login.form.client_secret="";this.login.form.project_id="";this.login.form.redirect_uri="";},
       login: {
-        open:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
+        open:false,advanced:false,popupBlocked:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
         mode:"device",progress:"",loginLink:"",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
         form:{provider:"workbuddy",region:"cn",name:"",proxy_url:"",models:"",client_id:"",client_secret:"",project_id:"",redirect_uri:""},
         _timer:null,_deadline:0,_interval:3000,_polling:false,_epoch:0,
         openPanel() {
-          this.close();this.open=true;this.step="form";this.error="";this.done=false;this.authUrl="";this.userCode="";this.callbackInput="";
+          this.close();this.open=true;this.advanced=false;this.step="form";this.error="";this.done=false;this.authUrl="";this.userCode="";this.callbackInput="";
           this.form={provider:"workbuddy",region:"cn",name:"",proxy_url:"",models:"",client_id:"",client_secret:"",project_id:"",redirect_uri:""};
         },
         close() {
           this._epoch++;this.stopPolling();if(this.loginId&&!this.done)RP.cancelLogin(this.loginId).catch(()=>{});
-          this.open=false;this.loginId="";this.form.proxy_url="";this.form.client_secret="";this.callbackInput="";this.callbackError="";this.nextStep="";this.starting=false;this._polling=false;
+          this.open=false;this.loginId="";this.form.proxy_url="";this.form.client_secret="";this.callbackInput="";this.callbackError="";this.nextStep="";this.starting=false;this.completing=false;this._polling=false;
         },
         stopPolling(){if(this._timer){clearInterval(this._timer);this._timer=null;}},
         startPolling(){this.stopPolling();this._timer=setInterval(()=>this.poll(),this._interval);this.poll();},
@@ -1103,18 +1143,16 @@
         catch(e){if(L._epoch===epoch)L.callbackError=e.message || '授权提交失败，请检查回调地址后重试';}finally{if(L._epoch===epoch)L.completing=false;}
       },
       async startLogin() {
-        const L=this.login,epoch=L._epoch;if(L.starting)return;L.starting=true;L.error="";
-        if(L.form.provider==='grok' && !L.form.client_id.trim()){L.error="请填写自己的 xAI OAuth 客户端 ID";L.starting=false;return;}
-        if(["antigravity","gemini"].includes(L.form.provider) && (!L.form.client_id.trim() || !L.form.project_id.trim())){L.error="请填写自己的 Google OAuth 客户端 ID 和 Code Assist 项目 ID";L.starting=false;return;}
-        try {
-          const r=await RP.startLogin({...L.form,models:L.form.models.split(/[\s,]+/).filter(Boolean)});
-          if(L._epoch!==epoch||!L.open){RP.cancelLogin(r.login_id).catch(()=>{});return;}
-          // 授权入口来自上游，不能允许 javascript 等可执行地址。
-          const authURL=new URL(r.auth_url);if(!['https:','http:'].includes(authURL.protocol) || authURL.username || authURL.password){RP.cancelLogin(r.login_id).catch(()=>{});throw new Error('授权服务返回了无效的登录地址');}
-          L.form.proxy_url="";L.form.client_secret="";L.loginId=r.login_id;L.authUrl=authURL.href;L.mode=r.mode || "device";L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
-          L.step="wait";L._interval=Math.max(2000,Number(r.poll_interval_seconds || 3)*1000);L._deadline=Date.now()+Number(r.expires_in_seconds || 600)*1000;
-          L.progress="";L.loginLink="";L.startPolling();if(L.mode!=="local_browser")window.open(L.authUrl,"_blank","noopener,noreferrer");
-        }catch(e){if(L._epoch===epoch)L.error=e.message;}finally{if(L._epoch===epoch)L.starting=false;}
+        const L=this.login;
+        await launchLogin(L,{...L.form,models:L.form.models.split(/[\s,]+/).filter(Boolean)});
+      },
+      quickLogin(provider){
+        const L=this.login;
+        if(L.starting || L.loginId || !this.loginProviders.some(p=>p.id===provider))return;
+        L.form.provider=provider;
+        L.form.name="";
+        this.selectLoginProvider();
+        return this.startLogin();
       },
 
       confirmDelete(acc) {
@@ -1153,6 +1191,7 @@
     // invoked through the template can resolve to the proxy before all fields
     // are installed, which surfaces as "Cannot access 'n' before
     // initialization". Using the factory's own reference is stable.
+    let detailEpoch = 0;
     const vm = reactive({
       loading: true,
       error: "",
@@ -1250,9 +1289,10 @@
       verification: null, probeStream: false, planMinutes: 60, planBusy: false, planError: "",
       async loadVerification(id, reset=false) {
         if(!RP.getVerification)return;
+        const epoch=detailEpoch;
         try {
           const data = await RP.getVerification(id);
-          if(vm.acc?.id!==id)return;
+          if(vm.acc?.id!==id || epoch!==detailEpoch)return;
           vm.verification=data;
           vm.planError="";
           if(reset){
@@ -1260,16 +1300,16 @@
             vm.planMinutes=data.plan?.interval_minutes || 60;
             vm.probeStream=!!data.plan?.stream;
           }
-        } catch(e) { if(vm.acc?.id===id)vm.planError=e.message; }
+        } catch(e) { if(vm.acc?.id===id && epoch===detailEpoch)vm.planError=e.message; }
       },
       async savePlan(enabled) {
         if(vm.planBusy || !vm.acc)return;
-        const id=vm.acc.id;
+        const id=vm.acc.id, epoch=detailEpoch;
         vm.planBusy=true;
         try {
           const data=await RP.setVerification(id,{enabled,stream:vm.probeStream,model:vm.probeModel.trim(),interval_minutes:Number(vm.planMinutes)});
-          if(vm.acc?.id===id){vm.verification=data;vm.planError="";toast(enabled?"验证计划已保存":"定时验证已关闭");}
-        } catch(e){ if(vm.acc?.id===id)vm.planError=e.message; }
+          if(vm.acc?.id===id && epoch===detailEpoch){vm.verification=data;vm.planError="";toast(enabled?"验证计划已保存":"定时验证已关闭");}
+        } catch(e){ if(vm.acc?.id===id && epoch===detailEpoch)vm.planError=e.message; }
         finally{vm.planBusy=false;}
       },
       verifiedTime(seconds){return new Date(seconds*1000).toLocaleString();},
@@ -1343,17 +1383,17 @@
         finally{vm.modelsSaving=false;}
       },
       relogin: {
-        open:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
+        open:false,advanced:false,popupBlocked:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
         mode:"device",progress:"",loginLink:"",userCode:"",callbackURI:"",callbackInput:"",completing:false,callbackError:"",nextStep:"",
         form:{client_id:"",client_secret:"",project_id:"",redirect_uri:""},
         _timer:null,_deadline:0,_interval:3000,_polling:false,_epoch:0,
         openPanel(){
-          this.close();this.open=true;this.step="form";this.error="";this.done=false;this.authUrl="";this.userCode="";this.callbackInput="";
+          this.close();this.open=true;this.advanced=false;this.step="form";this.error="";this.done=false;this.authUrl="";this.userCode="";this.callbackInput="";
           this.form={client_id:"",client_secret:"",project_id:"",redirect_uri:""};
         },
         close(){
           this._epoch++;this.stopPolling();if(this.loginId&&!this.done)RP.cancelLogin(this.loginId).catch(()=>{});
-          this.open=false;this.loginId="";this.form.client_secret="";this.callbackInput="";this.callbackError="";this.nextStep="";this.starting=false;this._polling=false;
+          this.open=false;this.loginId="";this.form.client_secret="";this.callbackInput="";this.callbackError="";this.nextStep="";this.starting=false;this.completing=false;this._polling=false;
         },
         stopPolling(){if(this._timer){clearInterval(this._timer);this._timer=null;}},
         startPolling(){this.stopPolling();this._timer=setInterval(()=>this.poll(),this._interval);this.poll();},
@@ -1379,24 +1419,16 @@
           finally{if(this._epoch===epoch)this._polling=false;}
         }
       },
-      openRelogin(){
-        if(!vm.browserLoginSupported || !vm.acc)return;
+      openRelogin(configure=false){
+        if(!vm.browserLoginSupported || !vm.acc || vm.relogin.starting)return;
         vm.relogin.openPanel();
-        if(!["gemini","claude","grok","antigravity","muse-code","muse-app"].includes(vm.acc.provider)){
-          vm.startRelogin();
-        }
+        const switching=["muse-code","muse-app"].includes(vm.acc.provider) && vm.acc.auth_type==="api_key";
+        if(!configure && !switching)vm.startRelogin();
+        nextTick(()=>document.getElementById("relogin-panel")?.scrollIntoView({block:"nearest"}));
       },
       async startRelogin(){
-        const L=vm.relogin,epoch=L._epoch;if(L.starting||!vm.acc)return;L.starting=true;L.error="";
-        if(["antigravity","gemini"].includes(vm.acc.provider) && (!L.form.client_id.trim() || !L.form.project_id.trim())){L.error="请填写自己的 Google OAuth 客户端 ID 和 Code Assist 项目 ID";L.starting=false;return;}
-        try{
-          const r=await RP.startLogin({account_id:vm.acc.id,provider:vm.acc.provider,region:vm.acc.region,...L.form});
-          if(L._epoch!==epoch||!L.open){RP.cancelLogin(r.login_id).catch(()=>{});return;}
-          const authURL=new URL(r.auth_url);if(!["https:","http:"].includes(authURL.protocol) || authURL.username || authURL.password){RP.cancelLogin(r.login_id).catch(()=>{});throw new Error("授权服务返回了无效的登录地址");}
-          L.form.client_secret="";L.loginId=r.login_id;L.authUrl=authURL.href;L.mode=r.mode || "device";L.userCode=r.user_code || "";L.callbackURI=r.callback_url || "";
-          L.step="wait";L._interval=Math.max(2000,Number(r.poll_interval_seconds || 3)*1000);L._deadline=Date.now()+Number(r.expires_in_seconds || 600)*1000;
-          L.progress="";L.loginLink="";L.startPolling();if(L.mode!=="local_browser")window.open(L.authUrl,"_blank","noopener,noreferrer");
-        }catch(e){if(L._epoch===epoch)L.error=e.message;}finally{if(L._epoch===epoch)L.starting=false;}
+        if(!vm.acc)return;
+        await launchLogin(vm.relogin,{account_id:vm.acc.id,provider:vm.acc.provider,region:vm.acc.region,...vm.relogin.form});
       },
       async completeRelogin(){
         const L=vm.relogin,id=L.loginId,epoch=L._epoch;if(L.completing||!L.callbackInput.trim())return;L.completing=true;L.callbackError="";
@@ -1466,6 +1498,7 @@
       resolveBusy: false,
 
       async init(id) {
+        const epoch = ++detailEpoch;
         if (!id) {
           vm.error = "缺少账号 ID";
           vm.loading = false;
@@ -1488,6 +1521,8 @@
         try {
           if (typeof RP.getAccountDetail === "function") {
             const detail = await RP.getAccountDetail(id);
+            if(epoch!==detailEpoch)return;
+            if(!detail?.account || detail.account.id!==id)throw Error("账号详情返回异常，请重试");
             vm.acc = detail.account;
             vm.traffic24h = detail.traffic_24h || null;
             vm.traffic7d = detail.traffic_7d || null;
@@ -1495,19 +1530,22 @@
             vm.checkinHistory = detail.checkin_history || [];
             vm.quota = detail.cached_quota || null;
           } else {
-            vm.acc = await RP.getAccount(id);
+            const acc = await RP.getAccount(id);
+            if(epoch!==detailEpoch)return;
+            vm.acc = acc;
           }
           vm.mediaPrompt="";vm.selectMediaKind("image");
-          await vm.loadVerification(id,true);
+          vm.probeModel = vm.acc.models?.[0] || "";
+          vm.loadVerification(id,true);
           if (!vm.quota) {
             if (!vm.acc?.has_credential) vm.quota = { state: "unknown", message: "尚未配置凭证" };
             else vm.refreshQuota();
           }
           vm.resolveModel = (vm.acc?.models && vm.acc.models[0]) || "";
         } catch (e) {
-          vm.error = e.message;
+          if(epoch===detailEpoch)vm.error = e.message || "账号详情加载失败";
         } finally {
-          vm.loading = false;
+          if(epoch===detailEpoch)vm.loading = false;
         }
       },
 
@@ -2430,9 +2468,9 @@
   app.$fmt = fmt;
   app.$esc = esc;
   app.$providerName = providerName;
-  app.$version = "personal-2026.12.14.2";
-  app.$buildVersion = "personal-2026.12.14.2";
-  app.$buildAt = "2026-12-14T10:31:19Z";
+  app.$version = "0da4f3f";
+  app.$buildVersion = "0da4f3f";
+  app.$buildAt = "2026-12-14T16:17:28Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

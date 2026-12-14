@@ -576,6 +576,9 @@ func (s *Server) finishLogin(id string, succeeded bool) bool {
 		return false
 	}
 	if pending.flow != nil {
+		if pending.flow.session.EndGrant != nil {
+			pending.flow.session.EndGrant()
+		}
 		if a, err := s.registry.LookupForAccount(pending.provider, pending.account.ID); err == nil {
 			if closer, ok := a.(interface {
 				EndLogin(*provider.BrowserLoginSession, bool)

@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 const base=process.env.RELAYPOOL_SMOKE_BASE||'http://127.0.0.1:8788';
 assert(['127.0.0.1','localhost'].includes(new URL(base).hostname));
-const key=fs.readFileSync(process.env.RELAYPOOL_SMOKE_KEY_FILE,'utf8').trim();
+const key=fs.readFileSync(process.env.RELAYPOOL_SMOKE_KEY_FILE==='-'?0:process.env.RELAYPOOL_SMOKE_KEY_FILE,'utf8').trim();
 const headers={Authorization:'Bearer '+key};
 let checks=0;
 const check=(ok,label)=>{assert(ok,label);checks++;};
@@ -40,7 +40,7 @@ try{
  ws=new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);
  await new Promise((res,rej)=>{ws.addEventListener('open',res,{once:true});ws.addEventListener('error',rej,{once:true});});
  let id=0;const pending=new Map(),errors=[];
- ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);});
+ ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description?.split('\n')[0]||m.params.exceptionDetails.text);});
  const send=(method,params={})=>new Promise((resolve,reject)=>{const i=++id;const timer=setTimeout(()=>{pending.delete(i);reject(Error('CDP timeout '+method));},15000);pending.set(i,{resolve,reject,timer});ws.send(JSON.stringify({id:i,method,params}));});
  const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
  await send('Runtime.enable');
@@ -97,21 +97,62 @@ try{
   await evaluate("document.querySelector('.acc-preview-models button').click()");
   check(await evaluate("window.RPAPP.accounts.form.api_models===''"),'remove model selection');
   await evaluate("window.RPAPP.accounts.closeOnboard()");
-  check(await evaluate("window.RPAPP.accounts.providers.filter(p=>p.browser_login).length===14&&window.RPAPP.accounts.providers.filter(p=>p.quota_supported).length===20"),'provider capabilities');
-  for(const family of ['grok','antigravity']){
+  check(await evaluate("window.RPAPP.accounts.providers.filter(p=>p.browser_login).length===14&&window.RPAPP.accounts.providers.filter(p=>p.quota_supported).length===22"),'provider capabilities');
+  // Exercise each real platform button against a simulated browser handshake.
+  // No provider requests or account changes are made by this section.
+  const quick=await evaluate(`(async()=>{
+   const a=RPAPP.accounts,real={open:window.open,start:RP.startLogin,poll:RP.loginStatus,cancel:RP.cancelLogin};
+   const results=[],next=()=>new Promise(r=>setTimeout(r,20));
+   let sent,opened,blocked=false;
+   try{
+    window.open=()=>blocked?null:{document:document.implementation.createHTMLDocument(),location:{replace(url){opened=url}},close(){}};
+    RP.startLogin=async req=>{
+     sent=req;
+     const mode=req.provider.startsWith("muse-")?"local_browser":req.provider==="codex"?"device":"callback";
+     return {auth_url:"https://example.invalid/"+req.provider,mode,login_id:"fixture"};
+    };
+    RP.loginStatus=async()=>({status:"pending"});
+    RP.cancelLogin=async()=>{};
+    for(const p of a.loginProviders){
+     sent=opened=null;
+     a.openOnboard('login');await next();
+     const btn=[...document.querySelectorAll('[data-login]')].find(el=>el.dataset.login===p.id);
+     btn?.click();await next();
+     results.push([p.id,!!btn && sent?.provider===p.id && sent.region===p.default_region &&
+       !sent.client_id && !sent.client_secret && !sent.project_id && !sent.proxy_url && a.login.step==='wait' &&
+       (p.id.startsWith("muse-")?!opened:opened===a.login.authUrl)]);
+     a.closeOnboard();await next();
+    }
+    blocked=true;a.openOnboard('login');await next();
+    document.querySelector('[data-login="workbuddy"]').click();await next();
+    results.push(['blocked',a.login.popupBlocked && document.body.innerText.includes('授权页未自动打开')]);
+    a.closeOnboard();
+   }finally{window.open=real.open;RP.startLogin=real.start;RP.loginStatus=real.poll;RP.cancelLogin=real.cancel;}
+   return results;
+  })()`);
+  check(quick.length===15,'all browser buttons');
+  for(const [family,ok] of quick)check(ok,'one click '+family);
+  for(const family of ['grok','gemini','antigravity']){
    await evaluate("window.RPAPP.accounts.openOnboard('login')");
    await sleep(80);
-   await evaluate(`(()=>{const el=document.querySelector('#login-provider');el.value='${family}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+   await evaluate(`(()=>{document.querySelector('#login-advanced').click();const el=document.querySelector('#login-provider');el.value='${family}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
    await sleep(80);
-   check(await evaluate(`!!document.querySelector('#login-client') && !!document.querySelector('#login-project')===${family==='antigravity'}`),'self-owned OAuth form '+family);
+   if(family==='grok'){
+    check(await evaluate("!!document.querySelector('#login-client')"),'xAI client field');
+   }else{
+    check(await evaluate("document.body.innerText.includes('使用 Google 登录') && document.querySelector('#login-google-client')?.closest('details')?.open===false && !document.querySelector('#login-google-project').value"),'Google defaults '+family);
+    await evaluate("Object.assign(window.RPAPP.accounts.login,{step:'wait',mode:'google_code',authUrl:'https://accounts.google.com/'})");
+    await sleep(80);
+    check(await evaluate("!!document.querySelector('#login-callback') && document.body.innerText.includes('Google 一次性授权码')"),'Google code input '+family);
+   }
    await evaluate("window.RPAPP.accounts.closeOnboard()");
   }
   for(const family of ['muse-code','muse-app']){
    await evaluate("window.RPAPP.accounts.openOnboard('login')");
    await sleep(80);
-   await evaluate(`(()=>{const el=document.querySelector('#login-provider');el.value='${family}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+   await evaluate(`(()=>{document.querySelector('#login-advanced').click();const el=document.querySelector('#login-provider');el.value='${family}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
    await sleep(80);
-   check(await evaluate(`window.RPAPP.accounts.login.form.provider==='${family}' && document.querySelector('#login-region').value==='global' && document.body.innerText.includes('${family==='muse-app'?'独立 Edge':'官方 Muse Code'}')`),'Muse login form '+family);
+   check(await evaluate(`window.RPAPP.accounts.login.form.provider==='${family}' && document.querySelector('#login-region').value==='global' && document.body.innerText.includes('${family==='muse-app'?'网关主机':'官方 Muse Code'}')`),'Muse login form '+family);
    await evaluate("Object.assign(window.RPAPP.accounts.login,{step:'wait',mode:'local_browser',progress:'模拟授权进度'})");
    await sleep(80);
    check(await evaluate("document.body.innerText.includes('模拟授权进度')&&!document.body.innerText.includes('打开授权页')"),'Muse local login progress '+family);
@@ -135,14 +176,47 @@ try{
  if(process.env.RELAYPOOL_SMOKE_VERIFY==='1'){
   const fixture=await evaluate(`RP.createAccount({name:'verification-test',provider:'openai-compatible',region:'global',enabled:false,auth_type:'api_key',credential:JSON.stringify({api_key:'fixture',base_url:'http://127.0.0.1:9/v1',models:['sample']})})`);
   try{
-   await evaluate("location.hash='#/account/"+encodeURIComponent(fixture.id)+"'");
+   await evaluate("location.hash='#/accounts'");
+   for(let i=0;i<80;i++){if(await evaluate("RPAPP.route==='accounts'"))break;await sleep(100);}
+   await evaluate("RPAPP.accounts.viewMode='cards';RPAPP.accounts.reload()");
+   await sleep(100);
+   check(await evaluate(`(()=>{
+    const card=[...document.querySelectorAll('.acc-blade')].find(c=>c.querySelector('.acc-blade-name')?.title.includes(${JSON.stringify(fixture.id)}));
+    const button=[...(card?.querySelectorAll('button')||[])].find(b=>b.textContent.trim()==='详情');
+    button?.click();return !!button;
+   })()`),'click account detail');
+   for(let i=0;i<80;i++){if(await evaluate("!!document.querySelector('.account-page [aria-label=账号网络出口]')"))break;await sleep(100);}
+   check(await evaluate("document.querySelector('.account-page h1')?.textContent.includes('verification-test') && !!document.querySelector('.account-page [aria-label=账号网络出口]')"),'render account and egress '+errors.join('; '));
    for(let i=0;i<80;i++){if(await evaluate("!!window.RPAPP.accountDetail?.verification"))break;await sleep(100);}
-   check(await evaluate("window.RPAPP.accountDetail?.verification?.plan===null && document.querySelector('[aria-label=验证模型]')?.value==='sample'"),'verification defaults');
+   check(await evaluate("window.RPAPP.accountDetail?.verification?.plan===null && document.querySelector('[aria-label=验证模型]')?.value==='sample'"),'verification defaults '+errors.join('; '));
    check(await evaluate("!!document.querySelector('#account-media-panel') && document.querySelector('[aria-label=媒体类型]').options.length===2"),'media generation controls');
    await evaluate("window.RPAPP.accountDetail.probeStream=true;window.RPAPP.accountDetail.savePlan(true)");
    check(await evaluate("window.RPAPP.accountDetail.verification.plan?.model==='sample' && window.RPAPP.accountDetail.verification.plan?.stream===true && document.body.innerText.includes('下次验证')"),'verification plan persisted');
    await evaluate("window.RPAPP.accountDetail.savePlan(false)");
    check(await evaluate("window.RPAPP.accountDetail.verification.plan===null"),'verification plan disabled');
+   const states=await evaluate(`(async()=>{
+    const d=RPAPP.accountDetail, original=RP.getAccountDetail, getVerification=RP.getVerification;
+    const acc=d.acc, next=()=>new Promise(r=>setTimeout(r,50));
+    let unblock,late;
+    try {
+     RP.getAccountDetail=()=>new Promise(resolve=>late=resolve);
+     const first=d.init('late');await next();
+     const loading=document.body.innerText.includes('加载节点详情中');
+     RP.getAccountDetail=original;
+     RP.getVerification=()=>new Promise(resolve=>unblock=resolve);
+     await d.init(acc.id);await next();
+     const ready=!!document.querySelector('.account-page h1') && !d.loading;
+     unblock({plan:null});late({account:{...acc,id:'late',name:'stale'}});await first;await next();
+     const current=d.acc.id===acc.id;
+     RP.getAccountDetail=async()=>{throw Error('测试读取失败')};
+     await d.init(acc.id);await next();
+     const retry=[...document.querySelectorAll('.account-page button')].find(b=>b.innerText==='重试');
+     RP.getAccountDetail=original;RP.getVerification=getVerification;
+     retry?.click();await next();
+     return [loading,ready,current,!!retry,d.acc?.id===acc.id && !!document.querySelector('.account-page h1')];
+    }finally{RP.getAccountDetail=original;RP.getVerification=getVerification;}
+   })()`);
+   for(const [i,name] of ['loading','independent verification','ignore stale responses','show retry','recover'].entries())check(states[i],'account detail '+name);
   }finally{await evaluate("RP.deleteAccount("+JSON.stringify(fixture.id)+")");}
  }
  check(errors.length===0,'no browser exceptions: '+errors.join('; '));

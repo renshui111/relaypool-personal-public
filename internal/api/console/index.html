@@ -1183,7 +1183,19 @@
             <div class="acc-onboard-body">
               <!-- Tab A: 浏览器登录 -->
               <div v-if="accounts.login.open">
-                <div v-if="accounts.login.step==='form'" class="grid cols-2">
+                <div v-if="accounts.login.step==='form'">
+                  <div v-if="!accounts.login.advanced">
+                    <p class="hint">点击平台开始授权。默认自动命名、使用平台默认地区和全局网络。需要固定代理时，请先打开高级设置。</p>
+                    <div class="acc-login-grid">
+                      <button type="button" class="btn" v-for="p in accounts.loginProviders" :key="p.id" :data-login="p.id" :disabled="accounts.login.starting" @click="accounts.quickLogin(p.id)">
+                        {{ accounts.login.starting && accounts.login.form.provider===p.id ? '正在连接…' : p.name }}
+                      </button>
+                    </div>
+                    <p class="hint">Google 登录可能要求回填一次性授权码。Grok 需要网关配置 xAI 客户端。Muse 在网关主机启动，Muse Code 首次可能下载约 400 MB。</p>
+                  </div>
+                  <button type="button" class="btn small" id="login-advanced" :disabled="accounts.login.starting" :aria-expanded="accounts.login.advanced" @click="accounts.login.advanced=!accounts.login.advanced">{{ accounts.login.advanced ? '返回快捷登录' : '高级设置 · 地区、代理和自定义授权' }}</button>
+                  <div v-show="accounts.login.advanced" class="grid cols-2" style="margin-top:12px">
+                  <div class="note info" style="grid-column:1/-1" v-if="accounts.login.form.provider==='grok'">使用网关配置时可留空。未配置时请提供自有 xAI OAuth 客户端，或改用 API 密钥。</div>
                   <div class="field"><label for="login-provider">登录平台</label><select id="login-provider" v-model="accounts.login.form.provider" @change="accounts.selectLoginProvider()"><option v-for="p in accounts.loginProviders" :key="p.id" :value="p.id">{{ p.name }}</option></select></div>
                   <div class="field"><label for="login-region">账号地区</label><select id="login-region" v-model="accounts.login.form.region"><option v-for="r in accounts.loginRegions" :key="r" :value="r">{{ r==='cn'?'国内':'国际' }}</option></select></div>
                   <div class="field">
@@ -1194,10 +1206,22 @@
                   <div class="field"><label for="login-name">名称（可选）</label><input id="login-name" type="text" v-model="accounts.login.form.name" placeholder="留空自动命名"></div>
                   <div class="note info" v-if="accounts.login.form.provider==='muse-code'" style="grid-column:1/-1">配置代理或使用无桌面容器时，网关会申请 Meta 设备码。请打开官方授权页核对设备码。桌面默认使用官方 Muse Code 程序，首次下载约 400 MB。</div>
                   <div class="note info" v-if="accounts.login.form.provider==='muse-app'" style="grid-column:1/-1">内置登录需要网关主机有桌面和 Edge 或 Chrome。独立浏览器使用账号代理并保存独立登录目录。Docker Desktop 开启 WSLg 后，窗口会显示在 Windows 桌面。请在官网点击登录，完成后进入新对话。</div>
-                  <div class="field" v-if="!['workbuddy','muse-app'].includes(accounts.login.form.provider)"><label for="login-models">{{ accounts.login.form.provider==='gemini' ? '可用型号（建议填写，订阅目录需手填）' : '账号可用型号（可选）' }}</label><input id="login-models" type="text" v-model="accounts.login.form.models" placeholder="填写实际模型 ID，多个用逗号分隔"></div>
-                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accounts.login.form.provider)"><label for="login-client">自己的 OAuth 客户端 ID</label><input id="login-client" type="text" v-model="accounts.login.form.client_id" autocomplete="off"></div>
-                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accounts.login.form.provider)"><label for="login-secret">对应客户端密钥（如需）</label><input id="login-secret" type="password" v-model="accounts.login.form.client_secret" autocomplete="off"></div>
-                  <div class="field" v-if="['gemini','antigravity'].includes(accounts.login.form.provider)"><label for="login-project">已开通 Code Assist 的 Google 项目 ID</label><input id="login-project" type="text" v-model="accounts.login.form.project_id"><p class="hint">Google OAuth 的授权回调地址须允许本机端口下的 /auth/callback。</p></div>
+                  <div class="field" v-if="!['workbuddy','muse-app','gemini','antigravity'].includes(accounts.login.form.provider)"><label for="login-models">账号可用型号（可选）</label><input id="login-models" type="text" v-model="accounts.login.form.models" placeholder="填写实际模型 ID，多个用逗号分隔"></div>
+                  <div class="field" v-if="accounts.login.form.provider==='grok'"><label for="login-client">自己的 OAuth 客户端 ID</label><input id="login-client" type="text" v-model="accounts.login.form.client_id" autocomplete="off"></div>
+                  <div class="field" v-if="accounts.login.form.provider==='grok'"><label for="login-secret">对应客户端密钥（如需）</label><input id="login-secret" type="password" v-model="accounts.login.form.client_secret" autocomplete="off"></div>
+                  <div v-if="['gemini','antigravity'].includes(accounts.login.form.provider)" style="grid-column:1/-1" class="field">
+                    <p class="hint">使用本人 Google 账号登录，自动查找项目和模型。默认通过 Google Cloud CLI 授权，请核对 Google 页面上的云平台访问权限。组织账号可能需要指定项目。</p>
+                    <details>
+                      <summary style="cursor:pointer">高级设置（可选）</summary>
+                      <div class="field" style="margin-top:12px">
+                        <label for="login-google-project">Google Cloud 项目 ID</label><input id="login-google-project" v-model="accounts.login.form.project_id" placeholder="留空自动识别 Code Assist 项目" autocomplete="off">
+                        <label for="google-login-models">限制模型（可选）</label><input id="google-login-models" type="text" v-model="accounts.login.form.models" placeholder="留空自动查询，多个型号用逗号分隔">
+                        <label for="login-google-client">自有 OAuth 客户端 ID</label><input id="login-google-client" v-model="accounts.login.form.client_id" autocomplete="off" placeholder="留空使用网关配置或 Google Cloud CLI">
+                        <label for="login-google-secret">对应客户端密钥（如需）</label><input id="login-google-secret" type="password" v-model="accounts.login.form.client_secret" autocomplete="new-password">
+                        <p class="hint">自有客户端须允许本机回调路径 /auth/callback。请勿在这里输入 Google 密码。</p>
+                      </div>
+                    </details>
+                  </div>
                   <div class="field" v-if="accounts.login.form.provider==='claude'" style="grid-column:1/-1">
                     <p class="hint" id="claude-login-hint">登录本人 Claude 账号并同意授权后，网关自动保存和续期。本机可直接接收回调，也可使用完整授权码回填。</p>
                     <details id="claude-login-config"><summary>自有 OAuth 客户端配置（可选）</summary>
@@ -1206,28 +1230,33 @@
                       <label for="claude-login-secret">客户端密钥（如需）</label><input id="claude-login-secret" type="password" v-model="accounts.login.form.client_secret" autocomplete="off">
                     </details>
                   </div>
-                  <div style="display:flex;gap:8px;grid-column:1/-1"><button class="btn primary" :disabled="accounts.login.starting" @click="accounts.startLogin()">{{ accounts.login.starting?'请求授权中…':'开始浏览器授权' }}</button><button class="btn" @click="accounts.closeLogin()">取消</button></div>
-                  <div class="err" v-if="accounts.login.error" style="grid-column:1/-1">{{ accounts.login.error }}</div>
+                  <div style="display:flex;gap:8px;grid-column:1/-1"><button class="btn primary" :disabled="accounts.login.starting" @click="accounts.startLogin()">{{ accounts.login.starting?'请求授权中…':(['gemini','antigravity'].includes(accounts.login.form.provider)?'使用 Google 登录':'开始浏览器授权') }}</button><button class="btn" @click="accounts.closeLogin()">取消</button></div>
+                  </div>
+                  <div class="err" v-if="accounts.login.error" role="alert">{{ accounts.login.error }}</div>
                 </div>
 
                 <div v-else-if="accounts.login.step==='wait'">
+                  <p v-if="accounts.login.popupBlocked" class="note warn" role="status">授权页未自动打开，请点击下方授权链接。</p>
                   <div class="note info" v-if="accounts.login.mode==='local_browser'">
                     {{ accounts.login.progress || '正在准备登录，请留意网关主机上的授权窗口。' }}
                     <a v-if="accounts.login.loginLink" class="btn small primary" :href="accounts.login.loginLink" target="_blank" rel="noopener noreferrer">打开 Meta 授权页 ↗</a>
                   </div>
+                  <div class="note info" v-else-if="accounts.login.mode==='google_code'">请在 Google 页面核对授权范围。完成后复制页面显示的一次性验证码，只粘贴到下方输入框，无需提供密码或短信验证码。</div>
                   <div class="note info" v-else>请打开授权链接，登录本人账号并同意授权。登录态由后端加密保存。</div>
                   <div class="field" v-if="accounts.login.mode!=='local_browser'">
                     <label>授权链接</label>
                     <div style="display:flex; gap:8px; align-items:center">
                       <input type="text" readonly :value="accounts.login.authUrl" @focus="$event.target.select()" style="flex:1">
-                      <a class="btn small primary" :href="accounts.login.authUrl" target="_blank" rel="noopener">打开授权页 ↗</a>
+                      <a class="btn small primary" :href="accounts.login.authUrl" target="_blank" rel="noopener noreferrer">打开授权页 ↗</a>
                     </div>
                   </div>
                   <div class="note info" v-if="accounts.login.userCode">在授权页面输入设备验证码：<b class="mono">{{ accounts.login.userCode }}</b></div>
                   <div v-if="accounts.login.form.provider==='codearts'" class="note info">码道使用浏览器授权码回填，不需安装客户端。浏览器跳到无法连接的 127.0.0.1:12800 页面时，复制完整地址粘贴到下方；如含 secret 和 redirect，提交后点击更新的授权链接继续，再回填带 code 的最终地址。</div>
                   <div v-if="accounts.login.form.provider==='officeace'" class="note info">果办在华为云页面登录授权后自动保存。账号须已开通果办模型权益；未开通时按提示到官方客户端办理。不会自动注册或领取付费服务。</div>
-                  <div class="field" v-if="accounts.login.mode==='callback' || accounts.login.mode==='code'">
-                    <div v-if="accounts.login.form.provider==='claude'">
+                  <div class="note error" v-if="accounts.login.mode==='callback' && accounts.login.progress && ['gemini','antigravity'].includes(accounts.login.form.provider)">{{ accounts.login.progress }}</div>
+                  <div class="field" v-if="accounts.login.mode==='callback' || accounts.login.mode==='code' || accounts.login.mode==='google_code'">
+                    <label v-if="accounts.login.mode==='google_code'" for="login-callback">Google 一次性授权码</label>
+                    <div v-else-if="accounts.login.form.provider==='claude'">
                       <label for="login-callback">{{ accounts.login.mode==='code' ? 'Claude 完整授权码' : '回调地址或完整授权码（自动回调未完成时）' }}</label>
                       <p class="hint" id="claude-login-code-hint">{{ accounts.login.mode==='code' ? '复制 Claude 授权完成页面提供的完整授权码，包含 # 后面的状态，再粘贴到这里。也可粘贴本次完整回调地址。' : '本机自动接收回调；如果没有完成，请粘贴本次完整回调地址或包含 # 后状态的授权码。' }}一次性授权信息请勿分享。</p>
                     </div>
@@ -1235,9 +1264,9 @@
                       <label for="login-callback">{{ accounts.login.form.provider==='codearts' ? '码道完整回调地址（手动回填）' : '回调地址（仅在自动回调未完成时粘贴）' }}</label>
                       <p class="hint">{{ accounts.login.form.provider==='codearts' ? '浏览器跳到 127.0.0.1:12800 后，将地址栏完整内容粘贴到这里；两阶段授权时按上方提示继续。' : '本机自动接收回调。若回调未完成，请复制授权后的页面完整地址粘贴到这里。' }}此地址含一次性授权信息，请勿分享。</p>
                     </div>
-                    <input id="login-callback" type="password" autocomplete="off" v-model="accounts.login.callbackInput" :placeholder="accounts.login.form.provider==='claude' ? '粘贴完整授权码 code#state 或回调地址' : '粘贴本次登录返回的完整地址'">
+                    <input id="login-callback" type="password" autocomplete="off" v-model="accounts.login.callbackInput" :placeholder="accounts.login.mode==='google_code' ? '粘贴 Google 页面提供的验证码' : accounts.login.form.provider==='claude' ? '粘贴完整授权码 code#state 或回调地址' : '粘贴本次登录返回的完整地址'">
                     <button class="btn small" style="margin-top:8px" :disabled="accounts.login.completing || !accounts.login.callbackInput.trim()" @click="accounts.completeLogin()">接收授权并保存</button>
-                    <div v-if="accounts.login.callbackError" class="note error" role="alert">{{ accounts.login.callbackError }}。请粘贴授权跳转后的完整回调地址，不是上方的授权链接。</div>
+                    <div v-if="accounts.login.callbackError" class="note error" role="alert">{{ accounts.login.callbackError }}</div>
                     <div v-if="accounts.login.nextStep" class="note info" role="status">{{ accounts.login.nextStep }}</div>
                   </div>
                   <div class="dim" style="margin:10px 0">
@@ -1277,7 +1306,7 @@
                 </div>
                 <div class="acc-provider-guide">
                   <b>{{ accounts.selectedProvider.name }}</b>
-                  <span>{{ accounts.selectedProvider.catalog_mode==='manual' || (accounts.form.provider==='gemini' && !accounts.usesAPIKey) ? '手填型号' : '可查询目录' }}</span>
+                  <span>{{ accounts.selectedProvider.catalog_mode==='manual' ? '手填型号' : '可查询目录' }}</span>
                   <span>{{ accounts.selectedProvider.quota_supported ? '额度查询视凭证而定' : '按响应头读取限额' }}</span>
                   <span>{{ accounts.selectedProvider.structured_evaluation ? '结构化评估' : '文本' }}</span>
                   <span v-if="accounts.selectedProvider.image_generation">图片生成</span>
@@ -1306,7 +1335,7 @@
                   <div class="hint">必须是 JSON 文本；非法凭证会拒绝创建，请修正后重试。</div>
                   <label for="platform-credential-file">从本人客户端导出的 JSON 文件读取</label><input id="platform-credential-file" type="file" accept=".json,application/json" @change="accounts.importCredentialFile($event)">
                     <div v-if="accounts.form.provider!=='workbuddy'">
-                    <label for="platform-oauth-models">实际可用模型（用空格或逗号分隔）</label><input id="platform-oauth-models" v-model="accounts.form.api_models" placeholder="Code Assist 和云账号请填写实际模型 ID">
+                    <label for="platform-oauth-models">实际可用模型（用空格或逗号分隔）</label><input id="platform-oauth-models" v-model="accounts.form.api_models" placeholder="Code Assist 可留空，云账号请填写实际模型 ID">
                     <div v-if="accounts.form.provider==='trae'">
                       <label for="trae-variant">原登录客户端</label><select id="trae-variant" v-model="accounts.form.trae_variant"><option value="solo">国内 Solo</option><option value="cn">国内 IDE</option></select>
                       <label for="trae-scene">聊天场景</label><select id="trae-scene" v-model="accounts.form.trae_scene"><option value="solo_work_lite">默认聊天场景</option><option value="chat_v3">新版 IDE chat_v3 场景</option></select>
@@ -1600,7 +1629,7 @@
         <!-- ===================== 账号详情 ===================== -->
         <div v-if="route==='account' && accountDetail" class="route account-page">
           <div class="loading" v-if="accountDetail.loading">加载节点详情中…</div>
-          <div class="note error" v-else-if="accountDetail.error">{{ accountDetail.error }} — <a href="#/accounts">返回账号池</a></div>
+          <div class="note error" v-else-if="accountDetail.error">{{ accountDetail.error }} <button class="btn small" @click="accountDetail.reload()">重试</button> <a href="#/accounts">返回账号池</a></div>
           <div v-else-if="accountDetail.acc" style="display:flex;flex-direction:column;gap:14px">
             <!-- 英雄状态顶栏 -->
             <section class="accd-hero" aria-label="节点概览与快捷动作">
@@ -1654,6 +1683,7 @@
                 <button class="btn small" :disabled="accountDetail.probeBusy || !accountDetail.acc.has_credential" @click="accountDetail.probeAccount()">{{ accountDetail.probeBusy ? '测试中…' : '测试此账号' }}</button>
                 <button v-if="accountDetail.acc.status==='cooldown' || accountDetail.acc.last_error || accountDetail.acc.model_cooldowns" class="btn small" :disabled="accountDetail.cooldownBusy" @click="accountDetail.clearCooldown('')">{{ accountDetail.cooldownBusy ? '解除中…' : '手动解除冷却' }}</button>
                 <button v-if="accountDetail.browserLoginSupported && !accountDetail.relogin.open" class="btn small" @click="accountDetail.openRelogin()">浏览器重新授权</button>
+                <button class="btn small" v-if="accountDetail.browserLoginSupported && !accountDetail.relogin.open && ['gemini','antigravity','claude','grok'].includes(accountDetail.acc.provider)" @click="accountDetail.openRelogin(true)">自定义授权</button>
               </div>
             </section>
 
@@ -1664,7 +1694,7 @@
                 <span v-else-if="accountDetail.acc.egress.blocked" class="badge b-warn">配置异常，已阻止出站请求</span>
                 <span v-else class="badge b-outline">{{ accountDetail.acc.egress.endpoint || '沿用全局设置' }}</span>
               </div>
-              <template v-if="accountDetail.acc.egress.supported">
+              <div v-if="accountDetail.acc.egress.supported" style="display:contents">
                 <div class="accd-hero-actions">
                   <input type="password" autocomplete="new-password" spellcheck="false" aria-label="代理地址" v-model="accountDetail.egressText" placeholder="http://host.docker.internal:7890" style="flex:1;min-width:180px" :disabled="accountDetail.egressBusy" @keydown.enter.prevent="accountDetail.changeEgress('save')">
                   <button class="btn small" :disabled="accountDetail.egressBusy || !accountDetail.egressText.trim()" @click="accountDetail.changeEgress('save')">绑定代理</button>
@@ -1674,7 +1704,7 @@
                 <div class="dim">{{ accountDetail.acc.provider==='muse-app' ? '支持 HTTP(S) 或免密 SOCKS5。内置浏览器使用此代理。外部桥接只控制网关到桥接服务的连接。' : '支持 HTTP、HTTPS 和 SOCKS5。外部授权网页仍使用浏览器网络。' }} 代理失败不会直连。手动检测使用已保存的代理访问 api.ipify.org，不发送账号凭证。</div>
                 <div role="status" v-if="accountDetail.egressBusy || accountDetail.egressResult">{{ accountDetail.egressBusy ? '处理中…' : accountDetail.egressResult }}</div>
                 <div role="alert" v-if="accountDetail.egressError">{{ accountDetail.egressError }}</div>
-              </template>
+              </div>
             </section>
 
             <section class="accd-hero" aria-label="验证计划与记录">
@@ -1741,7 +1771,7 @@
             </div>
 
             <!-- 浏览器原地重新授权面板 -->
-            <div class="acc-onboard-panel" v-if="accountDetail.relogin.open">
+            <div id="relogin-panel" class="acc-onboard-panel" v-if="accountDetail.relogin.open">
               <div class="acc-onboard-head">
                 <b>浏览器重新授权（原地更新凭证，保留原账号 ID 与白名单）</b>
                 <button class="btn small" @click="accountDetail.relogin.close()">关闭</button>
@@ -1749,9 +1779,20 @@
               <div class="acc-onboard-body">
                 <div v-if="accountDetail.relogin.step==='form'" class="grid cols-2">
                   <div class="note info" style="grid-column:1/-1" v-if="['muse-code','muse-app'].includes(accountDetail.acc.provider)">将在网关主机重新登录。成功后此账号会切换到内置模式，替换原凭证。取消会保留原账号。</div>
-                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accountDetail.acc.provider)"><label for="relogin-client">OAuth 客户端 ID</label><input id="relogin-client" type="text" v-model="accountDetail.relogin.form.client_id" autocomplete="off"></div>
-                  <div class="field" v-if="['gemini','antigravity','grok'].includes(accountDetail.acc.provider)"><label for="relogin-secret">客户端密钥（如需）</label><input id="relogin-secret" type="password" v-model="accountDetail.relogin.form.client_secret" autocomplete="off"></div>
-                  <div class="field" v-if="['gemini','antigravity'].includes(accountDetail.acc.provider)"><label for="relogin-project">Code Assist 项目 ID</label><input id="relogin-project" type="text" v-model="accountDetail.relogin.form.project_id"></div>
+                  <div class="field" v-if="accountDetail.acc.provider==='grok'"><label for="relogin-client">OAuth 客户端 ID</label><input id="relogin-client" type="text" v-model="accountDetail.relogin.form.client_id" autocomplete="off"></div>
+                  <div class="field" v-if="accountDetail.acc.provider==='grok'"><label for="relogin-secret">客户端密钥（如需）</label><input id="relogin-secret" type="password" v-model="accountDetail.relogin.form.client_secret" autocomplete="off"></div>
+                  <div v-if="['gemini','antigravity'].includes(accountDetail.acc.provider)" style="grid-column:1/-1" class="field">
+                    <p class="hint">使用本人 Google 账号登录，自动查找项目和模型。默认通过 Google Cloud CLI 授权，请核对 Google 页面上的云平台访问权限。组织账号可能需要指定项目。</p>
+                    <details>
+                      <summary style="cursor:pointer">高级设置（可选）</summary>
+                      <div class="field" style="margin-top:12px">
+                        <label for="relogin-google-project">Google Cloud 项目 ID</label><input id="relogin-google-project" v-model="accountDetail.relogin.form.project_id" placeholder="留空自动识别 Code Assist 项目" autocomplete="off">
+                        <label for="relogin-google-client">自有 OAuth 客户端 ID</label><input id="relogin-google-client" v-model="accountDetail.relogin.form.client_id" autocomplete="off" placeholder="留空使用网关配置或 Google Cloud CLI">
+                        <label for="relogin-google-secret">对应客户端密钥（如需）</label><input id="relogin-google-secret" type="password" v-model="accountDetail.relogin.form.client_secret" autocomplete="new-password">
+                        <p class="hint">自有客户端须允许本机回调路径 /auth/callback。请勿在这里输入 Google 密码。</p>
+                      </div>
+                    </details>
+                  </div>
                   <div class="field" v-if="accountDetail.acc.provider==='claude'" style="grid-column:1/-1">
                     <p class="hint">登录本人 Claude 账号重新授权；默认公开客户端留空即可。</p>
                     <details><summary>自有 OAuth 客户端配置（可选）</summary>
@@ -1764,21 +1805,24 @@
                   <div class="err" v-if="accountDetail.relogin.error" style="grid-column:1/-1">{{ accountDetail.relogin.error }}</div>
                 </div>
                 <div v-else-if="accountDetail.relogin.step==='wait'">
+                  <p v-if="accountDetail.relogin.popupBlocked" class="note warn" role="status">授权页未自动打开，请点击下方授权链接。</p>
                   <div class="note info" v-if="accountDetail.relogin.mode==='local_browser'">
                     {{ accountDetail.relogin.progress || '正在准备登录，请留意网关主机上的授权窗口。' }}
                     <a v-if="accountDetail.relogin.loginLink" class="btn small primary" :href="accountDetail.relogin.loginLink" target="_blank" rel="noopener noreferrer">打开 Meta 授权页 ↗</a>
                   </div>
+                  <div class="note info" v-else-if="accountDetail.relogin.mode==='google_code'">请在 Google 页面核对授权范围。完成后复制页面显示的一次性验证码，只粘贴到下方输入框，无需提供密码或短信验证码。</div>
                   <div class="note info" v-else>请打开授权链接重新登录本人账号，完成后会自动替换此账号凭证并清除认证故障。取消或超时不会删除原账号。</div>
                   <div class="field" v-if="accountDetail.relogin.mode!=='local_browser'">
                     <label>授权链接</label>
                     <div style="display:flex; gap:8px; align-items:center">
                       <input type="text" readonly :value="accountDetail.relogin.authUrl" @focus="$event.target.select()" style="flex:1">
-                      <a class="btn small primary" :href="accountDetail.relogin.authUrl" target="_blank" rel="noopener">打开 ↗</a>
+                      <a class="btn small primary" :href="accountDetail.relogin.authUrl" target="_blank" rel="noopener noreferrer">打开 ↗</a>
                     </div>
                   </div>
                   <div class="note info" v-if="accountDetail.relogin.userCode">设备验证码：<b class="mono">{{ accountDetail.relogin.userCode }}</b></div>
-                  <div class="field" v-if="accountDetail.relogin.mode==='callback' || accountDetail.relogin.mode==='code'">
-                    <label for="relogin-callback">回调地址或完整授权码（自动回调未完成时粘贴）</label>
+                  <div class="note error" v-if="accountDetail.relogin.mode==='callback' && accountDetail.relogin.progress && ['gemini','antigravity'].includes(accountDetail.acc.provider)">{{ accountDetail.relogin.progress }}</div>
+                  <div class="field" v-if="accountDetail.relogin.mode==='callback' || accountDetail.relogin.mode==='code' || accountDetail.relogin.mode==='google_code'">
+                    <label for="relogin-callback">{{ accountDetail.relogin.mode==='google_code' ? 'Google 一次性授权码' : '回调地址或完整授权码（自动回调未完成时粘贴）' }}</label>
                     <input id="relogin-callback" type="password" autocomplete="off" v-model="accountDetail.relogin.callbackInput" placeholder="粘贴授权跳转后的完整回调地址或授权码">
                     <button class="btn small" style="margin-top:8px" :disabled="accountDetail.relogin.completing || !accountDetail.relogin.callbackInput.trim()" @click="accountDetail.completeRelogin()">提交授权并保存</button>
                     <div v-if="accountDetail.relogin.callbackError" class="note error" role="alert">{{ accountDetail.relogin.callbackError }}</div>

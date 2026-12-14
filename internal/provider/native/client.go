@@ -186,7 +186,11 @@ func (c *Client) FetchCatalog(ctx context.Context, cred provider.Credential) ([]
 		return c.codexCatalog(ctx, cred)
 	}
 	if cred.Field("mode") == "code_assist" {
-		return nil, fmt.Errorf("此订阅渠道需要填写该账号实际可用的模型名称")
+		models, _, err := c.assistUsage(ctx, cred)
+		if err == nil && len(models) == 0 {
+			err = fmt.Errorf("Google 未提供分型号额度，仍可手动填写可用型号")
+		}
+		return models, err
 	}
 	if cred.Field("mode") == "vertex" || cred.Field("mode") == "bedrock" {
 		return nil, fmt.Errorf("当前云账号使用手填型号")

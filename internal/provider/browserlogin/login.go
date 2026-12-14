@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -112,8 +113,10 @@ func traeAPI(s *provider.BrowserLoginSession) string {
 }
 
 func Begin(ctx context.Context, client *http.Client, family string, opts provider.BrowserLoginOptions) (*provider.BrowserLoginSession, error) {
-	if (family == "gemini" || family == "antigravity") && (strings.TrimSpace(opts.ClientID) == "" || strings.TrimSpace(opts.ProjectID) == "") {
-		return nil, fmt.Errorf("Gemini 浏览器授权需要自己的 OAuth 客户端 ID 和已开通 Code Assist 的项目 ID")
+	if isGoogle(family) {
+		if err := googleDefaults(family, &opts); err != nil {
+			return nil, err
+		}
 	}
 	if len(opts.Models) > 2048 {
 		return nil, fmt.Errorf("型号数量超过限制")
@@ -194,9 +197,18 @@ func Begin(ctx context.Context, client *http.Client, family string, opts provide
 		q.Set("code_challenge_method", "S256")
 		s.AuthURL = "https://openrouter.ai/auth?" + q.Encode()
 	case "grok":
-		if strings.TrimSpace(opts.ClientID) == "" {
-			return nil, fmt.Errorf("请填写获准使用 xAI API 的 OAuth 客户端 ID")
+		opts.ClientID = strings.TrimSpace(opts.ClientID)
+		if opts.ClientID == "" && opts.ClientSecret == "" {
+			opts.ClientID = strings.TrimSpace(os.Getenv("RELAYPOOL_GROK_OAUTH_CLIENT_ID"))
+			opts.ClientSecret = strings.TrimSpace(os.Getenv("RELAYPOOL_GROK_OAUTH_CLIENT_SECRET"))
 		}
+		if opts.ClientID == "" {
+			return nil, fmt.Errorf("网关尚未配置 xAI OAuth。请在高级设置填写获准的客户端 ID，或使用 API 密钥接入")
+		}
+		if len(opts.ClientID) > 1024 || len(opts.ClientSecret) > 4096 || strings.ContainsAny(opts.ClientID+opts.ClientSecret, "\r\n\x00") {
+			return nil, fmt.Errorf("xAI OAuth 配置格式无效")
+		}
+		s.Options = opts
 		s.Region = "global"
 		q.Set("client_id", opts.ClientID)
 		q.Set("redirect_uri", opts.RedirectURI)
@@ -208,6 +220,12 @@ func Begin(ctx context.Context, client *http.Client, family string, opts provide
 		s.AuthURL = "https://auth.x.ai/oauth2/authorize?" + q.Encode()
 	case "gemini", "antigravity":
 		s.Region = "global"
+		if opts.ClientID == "" {
+			if err := startCloudLogin(ctx, client, s); err != nil {
+				return nil, err
+			}
+			return s, nil
+		}
 		q.Set("client_id", opts.ClientID)
 		q.Set("redirect_uri", opts.RedirectURI)
 		q.Set("response_type", "code")
@@ -370,6 +388,9 @@ func setExpiry(m map[string]any) {
 }
 
 func Complete(ctx context.Context, client *http.Client, s *provider.BrowserLoginSession, callback string) ([]byte, error) {
+	if isGoogle(s.Family) && s.Mode == "google_code" && s.GoogleADC != nil && time.Now().Before(s.ExpiresAt) {
+		return finishGoogle(ctx, client, s, strings.TrimSpace(callback))
+	}
 	if (s.Mode != "callback" && !(s.Family == "claude" && s.Mode == "code")) || time.Now().After(s.ExpiresAt) {
 		return nil, fmt.Errorf("当前授权不接受回调或已过期")
 	}
@@ -409,7 +430,12 @@ func Complete(ctx context.Context, client *http.Client, s *provider.BrowserLogin
 			return nil, fmt.Errorf("OpenRouter 授权换取密钥失败")
 		}
 		tokens = map[string]any{"api_key": key, "base_url": "https://openrouter.ai/api/v1"}
-	} else if s.Family == "gemini" || s.Family == "antigravity" || s.Family == "grok" {
+	} else if isGoogle(s.Family) {
+		if q.Get("error") != "" || len(q["code"]) != 1 || q.Get("code") == "" || len(q["state"]) != 1 {
+			return nil, fmt.Errorf("Google 授权已取消或回调参数无效")
+		}
+		return finishGoogle(ctx, client, s, q.Get("code"))
+	} else if s.Family == "grok" {
 		if q.Get("code") == "" {
 			return nil, fmt.Errorf("回调缺少授权码，或用户取消了授权")
 		}
@@ -417,18 +443,12 @@ func Complete(ctx context.Context, client *http.Client, s *provider.BrowserLogin
 		if s.Options.ClientSecret != "" {
 			values.Set("client_secret", s.Options.ClientSecret)
 		}
-		endpoint := "https://oauth2.googleapis.com/token"
-		if s.Family == "grok" {
-			endpoint = "https://auth.x.ai/oauth2/token"
-		}
+		endpoint := "https://auth.x.ai/oauth2/token"
 		tokens, err = oauthToken(ctx, client, endpoint, values)
 		if err != nil {
 			return nil, err
 		}
-		tokens["mode"] = "code_assist"
-		if s.Family != "gemini" {
-			tokens["mode"] = s.Family
-		}
+		tokens["mode"] = s.Family
 		tokens["project_id"] = s.Options.ProjectID
 		tokens["client_id"] = s.Options.ClientID
 		tokens["client_secret"] = s.Options.ClientSecret

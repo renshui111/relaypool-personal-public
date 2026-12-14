@@ -223,9 +223,9 @@
       setTimeout(()=>URL.revokeObjectURL(url),30000);
     },
     videoStatus: (id) => request("GET","/v1/videos/"+encodeURIComponent(id)),
-    getVerification: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/verification"),
+    getVerification: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/verification", undefined, {}, {signal:AbortSignal.timeout(15000)}),
     setVerification: (id, data) => request("PUT", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/verification", data),
-    getAccountDetail: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/detail"),
+    getAccountDetail: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/detail", undefined, {}, {signal:AbortSignal.timeout(15000)}),
     getAccountQuota: (id, refresh=false) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/quota" + (refresh ? "?refresh=1" : "")),
     getAccountCatalog: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id) + "/inspect/catalog"),
     patchAccount: (id, body) => request("PATCH", "/admin/accounts/" + encodeURIComponent(id), body),

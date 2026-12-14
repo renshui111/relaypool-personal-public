@@ -84,6 +84,12 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 			}
 		}
 	} else {
+		if family == "gemini" || family == "antigravity" || family == "grok" || family == "trae" || family == "trae-intl" || family == "openrouter" {
+			host := &url.URL{Host: r.Host}
+			if (host.Hostname() == "localhost" || host.Hostname() == "127.0.0.1" || host.Hostname() == "::1") && host.Port() != "" {
+				port = host.Port()
+			}
+		}
 		o.RedirectURI = "http://127.0.0.1:" + port + path
 	}
 	if len(o.RedirectURI) > 4096 || strings.ContainsAny(o.RedirectURI, "\r\n\x00") {
@@ -104,6 +110,9 @@ func (s *Server) startProviderLogin(w http.ResponseWriter, r *http.Request, req 
 	registered := false
 	defer func() {
 		if !registered {
+			if flow.EndGrant != nil {
+				flow.EndGrant()
+			}
 			if a, ok := adapter.(*muse.Client); ok {
 				a.EndLogin(flow, false)
 			}
@@ -204,6 +213,17 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 	decoded, err := adapter.DecodeCredential(raw)
 	if err != nil || (decoded.Region != "" && string(decoded.Region) != p.account.Region) {
 		return store.Account{}, errProviderLoginCredential
+	}
+	// Populate the live pool immediately without pinning a stale catalog
+	// in the credential. Discovery failure does not discard a valid grant.
+	if (p.provider == "gemini" || p.provider == "antigravity") && len(p.flow.session.Options.Models) == 0 && (decoded.Field("mode") == "code_assist" || decoded.Field("mode") == "antigravity") {
+		probe, release := context.WithTimeout(ctx, 6*time.Second)
+		if models, e := adapter.FetchCatalog(probe, decoded); e == nil && len(models) <= 2048 {
+			for _, m := range models {
+				p.flow.session.Options.Models = append(p.flow.session.Options.Models, m.NativeModel)
+			}
+		}
+		release()
 	}
 	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity(raw, decoded)
 	targetID := p.account.ID
@@ -344,7 +364,7 @@ func (s *Server) handleBrowserCallback(w http.ResponseWriter, r *http.Request) {
 	found := false
 	s.loginMu.Lock()
 	for _, v := range s.logins {
-		if v.flow != nil && v.flow.session.State == state && state != "" {
+		if v.flow != nil && v.flow.session.Mode != "google_code" && v.flow.session.State == state && state != "" {
 			p = v
 			found = true
 			break

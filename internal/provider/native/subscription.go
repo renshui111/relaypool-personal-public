@@ -59,7 +59,9 @@ func (c *Client) codexCatalog(ctx context.Context, cred provider.Credential) ([]
 	return out, nil
 }
 
-func (c *Client) SupportsQuota() bool { return c.family == "codex" || c.family == "claude" }
+func (c *Client) SupportsQuota() bool {
+	return c.family == "codex" || c.family == "claude" || c.family == "gemini"
+}
 func (c *Client) NeedsRefresh(cred provider.Credential) bool {
 	if cred.Field("api_key") != "" || cred.Field("refresh_token") == "" || cred.ExpiresAt.IsZero() || time.Until(cred.ExpiresAt) >= 10*time.Minute {
 		return false
@@ -82,6 +84,9 @@ func (c *Client) FetchQuota(ctx context.Context, cred provider.Credential) (prov
 	}
 	var endpoint string
 	switch {
+	case c.family == "gemini" && cred.Field("mode") == "code_assist" && cred.Field("base_url") == codeAssistBase:
+		_, quota, err := c.assistUsage(ctx, cred)
+		return quota, err
 	case c.family == "codex" && cred.Field("base_url") == "https://chatgpt.com/backend-api/codex":
 		endpoint = "https://chatgpt.com/backend-api/wham/usage"
 	case c.family == "claude" && cred.Field("base_url") == "https://api.anthropic.com/v1":

@@ -425,3 +425,15 @@
   .accd-stat-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .acc-tel-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
+
+.acc-login-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.acc-login-grid .btn {
+  min-height: 46px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

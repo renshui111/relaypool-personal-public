@@ -442,6 +442,17 @@ func (s *Server) Close() {
 	if s.loginCancel != nil {
 		s.loginCancel()
 	}
+	s.loginMu.Lock()
+	var stopGrants []func()
+	for _, p := range s.logins {
+		if p.flow != nil && p.flow.session != nil && p.flow.session.EndGrant != nil {
+			stopGrants = append(stopGrants, p.flow.session.EndGrant)
+		}
+	}
+	s.loginMu.Unlock()
+	for _, stop := range stopGrants {
+		stop()
+	}
 	if s.scheduler != nil {
 		s.scheduler.Stop()
 	}
