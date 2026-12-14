@@ -10,6 +10,7 @@ package scheduler
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -103,7 +104,7 @@ type Scheduler struct {
 	// lastRun tracks the last hour each hour-triggered job fired, so a job
 	// does not re-fire on every tick within its hour.
 	lastRun       map[string]time.Time
-	catalogRetry  map[string]time.Time
+	catalogRetry  map[catalogRetryKey]time.Time
 	catalogDenied map[string]catalogDenial
 
 	// Lifecycle operations are serialized through worker startup and shutdown.
@@ -329,8 +330,14 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 }
 
 type catalogDenial struct {
-	binding uint64
-	at      time.Time
+	binding        uint64
+	at             time.Time
+	issuerDeniedAt time.Time
+}
+
+type catalogRetryKey struct {
+	id      string
+	refresh [32]byte
 }
 
 // A denied catalog is evidence about catalog authentication only. Keep
@@ -356,7 +363,21 @@ func (s *Scheduler) RecordCatalogStatus(id string, binding uint64, err error) {
 			delete(s.catalogDenied, k)
 		}
 	}
-	s.catalogDenied[id] = catalogDenial{binding, now}
+	v := catalogDenial{binding: binding, at: now}
+	if previous := s.catalogDenied[id]; previous.binding == binding {
+		v.issuerDeniedAt = previous.issuerDeniedAt
+	}
+	if f, ok := provider.AsFailure(err); ok && f.Code == "workbuddy_issuer_denied" {
+		v.issuerDeniedAt = now
+	}
+	s.catalogDenied[id] = v
+}
+
+func (s *Scheduler) IssuerDenied(id string, binding uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.catalogDenied[id]
+	return ok && v.binding == binding && !v.issuerDeniedAt.IsZero() && s.now().Sub(v.issuerDeniedAt) < time.Hour
 }
 func (s *Scheduler) CatalogDenied(id string, binding uint64) bool {
 	s.mu.Lock()
@@ -381,21 +402,22 @@ func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.P
 		log.Printf("scheduler: workbuddy catalog rejected; refresh unavailable")
 		return nil, cred, err
 	}
+	key := catalogRetryKey{cred.AccountID, sha256.Sum256([]byte(cred.Field("refresh_token")))}
 	now := s.now()
 	s.mu.Lock()
 	if s.catalogRetry == nil {
-		s.catalogRetry = map[string]time.Time{}
+		s.catalogRetry = map[catalogRetryKey]time.Time{}
 	}
 	for id, until := range s.catalogRetry {
 		if !now.Before(until) {
 			delete(s.catalogRetry, id)
 		}
 	}
-	if _, exists := s.catalogRetry[cred.AccountID]; exists {
+	if _, exists := s.catalogRetry[key]; exists {
 		s.mu.Unlock()
 		return nil, cred, err
 	}
-	s.catalogRetry[cred.AccountID] = now.Add(time.Hour)
+	s.catalogRetry[key] = now.Add(time.Hour)
 	s.mu.Unlock()
 	latest, e := s.creds.CredentialFor(cred.AccountID)
 	if e != nil || latest.Provider != cred.Provider || latest.Field("access_token") != cred.Field("access_token") || latest.Field("refresh_token") != cred.Field("refresh_token") {

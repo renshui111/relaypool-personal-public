@@ -5,10 +5,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // 刷新结果仅能替换本次读取的旧凭证；事务内比较明文，写回仍使用随机密文。
 func (s *Store) ReplaceCredentialIfUnchanged(ctx context.Context, previous []byte, c Credential) (bool, error) {
+	// The issuer may already have invalidated the old refresh token. Only
+	// finish this bounded local compare-and-swap after a client disconnect.
+	if c.Format == "workbuddy-oauth-v1" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err

@@ -605,41 +605,76 @@ func (c *Client) refreshToken(ctx context.Context, req provider.Credential) (pro
 	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
 	defer cancel()
 
-	endpoint := strings.TrimSuffix(cred.ChatBase(), "/") + pathTokenRefresh
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader("{}"))
+	token, err := c.requestRenewal(ctx, cred, false)
+	// A plain 401 from the CN plugin gateway can occur before the issuer
+	// handles a refresh. Never replay a potentially successful exchange.
+	if f, ok := provider.AsFailure(err); ok && f.Status == http.StatusUnauthorized &&
+		f.Code == "" && strings.EqualFold(strings.TrimSpace(cred.Domain), "www.codebuddy.cn") && ctx.Err() == nil {
+		token, err = c.requestRenewal(ctx, cred, true)
+		if denied, ok := provider.AsFailure(err); ok && denied.Status == http.StatusUnauthorized && denied.Code != "12153" {
+			err = newFailure(401, "auth", "workbuddy_issuer_denied", "WorkBuddy 国内网关和签发站均拒绝续期（401）", nil)
+		}
+	}
 	if err != nil {
 		return provider.Credential{}, err
 	}
+	cred.AccessToken = token.AccessToken
+	if strings.TrimSpace(token.RefreshToken) != "" && token.RefreshToken != cred.RefreshToken {
+		cred.RefreshToken = token.RefreshToken
+		cred.RefreshExpiresAt = 0
+	}
+	if token.RefreshExpiresAt > 0 {
+		cred.RefreshExpiresAt = token.RefreshExpiresAt
+	}
+	if token.ExpiresAt > 0 {
+		cred.ExpiresAt = token.ExpiresAt
+	}
+	return cred.toProvider(req.AccountID), nil
+}
+
+func (c *Client) requestRenewal(ctx context.Context, cred Credential, issuer bool) (Credential, error) {
+	base := cred.ChatBase()
+	if issuer {
+		// Never construct a token destination from imported data or JWT claims.
+		base = BillingBaseCN
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+pathTokenRefresh, strings.NewReader("{}"))
+	if err != nil {
+		return Credential{}, err
+	}
 	SetRefreshHeaders(httpReq.Header, cred)
+	if expiry := cred.Expiry(); issuer && cred.AccessToken != "" && (expiry.IsZero() || expiry.After(time.Now())) {
+		httpReq.Header.Set("Authorization", "Bearer "+cred.AccessToken)
+	}
 	if c.cfg.UserAgent != "" {
 		httpReq.Header.Set("User-Agent", c.cfg.UserAgent)
 	}
 
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
-		return provider.Credential{}, newFailure(0, providerFamily, "", "token refresh failed", err)
+		return Credential{}, newFailure(0, providerFamily, "", "token refresh failed", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body := readErrorBody(resp.Body)
-		return provider.Credential{}, classifyHTTP(resp.StatusCode, resp.Header.Get("Retry-After"), body)
+		body := strings.TrimSpace(readErrorBody(resp.Body))
+		code, message, _, _ := decodeUpstreamError(body)
+		if code == fmt.Sprint(codeSessionDead) || containsAny(message, textSessionDead) {
+			return Credential{}, newFailure(resp.StatusCode, "auth", "12153", "WorkBuddy 上游会话已失效", nil)
+		}
+		if resp.StatusCode == http.StatusUnauthorized && (body == "" || strings.HasPrefix(body, "<") || body == "Unauthorized") {
+			return Credential{}, newFailure(resp.StatusCode, "auth", "", "WorkBuddy 续期被拒绝（401）", nil)
+		}
+		f := classifyHTTP(resp.StatusCode, resp.Header.Get("Retry-After"), "")
+		f.Code = "refresh_rejected"
+		return Credential{}, f
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil || len(raw) > 1<<20 {
-		return provider.Credential{}, fmt.Errorf("WorkBuddy 续期响应读取失败或超过限制")
+		return Credential{}, fmt.Errorf("WorkBuddy 续期响应读取失败或超过限制")
 	}
-	token, err := decodeRefreshResponse(raw, time.Now())
-	if err != nil {
-		return provider.Credential{}, err
-	}
-	cred.AccessToken = token.AccessToken
-	// Persist rotated refresh tokens together with the new access token. An
-	// omitted refresh token means the existing one is still in use.
-	cred.RefreshToken = firstNonEmpty(token.RefreshToken, cred.RefreshToken)
-	cred.ExpiresAt = token.ExpiresAt
-	return cred.toProvider(req.AccountID), nil
+	return decodeRefreshResponse(raw, time.Now())
 }
 
 // chatResultFromAggregate converts the aggregated map into a ChatResult.

@@ -21,11 +21,12 @@ type Credential struct {
 	// ExpiresAt is a Unix timestamp in SECONDS (not milliseconds): the
 	// upstream sends seconds and treating it as millis puts the expiry in 1970,
 	// which would force a refresh on every single request.
-	ExpiresAt    int64  `json:"expires_at"`
-	Domain       string `json:"domain"`
-	UID          string `json:"uid"`
-	EnterpriseID string `json:"enterprise_id"`
-	Nickname     string `json:"nickname"`
+	ExpiresAt        int64  `json:"expires_at"`
+	RefreshExpiresAt int64  `json:"refresh_expires_at,omitempty"`
+	Domain           string `json:"domain"`
+	UID              string `json:"uid"`
+	EnterpriseID     string `json:"enterprise_id"`
+	Nickname         string `json:"nickname"`
 }
 
 // toProvider converts to the neutral credential form.
@@ -55,12 +56,15 @@ func (c Credential) Encode() ([]byte, error) {
 
 // Expiry converts the stored Unix-seconds field to a time.
 func (c Credential) Expiry() time.Time {
-	if c.ExpiresAt <= 0 {
+	seconds := c.ExpiresAt
+	if seconds == 0 {
+		seconds = jwtExpiryHint(c.AccessToken)
+	}
+	if seconds <= 0 {
 		return time.Time{}
 	}
 	// Guard against a millisecond value having been stored by an older
 	// version: anything beyond year 33658 in seconds is really millis.
-	seconds := c.ExpiresAt
 	if seconds > 1e12 {
 		seconds /= 1000
 	}
@@ -189,56 +193,62 @@ func DecodeCredential(payload []byte) (Credential, error) {
 			Nickname     string `json:"nickname"`
 		} `json:"account"`
 		Auth struct {
-			SnakeAccess  string `json:"access_token"`
-			SnakeRefresh string `json:"refresh_token"`
-			SnakeExpiry  int64  `json:"expires_at"`
-			AccessToken  string `json:"accessToken"`
-			RefreshToken string `json:"refreshToken"`
-			ExpiresAt    int64  `json:"expiresAt"`
-			Domain       string `json:"domain"`
+			SnakeAccess        string `json:"access_token"`
+			SnakeRefresh       string `json:"refresh_token"`
+			SnakeExpiry        int64  `json:"expires_at"`
+			SnakeRefreshExpiry int64  `json:"refresh_expires_at"`
+			RefreshExpiry      int64  `json:"refreshExpiresAt"`
+			AccessToken        string `json:"accessToken"`
+			RefreshToken       string `json:"refreshToken"`
+			ExpiresAt          int64  `json:"expiresAt"`
+			Domain             string `json:"domain"`
 		} `json:"auth"`
 	}
 	if err := json.Unmarshal(payload, &nested); err == nil {
 		token := firstNonEmpty(nested.Auth.AccessToken, nested.Auth.SnakeAccess)
 		if strings.TrimSpace(token) != "" {
 			return Credential{
-				AccessToken:  token,
-				RefreshToken: firstNonEmpty(nested.Auth.RefreshToken, nested.Auth.SnakeRefresh),
-				ExpiresAt:    firstNonZero(nested.Auth.ExpiresAt, nested.Auth.SnakeExpiry),
-				Domain:       nested.Auth.Domain,
-				UID:          nested.Account.UID,
-				EnterpriseID: nested.Account.EnterpriseID,
-				Nickname:     nested.Account.Nickname,
+				AccessToken:      token,
+				RefreshToken:     firstNonEmpty(nested.Auth.RefreshToken, nested.Auth.SnakeRefresh),
+				ExpiresAt:        firstNonZero(nested.Auth.ExpiresAt, nested.Auth.SnakeExpiry),
+				RefreshExpiresAt: firstNonZero(nested.Auth.RefreshExpiry, nested.Auth.SnakeRefreshExpiry),
+				Domain:           nested.Auth.Domain,
+				UID:              nested.Account.UID,
+				EnterpriseID:     nested.Account.EnterpriseID,
+				Nickname:         nested.Account.Nickname,
 			}, nil
 		}
 	}
 
 	// Shapes 2 and 3 share a field set, differing only in key style.
 	var flat struct {
-		AccessToken   string `json:"access_token"`
-		RefreshToken  string `json:"refresh_token"`
-		ExpiresAt     int64  `json:"expires_at"`
-		Domain        string `json:"domain"`
-		UID           string `json:"uid"`
-		EnterpriseID  string `json:"enterprise_id"`
-		Nickname      string `json:"nickname"`
-		AccessTokenC  string `json:"accessToken"`
-		RefreshTokenC string `json:"refreshToken"`
-		ExpiresAtC    int64  `json:"expiresAt"`
-		EnterpriseIDC string `json:"enterpriseId"`
+		AccessToken       string `json:"access_token"`
+		RefreshToken      string `json:"refresh_token"`
+		ExpiresAt         int64  `json:"expires_at"`
+		Domain            string `json:"domain"`
+		UID               string `json:"uid"`
+		EnterpriseID      string `json:"enterprise_id"`
+		Nickname          string `json:"nickname"`
+		AccessTokenC      string `json:"accessToken"`
+		RefreshTokenC     string `json:"refreshToken"`
+		ExpiresAtC        int64  `json:"expiresAt"`
+		RefreshExpiresAt  int64  `json:"refresh_expires_at"`
+		RefreshExpiresAtC int64  `json:"refreshExpiresAt"`
+		EnterpriseIDC     string `json:"enterpriseId"`
 	}
 	if err := json.Unmarshal(payload, &flat); err != nil {
 		return Credential{}, fmt.Errorf("workbuddy: credential is not valid JSON: %w", err)
 	}
 
 	cred := Credential{
-		AccessToken:  firstNonEmpty(flat.AccessToken, flat.AccessTokenC),
-		RefreshToken: firstNonEmpty(flat.RefreshToken, flat.RefreshTokenC),
-		ExpiresAt:    firstNonZero(flat.ExpiresAt, flat.ExpiresAtC),
-		Domain:       flat.Domain,
-		UID:          flat.UID,
-		EnterpriseID: firstNonEmpty(flat.EnterpriseID, flat.EnterpriseIDC),
-		Nickname:     flat.Nickname,
+		AccessToken:      firstNonEmpty(flat.AccessToken, flat.AccessTokenC),
+		RefreshToken:     firstNonEmpty(flat.RefreshToken, flat.RefreshTokenC),
+		ExpiresAt:        firstNonZero(flat.ExpiresAt, flat.ExpiresAtC),
+		RefreshExpiresAt: firstNonZero(flat.RefreshExpiresAt, flat.RefreshExpiresAtC),
+		Domain:           flat.Domain,
+		UID:              flat.UID,
+		EnterpriseID:     firstNonEmpty(flat.EnterpriseID, flat.EnterpriseIDC),
+		Nickname:         flat.Nickname,
 	}
 	if strings.TrimSpace(cred.AccessToken) == "" {
 		return Credential{}, fmt.Errorf("workbuddy: credential requires an access token")

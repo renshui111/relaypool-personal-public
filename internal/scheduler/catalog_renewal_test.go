@@ -26,7 +26,7 @@ func (p *rejectedCatalog) FetchCatalog(ctx context.Context, c provider.Credentia
 	return nil, &provider.Failure{Status: p.status}
 }
 func TestCatalogRecoveryOnEarlyRejection(t *testing.T) {
-	for _, mode := range []string{"recover", "missing", "denied", "busy", "persist-failure", "disabled", "rate-bound"} {
+	for _, mode := range []string{"recover", "missing", "denied", "busy", "persist-failure", "disabled", "rate-bound", "new-login"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newHarness(t, time.Now(), account("a"))
 			adapter := &rejectedCatalog{fakeProvider: h.provider, status: 401}
@@ -47,7 +47,10 @@ func TestCatalogRecoveryOnEarlyRejection(t *testing.T) {
 			cred.ExpiresAt = time.Now().Add(time.Hour)
 			h.creds.byID["a"] = cred
 			h.scheduler.refreshCatalogs(t.Context())
-			if mode == "rate-bound" {
+			if mode == "rate-bound" || mode == "new-login" {
+				if mode == "new-login" {
+					cred.Fields["refresh_token"] = "new"
+				}
 				h.creds.byID["a"] = cred
 				h.scheduler.refreshCatalogs(t.Context())
 			}
@@ -58,6 +61,8 @@ func TestCatalogRecoveryOnEarlyRejection(t *testing.T) {
 				wantRefresh, wantQueries = 1, 2
 			case "rate-bound":
 				wantRefresh, wantQueries = 1, 3
+			case "new-login":
+				wantRefresh, wantQueries = 2, 4
 			case "persist-failure":
 				wantRefresh = 1
 			}
@@ -151,5 +156,14 @@ func TestCatalogDenialExpiresAndFollowsBinding(t *testing.T) {
 	s.RecordCatalogStatus("a", 2, nil)
 	if s.CatalogDenied("a", 2) {
 		t.Fatal("recovered")
+	}
+	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401, Code: "workbuddy_issuer_denied"})
+	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401})
+	if !s.IssuerDenied("a", 2) || s.IssuerDenied("a", 3) {
+		t.Fatal("wrong renewal evidence")
+	}
+	s.RecordCatalogStatus("a", 2, nil)
+	if s.IssuerDenied("a", 2) {
+		t.Fatal("stale renewal evidence")
 	}
 }

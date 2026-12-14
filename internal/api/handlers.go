@@ -149,6 +149,9 @@ func (s *Server) buildAccountViewFromPool(account store.Account, item pool.Item,
 		if s.scheduler != nil && s.scheduler.CatalogDenied(item.ID, item.Binding) {
 			view["catalog_auth_failed"] = true
 			view["verification_state"] = "catalog_auth_failed"
+			if account.Provider == "workbuddy" && s.scheduler.IssuerDenied(item.ID, item.Binding) {
+				view["refresh_issuer_denied"] = true
+			}
 		}
 	}
 	return view

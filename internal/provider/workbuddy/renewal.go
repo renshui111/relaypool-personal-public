@@ -3,7 +3,7 @@ package workbuddy
 import (
 	"context"
 	"crypto/sha256"
-
+	"net/http"
 	"time"
 
 	"github.com/relaypool/relaypool/internal/provider"
@@ -23,7 +23,8 @@ type renewal struct {
 }
 
 // A single rotating refresh token may be observed concurrently by billing,
-// catalog and inference requests. Cache only completed successes, per input.
+// catalog and inference requests. A rejected pair also needs a cooldown:
+// otherwise each near-expiry check and incoming request resubmits it.
 func (c *Client) Refresh(ctx context.Context, v provider.Credential) (provider.Credential, error) {
 	if ctx.Err() != nil {
 		return provider.Credential{}, ctx.Err()
@@ -83,7 +84,9 @@ func (c *Client) Refresh(ctx context.Context, v provider.Credential) (provider.C
 	}
 	c.renewMu.Lock()
 	r.err = err
-	if err != nil {
+	if f, ok := provider.AsFailure(err); ok && (f.Status == http.StatusUnauthorized || f.Code == "12153") {
+		r.until = time.Now().Add(time.Hour)
+	} else if err != nil {
 		delete(c.renewals, key)
 	} else {
 		r.until = time.Now().Add(2 * time.Minute)
