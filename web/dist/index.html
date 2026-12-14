@@ -992,6 +992,7 @@
                         <div class="chat-msg-telemetry">
                           <span class="chat-tel-state" :class="{'is-streaming':m.status==='streaming', 'is-err':m.status==='failed'}">{{ m.status==='streaming'?'生成中':m.status==='stopped'?'已停止':m.status==='failed'?'未完成':m.finish==='length'?'达输出上限':'已完成' }}</span>
                           <span v-if="m.account">· {{ chat.accounts.find(a=>a.id===m.account)?.name || m.account }}</span>
+                          <span v-if="m.attempts>1">· {{ m.attempts }} 次尝试</span>
                           <span v-if="chat.ttfbLabel(m)">· {{ chat.ttfbLabel(m) }}</span>
                           <span v-if="chat.elapsed(m)">· 耗时 {{ chat.elapsed(m) }}</span>
                           <span v-if="m.status!=='streaming'">· {{ chat.usageLabel(m) }}</span>
@@ -1088,6 +1089,13 @@
                 <p class="hint" style="margin:0">兼容 API 渠道自动请求真实用量；中转拒绝该参数时可关闭。</p>
               </div>
 
+              <div class="chat-inspector-sec">
+                <label class="chat-usage-setting">
+                  <input id="chat-single-attempt" type="checkbox" v-model="chat.current.singleAttempt" :disabled="chat.busy" @change="chat.persist()">
+                  <span>失败时不换号</span>
+                </label>
+                <p class="hint" style="margin:0">本会话每次请求只尝试一个账号。固定账号时始终生效。</p>
+              </div>
               <div class="chat-inspector-sec">
                 <div class="chat-inspector-label"><label for="chat-system-input">对话指令（System Prompt）</label></div>
                 <div class="chat-template-row">
@@ -2510,6 +2518,13 @@
                 </select>
               </div>
               <div>
+                <label for="logs-reply">回复情况</label>
+                <select id="logs-reply" aria-label="筛选回复情况" v-model="logs.filter.reply_state" @change="logs.reload(true)">
+                  <option value="">全部回复</option>
+                  <option v-for="key in Object.keys(logs.replyLabels)" :key="key" :value="key">{{ logs.replyLabels[key] }}</option>
+                </select>
+              </div>
+              <div>
                 <label for="logs-error-kind">错误类别</label>
                 <select id="logs-error-kind" aria-label="筛选错误类别" v-model="logs.filter.error_kind" @change="logs.reload(true)">
                   <option value="">全部类别</option>
@@ -2558,6 +2573,8 @@
                     <td class="dim" style="font-size:12px">{{ $proto(r.protocol) }}<span v-if="r.stream" title="流式传输"> ⇅</span></td>
                     <td>
                       <div class="log-model-main">{{ r.mapped_model || r.requested_model }}</div>
+                      <div v-if="r.route_trace?.reported_model_differs" class="log-model-orig" style="color:var(--warn)">返回型号有差异</div>
+                      <span v-if="r.reply_state && !['text','tool_call'].includes(r.reply_state)" class="badge b-warn">{{ logs.replyLabels[r.reply_state] }}</span>
                       <div v-if="r.requested_model && r.mapped_model && r.requested_model !== r.mapped_model" class="log-model-orig">← {{ r.requested_model }}</div>
                     </td>
                     <td style="font-size:12px">
@@ -2641,6 +2658,20 @@
                   <div><span>调用密钥</span><b>{{ logs.keyName(logs.selectedReq.api_key_id) }}</b></div>
                   <div><span>破甲预设</span><b>{{ !logs.selectedReq.armor_preset ? '旧日志未记录' : logs.selectedReq.armor_preset==='none' ? '未应用' : logs.selectedReq.armor_preset }}</b></div>
                 </div>
+
+                <section class="log-route-report" v-if="logs.selectedReq.route_trace || logs.selectedReq.reply_state" aria-label="路由与回复诊断">
+                  <div class="log-route-line">
+                    <b>路由与回复</b>
+                    <button type="button" v-if="logs.selectedReq.reply_state" class="btn small" @click="logs.filterBy('reply_state',logs.selectedReq.reply_state)" title="筛选相同回复类型">{{ logs.replyLabels[logs.selectedReq.reply_state] }}</button>
+                  </div>
+                  <div v-if="logs.selectedReq.route_trace">
+                    <p v-if="logs.selectedReq.route_trace.target_model" class="mono">目标 {{ logs.selectedReq.route_trace.target_model }}</p>
+                    <p v-if="logs.selectedReq.route_trace.reported_model_differs" class="note warn">返回型号与路由目标有差异，可能是别名或版本标识，请核对上游。</p>
+                    <p v-for="(step,idx) in logs.selectedReq.route_trace.steps" :key="idx">第 {{ idx+1 }} 次选号 · {{ logs.routeLabel(step) }}</p>
+                    <p v-if="logs.selectedReq.route_trace.omitted">另有 {{ logs.selectedReq.route_trace.omitted }} 次选号未展示</p>
+                    <p v-if="logs.selectedReq.route_trace.prior_ms!=null" class="hint">{{ logs.selectedReq.route_trace.changed_provider?'跨渠道换号':'同渠道换号' }} · 前序尝试耗时 {{ $fmt.ms(logs.selectedReq.route_trace.prior_ms) }}。用量仅含已上报的最终结果，前序费用未知。</p>
+                  </div>
+                </section>
 
                 <!-- 报错诊断框 -->
                 <div v-if="logs.selectedReq.error_message" class="log-err-box">

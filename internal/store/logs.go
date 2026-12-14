@@ -52,6 +52,8 @@ type RequestLog struct {
 	AttemptCount int
 	// 空值表示旧日志未记录；none 表示本次没有注入，其他值为实际预设名。
 	ArmorPreset string
+	ReplyState  string
+	RouteTrace  string
 
 	CreatedAt  time.Time
 	FinishedAt time.Time
@@ -161,11 +163,11 @@ func finishRequest(ctx context.Context, db logExecer, r RequestLog) error {
 UPDATE request_logs SET
   finished_at = ?, status = ?, stream = ?, mapped_model = ?, account_id = ?, provider = ?,
   routing = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, credits = ?,
-  latency_ms = ?, ttfb_ms = ?, error_kind = ?, error_code = ?, error_message = ?, attempt_count = ?, armor_preset = ?, cached_input_tokens = ?, cache_sample_input_tokens = ?
+  latency_ms = ?, ttfb_ms = ?, error_kind = ?, error_code = ?, error_message = ?, attempt_count = ?, armor_preset = ?, reply_state = ?, route_trace = ?, cached_input_tokens = ?, cache_sample_input_tokens = ?
 WHERE id = ?`,
 		formatTime(finished), status, boolToInt(r.Stream), r.MappedModel, r.AccountID, r.Provider,
 		r.Routing, r.PromptTokens, r.CompletionTokens, r.TotalTokens, r.Credits,
-		r.LatencyMs, r.TTFBMs, r.ErrorKind, r.ErrorCode, r.ErrorMessage, r.AttemptCount, r.ArmorPreset, r.CachedInputTokens, r.CacheSampleInputTokens, r.ID)
+		r.LatencyMs, r.TTFBMs, r.ErrorKind, r.ErrorCode, r.ErrorMessage, r.AttemptCount, r.ArmorPreset, r.ReplyState, r.RouteTrace, r.CachedInputTokens, r.CacheSampleInputTokens, r.ID)
 	if err != nil {
 		return fmt.Errorf("store: finish request %s: %w", r.ID, err)
 	}
@@ -208,15 +210,16 @@ INSERT INTO request_attempts (
 
 // RequestLogFilter narrows a request log query.
 type RequestLogFilter struct {
-	RequestID string
-	AccountID string
-	Provider  string
-	Status    string
-	Model     string
-	ErrorKind string
-	APIKeyID  string
-	Limit     int
-	Offset    int
+	ReplyState string
+	RequestID  string
+	AccountID  string
+	Provider   string
+	Status     string
+	Model      string
+	ErrorKind  string
+	APIKeyID   string
+	Limit      int
+	Offset     int
 }
 
 type logQuerier interface {
@@ -254,6 +257,10 @@ func listRequests(ctx context.Context, db logQuerier, f RequestLogFilter) ([]Req
 		clauses = append(clauses, "provider = ?")
 		args = append(args, v)
 	}
+	if v := strings.TrimSpace(f.ReplyState); v != "" {
+		clauses = append(clauses, "reply_state = ?")
+		args = append(args, v)
+	}
 	if v := strings.TrimSpace(f.Status); v != "" {
 		clauses = append(clauses, "status = ?")
 		args = append(args, v)
@@ -285,7 +292,7 @@ SELECT id, created_at, finished_at, status, stream, protocol, requested_model, m
        COALESCE(account_id,''), provider, routing, COALESCE(api_key_id,''),
        prompt_tokens, completion_tokens, total_tokens, credits,
        cached_input_tokens, cache_sample_input_tokens,
-       latency_ms, ttfb_ms, error_kind, error_code, error_message, attempt_count, armor_preset
+       latency_ms, ttfb_ms, error_kind, error_code, error_message, attempt_count, armor_preset, reply_state, route_trace
 FROM request_logs`+where+`
 ORDER BY created_at DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
@@ -309,7 +316,7 @@ ORDER BY created_at DESC LIMIT ? OFFSET ?`, args...)
 			&r.ID, &createdRaw, &finishedRaw, &r.Status, &stream, &r.Protocol,
 			&r.RequestedModel, &r.MappedModel, &r.AccountID, &r.Provider, &r.Routing, &r.APIKeyID,
 			&prompt, &completion, &total, &credits, &cachedIn, &cacheSampleIn, &latency, &ttfb,
-			&r.ErrorKind, &r.ErrorCode, &r.ErrorMessage, &r.AttemptCount, &r.ArmorPreset,
+			&r.ErrorKind, &r.ErrorCode, &r.ErrorMessage, &r.AttemptCount, &r.ArmorPreset, &r.ReplyState, &r.RouteTrace,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan request: %w", err)
 		}

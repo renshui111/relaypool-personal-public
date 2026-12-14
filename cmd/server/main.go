@@ -31,11 +31,15 @@ func main() {
 func run() error {
 	var (
 		configPath  = flag.String("config", "", "path to config.json (optional; env overrides apply on top)")
+		check       = flag.Bool("check", false, "只读检查配置和内嵌控制台，不启动服务或打开数据库")
 		showVersion = flag.Bool("version", false, "print version information and exit")
 		showKey     = flag.Bool("show-api-key", false, "由本机管理员明确读取初始密钥后退出，请勿分享输出")
 	)
 	flag.Parse()
 
+	if *check {
+		return checkPackage(*configPath, os.Stdout)
+	}
 	if *showVersion {
 		fmt.Printf("relaypool %s (commit %s, built %s, %s)\n",
 			buildinfo.Version, buildinfo.Commit, buildinfo.BuiltAt, buildinfo.GoVersion())

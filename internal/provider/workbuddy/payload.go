@@ -33,6 +33,9 @@ func PrepareBody(src []byte) []byte {
 	body["stream"] = true
 	normalizeToolChoice(body)
 	dropEmptyTools(body)
+	if _, ok := body["tools"]; !ok {
+		delete(body, "parallel_tool_calls")
+	}
 	ensureLeadingSystem(body)
 
 	out, err := json.Marshal(body)
@@ -132,7 +135,9 @@ func normalizeToolChoice(body map[string]any) {
 			delete(body, "functions")
 		case "auto", "required":
 			body["tool_choice"] = kind
-		case "function":
+		case "any":
+			body["tool_choice"] = "required"
+		case "tool", "function":
 			name := functionName(value)
 			if name == "" {
 				// An unnamed function choice is unusable; "auto" is the

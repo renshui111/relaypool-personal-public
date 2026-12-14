@@ -85,6 +85,10 @@ COPY --from=build /out/licenses/go /app/licenses/go/
 
 USER relaypool
 
+# BuildKit has no runtime container marker. Verify the packaged assets using
+# loopback defaults before setting the container-only listen address.
+RUN test -s /app/licenses/LICENSE && test -s /app/prompts/_index.json && /app/relaypool -check
+
 # Defaults are the safe ones: loopback-only, data under /data.
 ENV RELAYPOOL_LISTEN=0.0.0.0:8787 \
     RELAYPOOL_DATA_DIR=/data \

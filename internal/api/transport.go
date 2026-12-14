@@ -51,10 +51,11 @@ type protocolEnvelope interface {
 // streamState carries per-stream protocol bookkeeping.
 type streamState struct {
 	// 同协议事件直接回传，保留原生内容块、签名、加密推理项和事件编号。
-	NativeProtocol string
-	HasOutput      bool
-	HasText        bool
-	InvalidOutput  bool
+	NativeProtocol                  string
+	HasOutput                       bool
+	HasText                         bool
+	HasTools, HasReasoning, Refused bool
+	InvalidOutput                   bool
 	// ResponseID is the completion ID, learned from the first upstream frame.
 	ResponseID string
 	Model      string
@@ -208,6 +209,21 @@ func toolIndex(call any) int {
 	return 0
 }
 
+// The client may lower, never raise, the account failover limit.
+// Reject duplicates so proxies and clients cannot interpret the cap differently.
+func attemptLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
+	values := r.Header.Values("X-RelayPool-Max-Attempts")
+	if len(values) == 0 {
+		return 0, true
+	}
+	value := strings.TrimSpace(values[0])
+	if len(values) != 1 || len(value) != 1 || value[0] < '1' || value[0] > '8' {
+		writeError(w, 400, "invalid_request", "X-RelayPool-Max-Attempts 应为 1 至 8 的整数，包含首次调用")
+		return 0, false
+	}
+	return int(value[0] - '0'), true
+}
+
 // serveChat runs one request through the executor and writes the response.
 //
 // The HTTP layer's whole job is translation: parse the wire shape, hand the
@@ -222,7 +238,12 @@ func (s *Server) serveChat(w http.ResponseWriter, r *http.Request, req *provider
 	}
 
 	requestID := requestIDFrom(r.Context())
-	model, providerFilter := s.modelRoute(req.Model)
+	limit, ok := attemptLimit(w, r)
+	if !ok {
+		return
+	}
+	requested := req.Model
+	model, providerFilter := s.modelRoute(requested)
 	allowedAccounts, ok := s.permittedRouteAccounts(w, r, model, providerFilter)
 	if !ok {
 		return
@@ -256,6 +277,7 @@ func (s *Server) serveChat(w http.ResponseWriter, r *http.Request, req *provider
 	armorDecision := s.armorDecision(r, armorModel)
 	armorApplied := applyArmor(req, armorDecision)
 	execReq := executor.Request{
+		AttemptLimit:         limit,
 		ID:                   requestID,
 		Chat:                 req,
 		PreserveSystemPrompt: armorApplied,
@@ -271,9 +293,12 @@ func (s *Server) serveChat(w http.ResponseWriter, r *http.Request, req *provider
 
 	// Record the request before dispatching so a long stream is visible in the
 	// console while it is still running.
-	logEntry := s.beginRequest(r, requestID, protocol, req, model)
+	logRequest := *req
+	logRequest.Model = requested
+	logEntry := s.beginRequest(r, requestID, protocol, &logRequest, model)
 	if s.store != nil && s.cfg.Logging.RequestLogEnabled {
 		execReq.OnAttempt = logEntry.recordAttempt
+		execReq.OnRoute = logEntry.recordRoute
 	}
 	// Carry the armor decision so the error path can report it too.
 	decisionCopy := armorDecision
@@ -402,6 +427,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, execReq exe
 	}
 
 	err = s.pipeStream(r.Context(), writer, writer, result.Stream, envelope, state, logEntry)
+	logEntry.reply = state.replyState()
 	if err != nil {
 		if r.Context().Err() == nil {
 			s.pool.ObserveQuality(result.AttemptItem, time.Since(state.Started), false)
@@ -545,7 +571,11 @@ func (s *Server) pipeStream(ctx context.Context, w io.Writer, flusher httpFlushe
 			}
 		}
 		if refusal, ok := frameDelta(frame)["refusal"].(string); ok && strings.TrimSpace(refusal) != "" {
+			state.Refused = true
 			state.InvalidOutput = true
+		}
+		if !state.HasReasoning && strings.TrimSpace(frameReasoning(frame)) != "" {
+			state.HasReasoning = true
 		}
 		if strings.TrimSpace(frameText(frame)) != "" {
 			state.HasText = true
@@ -555,6 +585,7 @@ func (s *Server) pipeStream(ctx context.Context, w io.Writer, flusher httpFlushe
 			call, _ := raw.(map[string]any)
 			fn, _ := call["function"].(map[string]any)
 			if name, _ := fn["name"].(string); strings.TrimSpace(name) != "" {
+				state.HasTools = true
 				state.HasOutput = true
 			}
 		}

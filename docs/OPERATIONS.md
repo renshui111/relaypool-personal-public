@@ -88,6 +88,10 @@ docker exec relaypool /app/relaypool -show-api-key
 
 ## 升级
 
+包含路由诊断的版本会在正常启动时自动执行迁移 023，向请求日志表添加 `reply_state` 和 `route_trace` 两列。旧记录保留，新增字段默认为空。首次升级前确认备份包含数据库和配套加密密钥。
+
+可先用 `docker run --rm --read-only --network none relaypool:personal -check` 检查新构建镜像的内嵌页面和默认配置。该命令不挂载生产卷，不检查 Compose 覆盖值或上游授权。本机程序可执行 `relaypool -check -config config.json` 检查指定配置。自检不启动服务，也不触发数据库迁移。
+
 先备份数据和本地配置，并记录当前 Git 提交与镜像。可以给旧镜像保留一个本地标签：
 
 ```console

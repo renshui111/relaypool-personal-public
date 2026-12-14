@@ -456,7 +456,10 @@ func (c *Client) buildChatBody(cred Credential, req *provider.ChatRequest) ([]by
 		base["stop"] = req.Stop
 	}
 	if len(req.Tools) > 0 {
-		base["tools"] = json.RawMessage(req.Tools)
+		base["tools"] = provider.ChatFunctionTools(req.Tools)
+	}
+	if req.ParallelToolCalls != nil {
+		base["parallel_tool_calls"] = *req.ParallelToolCalls
 	}
 	if len(req.ToolChoice) > 0 {
 		base["tool_choice"] = json.RawMessage(req.ToolChoice)

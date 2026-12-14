@@ -97,7 +97,11 @@ Responses 最小请求正文：
 
 把正文 POST 到 `/v1/messages`，可以附 `anthropic-version: 2023-06-01` 并使用 `x-api-key` 鉴权。三种入口共享权限和账号池，协议转换不会为上游补出它没有实现的功能。
 
+带有函数工具时，Chat Completions 与 Responses 可通过 `parallel_tool_calls` 请求开启或关闭并行调用。Messages 的相应字段是 `tool_choice.disable_parallel_tool_use`，布尔值含义相反。未设置时保留上游默认行为。上游实际支持情况取决于渠道和型号。
+
 ## 会话与诊断
+
+聊天的三个入口和直接进入媒体执行器的请求支持可选请求头 `X-RelayPool-Max-Attempts: 1`。取值为单个数字 1 到 8，包含首次尝试。重复或非法值返回 400。省略时继承服务器设置。该值只能降低网关的尝试上限，无法扩大账号权限或提高固定账号的上限。数值 1 表示首次失败后不换号，不限制渠道内部的网络请求次数。
 
 可设置 `X-RelayPool-Session: 自己的会话编号` 来保持同一会话的账号绑定；绑定仍受权限、账号可用状态和 TTL 约束。`X-RelayPool-Account` 表示优先账号，不是绕过白名单的强制指定接口。
 
@@ -157,7 +161,7 @@ Chat Completions 等接口通常返回 `{"error":{"message":"原因","type":"类
 | `GET/POST /admin/keys` | 列出／新建网关密钥 |
 | `PATCH/DELETE /admin/keys/{id}` | 修改／撤销密钥 |
 | `PUT /admin/keys/{id}/armor` | 设置指定密钥的实际预设开关 |
-| `GET /admin/requests` | 请求日志 |
+| `GET /admin/requests` | 请求日志，可用 `reply_state=truncated` 等条件筛选 |
 | `GET /admin/requests/{id}/attempts` | 尝试链路 |
 | `GET /admin/stats` | 聚合统计 |
 | `GET /admin/armor` | 预设目录 |
@@ -207,3 +211,11 @@ GET 与 PUT 都返回 `plan` 和 `history`。无计划时 `plan` 为 null。时�
 目录响应的 `details` 含原始 id 和上游报告的可选 name、context_window、max_output、tools、images、reasoning。省略的能力没有可确认的信息。详情页的 `GET /admin/accounts/{id}/inspect/catalog` 同样返回 details，查询失败后保留既有目录。详见[逐渠道核验表](PROVIDERS.md)。
 
 `/user/*`、`/admin/users`、`/admin/commerce`、`/payments/*` 和 `/admin/network` 已移除，不应继续作为客户端集成入口。
+
+### 请求日志中的可选诊断字段
+
+`reply_state` 只用于有诊断信息的成功聊天。取值包括正文 `text`、工具调用 `tool_call`、长度截断 `truncated`、协议明确标记的过滤或拒绝 `filtered`、仅推理 `reasoning_only`、空回复 `empty`、无法确认 `unconfirmed`。它不判断答案正确性，也不触发重试。旧日志、失败请求和媒体请求可没有该字段。
+
+`route_trace.steps` 最多保留 16 次选号，包含未选到账号的步骤，多出的次数由 `omitted` 表示。每步记录策略和可用的统计信息，零值可省略。直接命中优先或固定账号时不统计其他候选。实际尝试明细仍通过 `GET /admin/requests/{id}/attempts` 查询。
+
+`route_trace.target_model` 为网关目标型号。`reported_model_differs` 指规范化后名称仍不一致。`changed_provider` 表示尝试过程中更换了渠道。`prior_ms` 为最后一次尝试之前的已记录耗时之和。诊断对象不包含提示词、回复正文或未选中账号的标识。

@@ -246,9 +246,22 @@ func claudeBody(req *provider.ChatRequest, stream bool) ([]byte, error) {
 		} else if value, ok := choice.(map[string]any); ok {
 			if fn, ok := value["function"].(map[string]any); ok {
 				body["tool_choice"] = map[string]any{"type": "tool", "name": fn["name"]}
+			} else if value["type"] == "function" && value["name"] != nil {
+				body["tool_choice"] = map[string]any{"type": "tool", "name": value["name"]}
 			} else {
 				body["tool_choice"] = value
 			}
+		}
+	}
+	if len(tools) > 0 && req.ParallelToolCalls != nil {
+		choice, ok := body["tool_choice"].(map[string]any)
+		if !ok {
+			choice = map[string]any{"type": "auto"}
+			body["tool_choice"] = choice
+		}
+		switch choice["type"] {
+		case "auto", "any", "tool":
+			choice["disable_parallel_tool_use"] = !*req.ParallelToolCalls
 		}
 	}
 	return json.Marshal(body)
@@ -525,7 +538,11 @@ func responsesBody(req *provider.ChatRequest, codex, stream bool) ([]byte, error
 				}
 				tools[i] = flat
 			} else if tool["input_schema"] != nil {
-				tools[i] = map[string]any{"type": "function", "name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}
+				flat := map[string]any{"type": "function", "name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}
+				if strict, ok := tool["strict"]; ok {
+					flat["strict"] = strict
+				}
+				tools[i] = flat
 			}
 		}
 		body["tools"] = tools
@@ -548,6 +565,9 @@ func responsesBody(req *provider.ChatRequest, codex, stream bool) ([]byte, error
 			}
 		}
 		body["tool_choice"] = choice
+	}
+	if req.ParallelToolCalls != nil {
+		body["parallel_tool_calls"] = *req.ParallelToolCalls
 	}
 	return json.Marshal(body)
 }

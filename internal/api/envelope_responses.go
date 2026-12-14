@@ -35,22 +35,24 @@ func parseResponsesRequest(raw []byte) (*provider.ChatRequest, error) {
 		Temperature     *float64 `json:"temperature"`
 		TopP            *float64 `json:"top_p"`
 
-		Tools      json.RawMessage `json:"tools"`
-		ToolChoice json.RawMessage `json:"tool_choice"`
+		Tools             json.RawMessage `json:"tools"`
+		ToolChoice        json.RawMessage `json:"tool_choice"`
+		ParallelToolCalls *bool           `json:"parallel_tool_calls"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return nil, err
 	}
 
 	req := &provider.ChatRequest{
-		Model:       wire.Model,
-		Stream:      wire.Stream,
-		Temperature: wire.Temperature,
-		TopP:        wire.TopP,
-		MaxTokens:   wire.MaxOutputTokens,
-		Raw:         raw,
-		NativeInput: wire.Input,
-		ToolChoice:  wire.ToolChoice,
+		Model:             wire.Model,
+		Stream:            wire.Stream,
+		Temperature:       wire.Temperature,
+		TopP:              wire.TopP,
+		MaxTokens:         wire.MaxOutputTokens,
+		Raw:               raw,
+		NativeInput:       wire.Input,
+		ToolChoice:        wire.ToolChoice,
+		ParallelToolCalls: wire.ParallelToolCalls,
 	}
 
 	if wire.Instructions != "" {
@@ -64,7 +66,7 @@ func parseResponsesRequest(raw []byte) (*provider.ChatRequest, error) {
 	if len(wire.Tools) > 0 {
 		// Responses declares tools in a flatter shape than Chat Completions;
 		// normalize to the nested form the upstream accepts.
-		req.Tools = normalizeResponsesTools(wire.Tools)
+		req.Tools = provider.ChatFunctionTools(wire.Tools)
 	}
 	return req, nil
 }
@@ -215,45 +217,6 @@ func flattenResponsesContent(raw json.RawMessage) json.RawMessage {
 		return encoded
 	}
 	encoded, err := json.Marshal(joined)
-	if err != nil {
-		return raw
-	}
-	return encoded
-}
-
-// normalizeResponsesTools converts flat tool declarations to the nested shape.
-func normalizeResponsesTools(raw json.RawMessage) json.RawMessage {
-	var tools []map[string]any
-	if err := json.Unmarshal(raw, &tools); err != nil {
-		return raw
-	}
-	out := make([]any, 0, len(tools))
-	for _, tool := range tools {
-		if _, nested := tool["function"]; nested {
-			out = append(out, tool)
-			continue
-		}
-		if kind, _ := tool["type"].(string); kind != "" && kind != "function" {
-			out = append(out, tool)
-			continue
-		}
-		// Flat form: {type:"function", name:..., parameters:...}
-		fn := map[string]any{}
-		if name, ok := tool["name"]; ok {
-			fn["name"] = name
-		}
-		if params, ok := tool["parameters"]; ok {
-			fn["parameters"] = params
-		}
-		if desc, ok := tool["description"]; ok {
-			fn["description"] = desc
-		}
-		if strict, ok := tool["strict"]; ok {
-			fn["strict"] = strict
-		}
-		out = append(out, map[string]any{"type": "function", "function": fn})
-	}
-	encoded, err := json.Marshal(out)
 	if err != nil {
 		return raw
 	}

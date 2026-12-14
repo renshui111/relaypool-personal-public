@@ -227,4 +227,13 @@ check('开启当前密钥破甲总开关更新权限并刷新本会话诊断',()
   assert.equal(vm.injectArmor,true);
   assert.equal(vm.armorPreview.effective,true);
 });
+vm.current.singleAttempt=true;vm.injectArmor=false;
+vm.input='单次调用';await vm.send();flush();
+check('单次选号保留其他请求头，刷新后继承会话预算',()=>{
+  assert.equal(streamHeaders.at(-1)['X-RelayPool-Max-Attempts'],'1');
+  assert.equal(streamHeaders.at(-1)['X-RelayPool-Armor'],'0');
+  assert.equal(create().current.singleAttempt,true);
+});
+vm.current.singleAttempt=false;vm.input='恢复默认';await vm.send();flush();
+check('恢复网关默认值不发送尝试上限',()=>assert.equal(streamHeaders.at(-1)['X-RelayPool-Max-Attempts'],undefined));
 console.log(JSON.stringify({passed:true,checks:checked,real_upstream_called:false}));

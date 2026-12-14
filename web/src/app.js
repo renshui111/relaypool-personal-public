@@ -2083,6 +2083,8 @@
 
   // ===== 请求日志 =====
   function newLogsVM() {
+    const replyLabels={text:"正文",tool_call:"工具调用",truncated:"达到输出上限",filtered:"上游过滤",empty:"空回复",reasoning_only:"仅有推理",unconfirmed:"完成情况未知"};
+    const routeLabels={"round-robin":"轮询","weighted-round-robin":"加权轮询","fill-first":"优先填满",adaptive:"自适应",fixed:"固定账号",preferred:"优先账号或会话命中"};
     const statusLabels = { ok: "成功", error: "失败", streaming: "进行中" };
     return reactive({
       loading: true,
@@ -2093,13 +2095,27 @@
       offset: 0,
       advancedOpen: false,
       selectedReq: null,
-      filter: { request_id: "", account_id: "", provider: "", status: "", model: "", error_kind: "", api_key_id: "" },
+      replyLabels,
+      filter: { reply_state:"", request_id: "", account_id: "", provider: "", status: "", model: "", error_kind: "", api_key_id: "" },
       pendingAutoExpand: "",
       expanded: null, // 展开的请求 id
       attempts: null, // 展开行的换号明细
       attemptsLoading: false, attemptsError: "", listRevision: 0, detailRevision: 0,
       providers: [], accounts: [], keysList: [], optionsError: "",
       get providerOptions(){const items=new Map(this.providers.map(p=>[p.id,{id:p.id,label:p.name||p.label||providerName(p.id)}]));for(const a of this.accounts)if(!items.has(a.provider))items.set(a.provider,{id:a.provider,label:providerName(a.provider)});for(const r of this.list)if(r.provider&&!items.has(r.provider))items.set(r.provider,{id:r.provider,label:providerName(r.provider)});return [...items.values()];},
+      routeLabel(step){
+        const reason={all_saturated:"并发已满",all_cooling:"全部冷却",no_accounts:"无可用账号"}[step.reason];
+        const pieces=[routeLabels[step.strategy] || step.strategy];
+        if(!["preferred","fixed"].includes(step.strategy)){
+          pieces.push("匹配 "+(step.matched||0));
+          for(const [key,label] of [["cooling","冷却"],["busy","并发已满"],["priority_skipped","低优先级"],["region_skipped","其他地区"],["expiry_skipped","到期顺序暂缓"]]){
+            if(step[key])pieces.push(label+" "+step[key]);
+          }
+          pieces.push("候选 "+(step.candidates||0));
+        }
+        if(reason)pieces.push(reason);
+        return pieces.join(" · ");
+      },
       get hasActiveFilter(){return Object.values(this.filter).some(v=>String(v||"").trim()!=="");},
       get pageSummary() {
         const rows = this.list || [];
@@ -2129,6 +2145,7 @@
       get activeFilterChips() {
         const chips = [];
         const f = this.filter || {};
+        if(f.reply_state)chips.push({key:"reply_state",label:"回复",value:replyLabels[f.reply_state] || f.reply_state});
         if (String(f.status || "").trim()) chips.push({ key: "status", label: "状态", value: statusLabels[f.status] || f.status });
         if (String(f.request_id || "").trim()) chips.push({ key: "request_id", label: "请求编号", value: f.request_id.trim() });
         if (String(f.model || "").trim()) chips.push({ key: "model", label: "模型", value: f.model.trim() });
@@ -2142,7 +2159,7 @@
       setQuickStatus(status) { this.filter.status = status || ""; return this.reload(true); },
       filterBy(field, value) {
         this.filter[field] = value || "";
-        if (["account_id", "error_kind", "api_key_id"].includes(field) && value) this.advancedOpen = true;
+        if (["account_id", "error_kind", "api_key_id","reply_state"].includes(field) && value) this.advancedOpen = true;
         this.closeTrace();
         return this.reload(true);
       },
@@ -2176,6 +2193,7 @@
       applyRouteQuery(query){
         if(!query || !Object.keys(query).length)return;
         this.filter={
+          reply_state: query.reply_state || "",
           request_id: query.request_id || "",
           account_id: query.account_id || "",
           provider: query.provider || "",
@@ -2185,11 +2203,11 @@
           api_key_id: query.api_key_id || "",
         };
         this.offset=0;
-        this.advancedOpen = Boolean(query.account_id || query.error_kind || query.api_key_id);
+        this.advancedOpen = Boolean(query.account_id || query.error_kind || query.api_key_id || query.reply_state);
         this.pendingAutoExpand=query.request_id || "";
       },
       clearFilters(){
-        this.filter={ request_id: "", account_id: "", provider: "", status: "", model: "", error_kind: "", api_key_id: "" };
+        this.filter={ reply_state:"", request_id: "", account_id: "", provider: "", status: "", model: "", error_kind: "", api_key_id: "" };
         this.pendingAutoExpand="";
         if(location.hash.includes("?"))history.replaceState(null,"","#/logs");
         return this.reload(true);
@@ -2204,6 +2222,7 @@
           const params={
             limit: vm.limit,
             offset,
+            reply_state:vm.filter.reply_state,
             request_id: vm.filter.request_id.trim(),
             account_id: vm.filter.account_id.trim(),
             provider: vm.filter.provider,

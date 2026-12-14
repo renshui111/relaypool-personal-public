@@ -195,6 +195,11 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 			ctx = context.WithValue(ctx, verificationBindingKey{}, item.Binding)
 		}
 	}
+	limit, valid := attemptLimit(w, r)
+	if !valid {
+		return
+	}
+	req.AttemptLimit = limit
 	req.Chat = &provider.ChatRequest{Model: in.Model}
 	protocol := in.Kind + ".generations"
 	if in.Operation != "" {
@@ -204,6 +209,9 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	entry := s.beginRequest(r, req.ID, protocol, req.Chat, in.Model)
 	req.OnAttempt = entry.recordAttempt
+	if s.store != nil && s.cfg.Logging.RequestLogEnabled {
+		req.OnRoute = entry.recordRoute
+	}
 	result, err := s.executor.Media(ctx, req, in)
 	if err != nil {
 		s.failRequest(w, entry, chatCompletionsEnvelope{}, err)

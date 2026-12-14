@@ -53,6 +53,24 @@ try{
   await evaluate(`location.hash='#/${route}'`);
   let loaded=false;for(let i=0;i<100;i++){loaded=await evaluate(`window.RPAPP?.route===${JSON.stringify(route)} && !!document.querySelector('.route.${route==='accounts'?'accounts-page':route==='overview'?'overview-page':route==='chat'?'chat-route':route==='logs'?'logs-page':route==='keys'?'keys-page':route==='settings'?'settings-page':'route'}')`);if(loaded)break;await sleep(100);}
   check(loaded,'browser route '+route);
+  if(route==='logs' && process.env.RELAYPOOL_SMOKE_VERIFY==='1'){
+   const results=await evaluate(`(async()=>{
+    const logs=RPAPP.logs,next=()=>new Promise(r=>setTimeout(r,60));
+    logs.advancedOpen=true;
+    logs.list=[{id:'req_fixture',requested_model:'vendor/sample',mapped_model:'sample-v2',status:'ok',protocol:'chat.completions',created_at:new Date().toISOString(),reply_state:'truncated',attempt_count:2,route_trace:{target_model:'sample',reported_model_differs:true,prior_ms:70,changed_provider:true,steps:[{strategy:'adaptive',matched:4,candidates:2,cooling:1,busy:1},{strategy:'adaptive',matched:1,candidates:1}]}}];
+    await next();
+    const options=document.querySelector('#logs-reply')?.options.length;
+    document.querySelector('.log-row')?.click();await next();
+    const panel=document.querySelector('.log-route-report'), summary=panel?.innerText||'';
+    panel?.querySelector('button')?.click();await next();
+    const filter=logs.filter.reply_state;
+    await logs.clearFilters();
+    return [options,summary,filter,logs.filter.reply_state];
+   })()`);
+   check(results[0]===8,'reply category options');
+   for(const label of ['达到输出上限','跨渠道换号','冷却 1','并发已满 1','第 2 次选号','型号与路由目标有差异'])check(results[1].includes(label),'trace UI '+label);
+   check(results[2]==='truncated' && results[3]==='','reply filters and reset');
+  }
  }
  check(await evaluate(`!document.querySelector('a[href="#/users"],a[href="#/commerce"],a[href="#/network"]')`),'removed navigation');
  for(const route of ['users','commerce','network']){await evaluate(`location.hash='#/${route}'`);await sleep(300);check(await evaluate(`window.RPAPP.route==='overview'`),'removed browser route '+route);}

@@ -171,6 +171,8 @@ type ChatRequest struct {
 	// normalize them to whatever shape their upstream accepts.
 	Tools      json.RawMessage
 	ToolChoice json.RawMessage
+	// nil preserves upstream defaults. False explicitly serializes tool calls.
+	ParallelToolCalls *bool
 
 	Temperature *float64
 	TopP        *float64

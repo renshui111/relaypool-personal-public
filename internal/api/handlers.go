@@ -812,15 +812,16 @@ func (s *Server) handleListRequests(w http.ResponseWriter, r *http.Request) {
 		requestID = strings.TrimSpace(q.Get("id"))
 	}
 	logs, err := s.store.ListRequests(r.Context(), store.RequestLogFilter{
-		RequestID: requestID,
-		AccountID: q.Get("account_id"),
-		Provider:  q.Get("provider"),
-		Status:    q.Get("status"),
-		Model:     q.Get("model"),
-		ErrorKind: q.Get("error_kind"),
-		APIKeyID:  q.Get("api_key_id"),
-		Limit:     atoiDefault(q.Get("limit"), 100),
-		Offset:    atoiDefault(q.Get("offset"), 0),
+		RequestID:  requestID,
+		ReplyState: q.Get("reply_state"),
+		AccountID:  q.Get("account_id"),
+		Provider:   q.Get("provider"),
+		Status:     q.Get("status"),
+		Model:      q.Get("model"),
+		ErrorKind:  q.Get("error_kind"),
+		APIKeyID:   q.Get("api_key_id"),
+		Limit:      atoiDefault(q.Get("limit"), 100),
+		Offset:     atoiDefault(q.Get("offset"), 0),
 	})
 	if err != nil {
 		log.Printf("admin: list requests: %v", err)
@@ -879,6 +880,15 @@ func requestView(l store.RequestLog) map[string]any {
 		"error_message":   l.ErrorMessage,
 		"attempt_count":   l.AttemptCount,
 		"armor_preset":    l.ArmorPreset,
+	}
+	if l.ReplyState != "" {
+		view["reply_state"] = l.ReplyState
+	}
+	if l.RouteTrace != "" {
+		var trace routeTrace
+		if json.Unmarshal([]byte(l.RouteTrace), &trace) == nil && len(trace.Steps) > 0 {
+			view["route_trace"] = trace
+		}
 	}
 	if !l.FinishedAt.IsZero() {
 		view["finished_at"] = l.FinishedAt

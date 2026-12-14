@@ -20,6 +20,8 @@ import (
 // two-phase write is why the entry is a mutable struct rather than a value
 // passed to the store twice.
 type requestLogEntry struct {
+	trace routeTrace
+	reply string
 	// 转换失败仍保留上游完成状态及实际用量，不能误按调用失败释放预算。
 	upstreamCompleted bool
 	upstreamUsage     *provider.Usage
@@ -173,8 +175,19 @@ func (s *Server) finishRequest(entry *requestLogEntry, result *executor.Result, 
 		}
 	}
 
-	if entry.upstreamUsage != nil && entry.upstreamUsage.Cache != nil {
-		entry.cacheSample = entry.upstreamUsage.Cache
+	if u := entry.upstreamUsage; u != nil {
+		if u.Cache != nil {
+			entry.cacheSample = u.Cache
+		}
+		if result == nil && entry.upstreamCompleted {
+			update.PromptTokens = intPtrOrNil(u.PromptTokens)
+			update.CompletionTokens = intPtrOrNil(u.CompletionTokens)
+			update.TotalTokens = intPtrOrNil(u.TotalTokens)
+			if u.Credits > 0 {
+				credits := u.Credits
+				update.Credits = &credits
+			}
+		}
 	}
 	if sample := entry.cacheSample; sample != nil {
 		update.CachedInputTokens, update.CacheSampleInputTokens = &sample.Read, &sample.Input
@@ -193,6 +206,7 @@ func (s *Server) finishRequest(entry *requestLogEntry, result *executor.Result, 
 			}
 		}
 	}
+	entry.diagnostics(&update, result)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.store.FinishRequest(ctx, update, entry.attempts...); err != nil {

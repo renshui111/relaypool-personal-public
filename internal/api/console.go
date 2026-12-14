@@ -2,8 +2,10 @@ package api
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -19,6 +21,35 @@ import (
 //
 //go:embed all:console
 var consoleFS embed.FS
+
+// CheckConsole verifies the assets actually embedded in the binary.
+func CheckConsole() (int, error) {
+	root, err := fs.Sub(consoleFS, "console")
+	if err != nil {
+		return 0, err
+	}
+	return checkConsoleAssets(root)
+}
+func checkConsoleAssets(root fs.FS) (int, error) {
+	page, err := fs.ReadFile(root, "index.html")
+	if err != nil {
+		return 0, err
+	}
+	refs := regexp.MustCompile(`(?i)<(?:script|link)\b[^>]*?\b(?:src|href)=["']([^"']+\.(?:css|js))["']`).FindAllSubmatch(page, -1)
+	required := map[string]bool{"app.js": true, "api.js": true, "vendor/petite-vue.js": true, "app.css": true}
+	for _, match := range refs {
+		name := string(match[1])
+		info, err := fs.Stat(root, name)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return 0, fmt.Errorf("控制台资源缺失或为空 %q", name)
+		}
+		delete(required, name)
+	}
+	if len(required) > 0 {
+		return 0, fmt.Errorf("控制台入口缺少必要的脚本或样式")
+	}
+	return len(refs), nil
+}
 
 // mountConsole registers the console at /console/ on the server's mux.
 func (s *Server) mountConsole() {

@@ -84,6 +84,7 @@ docker exec relaypool /app/relaypool -show-api-key
 | [福利中心](docs/BENEFITS.md) | 福利目录、领取步骤、已接入账号一键领取及来源状态 |
 | [更新公告](docs/ANNOUNCEMENTS.md) | 弹窗行为、公告内容维护和随代码发布的方法 |
 | [提示词精选与验证](docs/PROMPT-CURATION.md) | 当前11份预设、来源固定提交、筛除原因、实测范围和回退 |
+| [ai-gateway 全项目对照](docs/AI-GATEWAY-REVIEW.md) | 路由诊断、工具兼容、打包自检、沿用的能力与后续取舍 |
 | [API 文档](docs/API.md) | 鉴权、模型查询、三种协议、流式调用、错误与管理接口 |
 | [配置参考](docs/CONFIGURATION.md) | 环境变量、JSON 配置、默认值及 Compose 覆盖 |
 | [华为果办与码道](docs/HUAWEI.md) | 两个产品作为上游接入、浏览器授权、凭证区别和验证边界 |

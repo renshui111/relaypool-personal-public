@@ -325,4 +325,8 @@ CREATE TABLE account_egress (
  proxy_secret TEXT NOT NULL
 );
 `},
+	{filename: "023_request_diagnostics.sql", sql: `
+ALTER TABLE request_logs ADD COLUMN reply_state TEXT NOT NULL DEFAULT '';
+ALTER TABLE request_logs ADD COLUMN route_trace TEXT NOT NULL DEFAULT '';
+`},
 }

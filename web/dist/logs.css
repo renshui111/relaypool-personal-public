@@ -85,7 +85,7 @@
 .log-filter-main select { width:auto; min-height:35px; }
 
 .log-filter-adv {
-  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px;
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr)); gap:10px;
   padding-top:10px; border-top:1px solid var(--border);
 }
 .log-filter-adv label { display:block; font-size:11px; color:var(--text-dim); margin-bottom:4px; }
@@ -258,3 +258,14 @@
 @media(max-width:740px) {
   .log-hud-grid,.log-filter-adv,.log-tel-grid,.log-meta-grid { grid-template-columns:minmax(0,1fr); }
 }
+
+.log-route-report {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.log-route-report p { margin: 6px 0 0; }
+.log-route-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }

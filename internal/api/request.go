@@ -25,8 +25,9 @@ type chatRequestWire struct {
 
 	Stop json.RawMessage `json:"stop"`
 
-	Tools      json.RawMessage `json:"tools"`
-	ToolChoice json.RawMessage `json:"tool_choice"`
+	Tools             json.RawMessage `json:"tools"`
+	ToolChoice        json.RawMessage `json:"tool_choice"`
+	ParallelToolCalls *bool           `json:"parallel_tool_calls"`
 
 	ReasoningEffort json.RawMessage `json:"reasoning_effort"`
 	EnableThinking  *bool           `json:"enable_thinking"`
@@ -41,13 +42,14 @@ func parseChatRequest(raw []byte) (*provider.ChatRequest, error) {
 	}
 
 	req := &provider.ChatRequest{
-		Model:       strings.TrimSpace(wire.Model),
-		Stream:      wire.Stream,
-		Tools:       wire.Tools,
-		ToolChoice:  wire.ToolChoice,
-		Temperature: wire.Temperature,
-		TopP:        wire.TopP,
-		MaxTokens:   wire.MaxTokens,
+		Model:             strings.TrimSpace(wire.Model),
+		Stream:            wire.Stream,
+		Tools:             wire.Tools,
+		ToolChoice:        wire.ToolChoice,
+		ParallelToolCalls: wire.ParallelToolCalls,
+		Temperature:       wire.Temperature,
+		TopP:              wire.TopP,
+		MaxTokens:         wire.MaxTokens,
 		// The original body is kept so the adapter can pass through the fields
 		// this struct does not model.
 		Raw: raw,

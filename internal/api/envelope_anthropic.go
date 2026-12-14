@@ -52,6 +52,15 @@ func parseAnthropicRequest(raw []byte) (*provider.ChatRequest, error) {
 		Raw:         raw,
 		ToolChoice:  wire.ToolChoice,
 	}
+	if len(wire.ToolChoice) > 0 {
+		var choice struct {
+			Disable *bool `json:"disable_parallel_tool_use"`
+		}
+		if err := json.Unmarshal(wire.ToolChoice, &choice); err == nil && choice.Disable != nil {
+			parallel := !*choice.Disable
+			req.ParallelToolCalls = &parallel
+		}
+	}
 	if wire.MaxTokens > 0 {
 		maxTokens := wire.MaxTokens
 		req.MaxTokens = &maxTokens

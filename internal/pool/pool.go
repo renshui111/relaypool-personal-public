@@ -363,6 +363,19 @@ func (p *Pool) Items() []Item {
 	return out
 }
 
+// RouteStats is computed in the same pass as selection. Only count
+// matching, authorized accounts. A direct pin does not scan other accounts.
+type RouteStats struct {
+	Strategy        string `json:"strategy"`
+	Matched         int    `json:"matched,omitempty"`
+	Cooling         int    `json:"cooling,omitempty"`
+	Busy            int    `json:"busy,omitempty"`
+	Candidates      int    `json:"candidates,omitempty"`
+	PrioritySkipped int    `json:"priority_skipped,omitempty"`
+	RegionSkipped   int    `json:"region_skipped,omitempty"`
+	ExpirySkipped   int    `json:"expiry_skipped,omitempty"`
+}
+
 // PickResult is the outcome of one scheduling decision.
 //
 // The two return values of a naive (Item, bool) API are ambiguous: a caller
@@ -370,6 +383,7 @@ func (p *Pool) Items() []Item {
 // accounts cooling, retry at T". Making the hint a separate field removes that
 // ambiguity and stops a caller from treating a hint as a routable account.
 type PickResult struct {
+	Stats RouteStats
 	// Item is the account to use. It is only valid when OK is true.
 	Item Item
 	// OK reports that Item is routable right now.
@@ -414,9 +428,9 @@ func (p *Pool) AcquireRoute(q RouteQuery) PickResult {
 }
 
 func (p *Pool) pickRouteLocked(q RouteQuery) PickResult {
-
+	stats := RouteStats{Strategy: p.strategy}
 	if len(p.items) == 0 {
-		return PickResult{Reason: ReasonNoAccounts}
+		return PickResult{Reason: ReasonNoAccounts, Stats: stats}
 	}
 	now := time.Now()
 	regionKey := rotationKey(q)
@@ -431,7 +445,7 @@ func (p *Pool) pickRouteLocked(q RouteQuery) PickResult {
 				!itemDown(pinned, now) && !itemModelDown(pinned, q, now) && !itemSaturated(pinned) {
 				p.touchRoute(regionKey)
 				p.lastPicked[regionKey] = pinned.ID
-				return PickResult{Item: pinned.Clone(), OK: true}
+				return PickResult{Item: pinned.Clone(), OK: true, Stats: RouteStats{Strategy: "preferred"}}
 			}
 		}
 	}
@@ -450,7 +464,13 @@ func (p *Pool) pickRouteLocked(q RouteQuery) PickResult {
 		if !routeMatches(*item, q) || !itemCouldServeModel(*item, q.model()) {
 			continue
 		}
-		if itemDown(*item, now) || itemModelDown(*item, q, now) || itemSaturated(*item) {
+		stats.Matched++
+		if itemDown(*item, now) || itemModelDown(*item, q, now) {
+			stats.Cooling++
+			continue
+		}
+		if itemSaturated(*item) {
+			stats.Busy++
 			continue
 		}
 		// 数值越大优先级越高；主账号不可用时自然降到备用层。
@@ -465,9 +485,13 @@ func (p *Pool) pickRouteLocked(q RouteQuery) PickResult {
 	}
 
 	if len(available) == 0 {
-		return p.pickUnavailable(q, now)
+		result := p.pickUnavailable(q, now)
+		result.Stats = stats
+		return result
 	}
 
+	stats.PrioritySkipped = stats.Matched - stats.Cooling - stats.Busy - len(available)
+	beforeRegion := len(available)
 	// 账号注册时已排序，筛选不会改变顺序，无需每个请求重新排序。
 
 	// regionKey scopes region affinity and the rotation cursor per route, so
@@ -493,11 +517,15 @@ func (p *Pool) pickRouteLocked(q RouteQuery) PickResult {
 		}
 	}
 
+	stats.RegionSkipped = beforeRegion - len(available)
+	beforeExpiry := len(available)
 	available = p.expiringCandidates(available, now)
+	stats.ExpirySkipped = beforeExpiry - len(available)
+	stats.Candidates = len(available)
 	picked := p.selectItem(available, regionKey)
 	p.lastPicked[regionKey] = picked.ID
 	p.lastRegion[regionKey] = itemRegion(picked)
-	return PickResult{Item: picked.Clone(), OK: true}
+	return PickResult{Item: picked.Clone(), OK: true, Stats: stats}
 }
 
 // pickUnavailable handles the "nothing routable" case, which has two distinct

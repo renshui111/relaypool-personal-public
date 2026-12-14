@@ -46,7 +46,7 @@
   ];
   function normalizeConversationList(data){
     if(!Array.isArray(data))return [];
-    return data.slice(0,50).filter(c=>c && typeof c.id==="string" && typeof c.title==="string" && Array.isArray(c.messages) && c.messages.every(m=>m && ["user","assistant"].includes(m.role) && typeof m.content==="string" && m.content.length<=100000)).map(c=>({...c,model:typeof c.model==="string"?c.model:"",account:typeof c.account==="string"?c.account:"",system:typeof c.system==="string"?c.system:"",draft:typeof c.draft==="string"?c.draft.slice(0,30000):"",maxTokens:tokenLimits.includes(Number(c.maxTokens))?Number(c.maxTokens):2048,requestUsage:c.requestUsage!==false,injectArmor:c.injectArmor!==false,messages:c.messages.slice(-200).map(m=>({...m,status:m.status==="streaming"?"stopped":m.status}))}));
+    return data.slice(0,50).filter(c=>c && typeof c.id==="string" && typeof c.title==="string" && Array.isArray(c.messages) && c.messages.every(m=>m && ["user","assistant"].includes(m.role) && typeof m.content==="string" && m.content.length<=100000)).map(c=>({...c,model:typeof c.model==="string"?c.model:"",account:typeof c.account==="string"?c.account:"",system:typeof c.system==="string"?c.system:"",draft:typeof c.draft==="string"?c.draft.slice(0,30000):"",maxTokens:tokenLimits.includes(Number(c.maxTokens))?Number(c.maxTokens):2048,requestUsage:c.requestUsage!==false,injectArmor:c.injectArmor!==false,singleAttempt:c.singleAttempt===true,messages:c.messages.slice(-200).map(m=>({...m,status:m.status==="streaming"?"stopped":m.status}))}));
   }
   // 仅按三反引号围栏切分纯文本与代码段，绝不解析 HTML，避免模型输出导致脚本注入。
   function parseBlocks(raw){
@@ -206,7 +206,7 @@
     }
     return blocks.length?blocks:[{id:0,kind:"p",spans:parseInline(text)}];
   }
-  function newConversation(){return {id:makeID(),title:"新对话",model:"",account:"",system:"",draft:"",maxTokens:2048,requestUsage:true,injectArmor:true,updated:Date.now(),messages:[]};}
+  function newConversation(){return {id:makeID(),title:"新对话",model:"",account:"",system:"",draft:"",maxTokens:2048,requestUsage:true,injectArmor:true,singleAttempt:false,updated:Date.now(),messages:[]};}
   function loadHistory(key=storageKey()){
     try {
       const raw=localStorage.getItem(key);
@@ -440,7 +440,7 @@
         try{const [models,accounts,key]=await Promise.allSettled([RP.request("GET","/v1/models"),RP.listAccounts(),RP.keyPermissions()]);const errors=[];if(key.status==="fulfilled")this.keyPolicy=key.value.permissions;else{this.keyPolicy=null;errors.push("密钥权限读取失败，请刷新重试");}if(models.status==="fulfilled")this.models=models.value.data||[];else errors.push("模型目录读取失败，未更新的目录仅供参考");if(accounts.status==="fulfilled"){this.accounts=accounts.value.data||[];this.accountsLoaded=true;}else errors.push("账号列表读取失败，请刷新重试");this.error=errors.join("；");if(!this.current.model && this.availableModels.length)this.current.model=this.availableModels[0].id;}finally{this.loading=false;this.inspectArmor();this.resizeInput();this.scroll();}
       },
       select(id){if(this.busy || !this.conversations.some(c=>c.id===id))return;this.persist();this.activeID=id;this.input=this.current.draft;this.error="";this.notice="";this.renaming=false;this.pendingDelete=false;this.pendingClear=false;this.modelPickerOpen=false;this.modelQuery="";this.persist();this.inspectArmor();this.resizeInput();this.scroll(true);},
-      create(){if(this.busy)return;if(this.conversations.length>=50){toast("最多保留 50 个会话，请先导出或删除旧会话",false);return;}this.persist();const c=newConversation();c.model=this.current.model;c.account=this.current.account;c.maxTokens=this.maxTokens;c.requestUsage=this.requestUsage;c.injectArmor=this.injectArmor;this.conversations.unshift(c);this.activeID=c.id;this.input="";this.error="";this.notice="";this.historyQuery="";this.renaming=false;this.pendingDelete=false;this.pendingClear=false;this.modelPickerOpen=false;this.persist();this.inspectArmor();this.resizeInput();this.scroll(true);},
+      create(){if(this.busy)return;if(this.conversations.length>=50){toast("最多保留 50 个会话，请先导出或删除旧会话",false);return;}this.persist();const c=newConversation();c.model=this.current.model;c.account=this.current.account;c.maxTokens=this.maxTokens;c.requestUsage=this.requestUsage;c.injectArmor=this.injectArmor;c.singleAttempt=this.current.singleAttempt;this.conversations.unshift(c);this.activeID=c.id;this.input="";this.error="";this.notice="";this.historyQuery="";this.renaming=false;this.pendingDelete=false;this.pendingClear=false;this.modelPickerOpen=false;this.persist();this.inspectArmor();this.resizeInput();this.scroll(true);},
       requestRemove(){if(!this.busy)this.pendingDelete=true;},
       remove(){if(this.busy || !this.pendingDelete)return;this.conversations=this.conversations.filter(c=>c.id!==this.activeID);if(!this.conversations.length)this.conversations.push(newConversation());this.activeID=this.conversations[0].id;this.input=this.current.draft;this.pendingDelete=false;this.renaming=false;this.error="";this.notice="";this.persist();this.inspectArmor();this.resizeInput();this.scroll(true);},
       beginRename(){if(this.busy)return;this.titleInput=this.current.title;this.renaming=true;nextTick(()=>document.getElementById("chat-title-input")?.focus());},
@@ -550,6 +550,8 @@
             this.scroll();
           },controller.signal,headers=>{
             answer.account=headers.get("X-RelayPool-Account")||"";
+            const attempts=Number(headers.get("X-RelayPool-Attempts"));
+            if(Number.isInteger(attempts) && attempts>0)answer.attempts=attempts;
             // 记录本次响应的实际预设，不用页面开关推测这条消息是否应用。
             answer.armor=headers.get("X-RelayPool-Armor-Applied")||"unknown";
             answer.armor_status=headers.get("X-RelayPool-Armor-Status")||"";
@@ -557,7 +559,10 @@
             answer.request_id=headers.get("X-Request-ID")||"";
             const bytes=headers.get("X-RelayPool-Armor-Bytes");answer.armor_bytes=bytes!==null && /^\d+$/.test(bytes)?Number(bytes):null;
           }];
-          if(!this.injectArmor)streamArgs.push({"X-RelayPool-Armor":"0"});
+          const extra={};
+          if(!this.injectArmor)extra["X-RelayPool-Armor"]="0";
+          if(c.singleAttempt)extra["X-RelayPool-Max-Attempts"]="1";
+          if(Object.keys(extra).length)streamArgs.push(extra);
           await RP.stream(...streamArgs);
           if(!answer.content.trim())throw new Error("上游没有返回可显示的文本");
           answer.status="complete";

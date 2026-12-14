@@ -314,7 +314,10 @@ func chatBodyFor(req *provider.ChatRequest, stream bool, family string) ([]byte,
 		if err := validateFunctionTools(req.Tools); err != nil {
 			return nil, err
 		}
-		body["tools"] = normalizeTools(req.Tools)
+		body["tools"] = provider.ChatFunctionTools(req.Tools)
+	}
+	if req.ParallelToolCalls != nil {
+		body["parallel_tool_calls"] = *req.ParallelToolCalls
 	}
 	if len(req.ToolChoice) > 0 {
 		body["tool_choice"] = normalizeToolChoice(req.ToolChoice)
@@ -350,35 +353,6 @@ func chatBodyFor(req *provider.ChatRequest, stream bool, family string) ([]byte,
 	return json.Marshal(body)
 }
 
-func normalizeTools(raw json.RawMessage) json.RawMessage {
-	var tools []map[string]any
-	if json.Unmarshal(raw, &tools) != nil {
-		return raw
-	}
-	for i, tool := range tools {
-		if _, nested := tool["function"]; nested {
-			continue
-		}
-		fn := map[string]any{"name": tool["name"]}
-		if desc, ok := tool["description"]; ok {
-			fn["description"] = desc
-		}
-		if schema, ok := tool["input_schema"]; ok {
-			fn["parameters"] = schema
-		} else if schema, ok := tool["parameters"]; ok {
-			fn["parameters"] = schema
-		}
-		if strict, ok := tool["strict"]; ok {
-			fn["strict"] = strict
-		}
-		tools[i] = map[string]any{"type": "function", "function": fn}
-	}
-	encoded, err := json.Marshal(tools)
-	if err != nil {
-		return raw
-	}
-	return encoded
-}
 func normalizeToolChoice(raw json.RawMessage) json.RawMessage {
 	var choice map[string]any
 	if json.Unmarshal(raw, &choice) != nil {

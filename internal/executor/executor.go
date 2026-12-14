@@ -115,8 +115,12 @@ func (e *Executor) notify(record AttemptRecord) {
 // Request is one client completion request.
 type Request struct {
 	SingleAttempt bool
+	// AttemptLimit may only lower the configured gateway cap. Zero inherits it.
+	AttemptLimit int
 	// OnAttempt collects only this request's attempts, in dispatch order.
 	OnAttempt AttemptObserver
+	// Called after the pool unlocks, including unsuccessful selections.
+	OnRoute func(pool.RouteStats, string)
 	// 适配器已被调用但返回错误时通知入口；凭证读取或选号失败不通知。
 	OnUpstreamFailure func(error)
 	// ID correlates the request with its attempt records.
@@ -412,6 +416,9 @@ func (e *Executor) execute(
 // newRouteLoop builds the loop state for a request.
 func (e *Executor) newRouteLoop(req Request) *routeLoop {
 	attempts := e.opts.MaxAttempts
+	if req.AttemptLimit > 0 && req.AttemptLimit < attempts {
+		attempts = req.AttemptLimit
+	}
 	if req.SingleAttempt || req.OnlyAccount != "" {
 		attempts = 1
 	}
@@ -468,6 +475,9 @@ func (l *routeLoop) pickNext() (pool.Item, error) {
 			}
 		}
 		result := l.pool.AcquireTarget(l.request.OnlyAccount, modelOf(l.request), l.request.RecoveryProbe)
+		if observe := l.request.OnRoute; observe != nil {
+			observe(pool.RouteStats{Strategy: "fixed"}, result.Reason)
+		}
 		if !result.OK {
 			return pool.Item{}, &noAccountError{reason: result.Reason, retryAt: result.RetryAt}
 		}
@@ -489,6 +499,9 @@ func (l *routeLoop) pickNext() (pool.Item, error) {
 		AllowedAccounts:  l.request.AllowedAccounts,
 		Excluded:         l.excluded,
 	})
+	if observe := l.request.OnRoute; observe != nil {
+		observe(result.Stats, result.Reason)
+	}
 	if result.OK {
 		// Pin the region from the first successful pick so a retry cannot move
 		// the conversation to the other upstream deployment.
