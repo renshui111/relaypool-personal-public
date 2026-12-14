@@ -56,6 +56,8 @@ type AccountSource interface {
 
 // Options tunes the scheduler.
 type Options struct {
+	// Current checks enablement and binding again when a queued account starts.
+	Current   func(AccountRef) bool
 	VerifyDue func(context.Context)
 	OnRevoked func(provider.Credential, uint64)
 	// CatalogRefresh is how often each account's catalogue is refreshed.
@@ -91,6 +93,7 @@ func FromConfig(cfg config.Config) Options {
 
 // Scheduler owns the background jobs.
 type Scheduler struct {
+	gate     sweepGate
 	registry *provider.Registry
 	accounts AccountSource
 	creds    CredentialSource
@@ -133,6 +136,7 @@ func New(registry *provider.Registry, accounts AccountSource, creds CredentialSo
 		opts.CooldownGC = 5 * time.Minute
 	}
 	return &Scheduler{
+		gate:     newSweepGate(),
 		registry: registry,
 		accounts: accounts,
 		creds:    creds,
@@ -273,15 +277,7 @@ func (s *Scheduler) catalogLoop(ctx context.Context) {
 
 // refreshCatalogs fetches every account's catalogue.
 func (s *Scheduler) refreshCatalogs(ctx context.Context) {
-	for _, account := range s.accounts.SchedulableAccounts() {
-		if !account.Enabled {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return
-		}
-		s.refreshOneCatalog(ctx, account)
-	}
+	s.runSweep(ctx, nil, s.refreshOneCatalog)
 }
 
 // refreshOneCatalog fetches one account's catalogue.
@@ -291,7 +287,7 @@ func (s *Scheduler) refreshCatalogs(ctx context.Context) {
 // rotation.
 func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 	// Bound each account independently: one stalled upstream must not hold the
-	// entire sequential sweep. A shorter parent deadline still takes priority.
+	// other accounts in the same channel. A shorter parent deadline still takes priority.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	adapter, err := s.registry.LookupForAccount(account.Provider, account.ID)
@@ -299,7 +295,7 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 		log.Printf("scheduler: catalog: %s: %v", account.ID, err)
 		return
 	}
-	cred, err := s.creds.CredentialFor(account.ID)
+	cred, err := s.readCredential(ctx, account.ID)
 	if err != nil {
 		// A missing credential is expected for an account that has been added
 		// but not yet logged in, so this is not worth a warning on every tick.
@@ -459,7 +455,7 @@ func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.P
 	}
 	s.catalogRetry[key] = now.Add(time.Hour)
 	s.mu.Unlock()
-	latest, e := s.creds.CredentialFor(cred.AccountID)
+	latest, e := s.readCredential(ctx, cred.AccountID)
 	if e == nil && workbuddy.AdoptRotation(cred, latest) {
 		models, fetchErr := adapter.FetchCatalog(ctx, latest)
 		return models, latest, fetchErr
@@ -563,7 +559,7 @@ func (s *Scheduler) alreadyRanThisHour(name string, now time.Time) bool {
 
 // runCheckin performs the daily check-in for every opted-in account.
 func (s *Scheduler) runCheckin(ctx context.Context) {
-	for _, account := range s.accounts.SchedulableAccounts() {
+	for _, account := range s.jobAccounts(ctx) {
 		if !account.Enabled || !account.AutoCheckin {
 			continue
 		}
@@ -608,7 +604,7 @@ func (s *Scheduler) Checkin(ctx context.Context, account AccountRef, manual bool
 	if err != nil {
 		return provider.CheckinResult{}, err
 	}
-	cred, err := s.creds.CredentialFor(account.ID)
+	cred, err := s.readCredential(ctx, account.ID)
 	if err != nil {
 		return provider.CheckinResult{}, err
 	}
@@ -651,7 +647,7 @@ func (s *Scheduler) refreshAndReload(ctx context.Context, accountID string, adap
 	updated, err := refreshWithSnapshot(ctx, adapter, cred)
 	if err != nil {
 		if cred.Provider == workbuddy.Family && workbuddy.RejectedRenewal(err) && ctx.Err() == nil {
-			if latest, e := s.creds.CredentialFor(accountID); e == nil && workbuddy.AdoptRotation(cred, latest) {
+			if latest, e := s.readCredential(ctx, accountID); e == nil && workbuddy.AdoptRotation(cred, latest) {
 				return latest, nil
 			}
 		}
@@ -662,7 +658,7 @@ func (s *Scheduler) refreshAndReload(ctx context.Context, accountID string, adap
 	}
 	// A concurrent explicit credential edit wins the store CAS. Reload what is
 	// actually persisted instead of claiming with an obsolete refresh result.
-	latest, err := s.creds.CredentialFor(accountID)
+	latest, err := s.readCredential(ctx, accountID)
 	if err != nil {
 		return provider.Credential{}, err
 	}
@@ -690,14 +686,9 @@ func (s *Scheduler) shortTokenLoop(ctx context.Context) {
 	}
 }
 func (s *Scheduler) renewShortTokens(ctx context.Context) {
-	for _, a := range s.accounts.SchedulableAccounts() {
-		if ctx.Err() != nil {
-			return
-		}
-		if a.Enabled && (a.Provider == "officeace" || (!a.CredentialExpiresAt.IsZero() && a.CredentialExpiresAt.Sub(s.now()) < 10*time.Minute)) {
-			s.refreshDue(ctx, a, true)
-		}
-	}
+	s.runSweep(ctx, func(a AccountRef) bool {
+		return a.Provider == "officeace" || (!a.CredentialExpiresAt.IsZero() && a.CredentialExpiresAt.Sub(s.now()) < 10*time.Minute)
+	}, func(ctx context.Context, a AccountRef) { s.refreshDue(ctx, a, true) })
 }
 
 // runKeepalive refreshes tokens so the account stays warm.
@@ -706,15 +697,7 @@ func (s *Scheduler) renewShortTokens(ctx context.Context) {
 // idle for a long time can be rejected on first use, and refreshing ahead of
 // demand keeps the request path fast and predictable.
 func (s *Scheduler) runKeepalive(ctx context.Context) {
-	for _, account := range s.accounts.SchedulableAccounts() {
-		if !account.Enabled {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return
-		}
-		s.keepaliveOne(ctx, account)
-	}
+	s.runSweep(ctx, nil, s.keepaliveOne)
 }
 
 func (s *Scheduler) keepaliveOne(ctx context.Context, account AccountRef) {
@@ -727,7 +710,7 @@ func (s *Scheduler) refreshDue(ctx context.Context, account AccountRef, short bo
 	if err != nil {
 		return
 	}
-	cred, err := s.creds.CredentialFor(account.ID)
+	cred, err := s.readCredential(ctx, account.ID)
 	if err != nil {
 		return
 	}

@@ -37,6 +37,8 @@ func TestRuntimeBatchIsolationAndRollback(t *testing.T) {
 	entries[0].State.LastError = "should roll back"
 	if err := s.FlushPoolRuntime(ctx, entries); err == nil {
 		t.Fatal("missing rollback error")
+	} else if row, ok := errors.AsType[*RuntimeRowError](err); !ok || row.Index != 3 {
+		t.Fatalf("constraint failure not attributed to correct row: %v", err)
 	}
 	check("a", "one")
 	cancelled, cancel := context.WithCancel(ctx)

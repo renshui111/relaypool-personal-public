@@ -737,7 +737,10 @@ func TestAccountsBackendOverhaul(t *testing.T) {
 	if putCred.Code != 200 || !strings.Contains(putCred.Body.String(), `"account"`) {
 		t.Fatalf("PUT credential failed: %d %s", putCred.Code, putCred.Body.String())
 	}
-	if s.cachedAccountQuota(acc1.ID) != nil {
+	s.inspectionMu.Lock()
+	_, stillCached := s.quotaCache[acc1.ID]
+	s.inspectionMu.Unlock()
+	if stillCached {
 		t.Fatal("expected quota cache invalidated after credential update")
 	}
 

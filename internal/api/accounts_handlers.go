@@ -31,14 +31,18 @@ func (s *Server) handleAccountsOverview(w http.ResponseWriter, r *http.Request) 
 		log.Printf("admin: accounts overview: traffic summaries: %v", err)
 		trafficMap = map[string]store.AccountTrafficStat{}
 	}
-	cachedQuotas := s.cachedQuotaSnapshots()
 	views := s.buildAccountViews(accounts, poolItems)
 	for i, acc := range accounts {
 		if i >= len(views) {
 			break
 		}
 		views[i]["traffic"] = trafficMap[acc.ID]
-		q, ok := cachedQuotas[acc.ID]
+		var q provider.QuotaSnapshot
+		cached := s.cachedAccountQuota(acc)
+		ok := cached != nil
+		if ok {
+			q = *cached
+		}
 		q.Limits = s.limitsFor(r.Context(), acc)
 		if acc.HasCredential && ((ok && s.quotaSupported(acc.Provider)) || len(q.Limits) > 0) {
 			if !ok {
@@ -378,7 +382,7 @@ func (s *Server) handleGetAccountDetail(w http.ResponseWriter, r *http.Request) 
 		"recent_requests": recentViews,
 		"checkin_history": checkins,
 	}
-	if cachedQuota := s.cachedAccountQuota(id); cachedQuota != nil && account.HasCredential && s.quotaSupported(account.Provider) {
+	if cachedQuota := s.cachedAccountQuota(account); cachedQuota != nil && account.HasCredential && s.quotaSupported(account.Provider) {
 		cachedQuota.Limits = s.limitsFor(r.Context(), account)
 		payload["cached_quota"] = cachedQuota
 	}

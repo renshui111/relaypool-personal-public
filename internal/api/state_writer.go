@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -33,7 +34,7 @@ type stateWriter struct {
 	store *store.Store
 
 	mu      sync.Mutex
-	pending map[string]pool.Item
+	pending map[string]store.AccountRuntime
 	// 最高版本在写盘后仍保留，拒绝迟到的旧回调。
 	versions map[string]uint64
 	epochs   map[string]uint64
@@ -56,7 +57,7 @@ type stateWriter struct {
 func newStateWriter(st *store.Store) *stateWriter {
 	return &stateWriter{
 		store:         st,
-		pending:       map[string]pool.Item{},
+		pending:       map[string]store.AccountRuntime{},
 		versions:      map[string]uint64{},
 		epochs:        map[string]uint64{},
 		wake:          make(chan struct{}, 1),
@@ -117,7 +118,7 @@ func (w *stateWriter) observe(item pool.Item) {
 		w.versions[item.ID] = item.StateVersion
 	}
 	// 版本为零兼容旧调用方，号池发送的非零版本按版本顺序合并。
-	w.pending[item.ID] = item
+	w.pending[item.ID] = runtimeFromItem(item)
 	w.mu.Unlock()
 
 	// A non-blocking wake: if the flusher is already awake, this is a no-op and
@@ -170,31 +171,46 @@ func (w *stateWriter) flush(parent context.Context) {
 	// Take the batch and clear it under the lock, so an account updated during
 	// the write is queued for the next pass rather than lost.
 	batch := w.pending
-	w.pending = map[string]pool.Item{}
+	w.pending = map[string]store.AccountRuntime{}
 	w.mu.Unlock()
 
 	// Keep transactions short so a large pool cannot monopolize SQLite.
 	const chunkSize = 64
 	updates := make([]store.RuntimeUpdate, 0, min(len(batch), chunkSize))
+	requeue := func(rows []store.RuntimeUpdate) {
+		// Never overwrite a newer notification received while SQLite was busy.
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for _, row := range rows {
+			if _, newer := w.pending[row.ID]; !newer {
+				w.pending[row.ID] = row.State
+			}
+		}
+	}
 	persist := func() {
 		ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 		defer cancel()
-		if err := w.store.FlushPoolRuntime(ctx, updates); err != nil {
-			log.Printf("api: persist %d account states: %v", len(updates), err)
-			// Rollback leaves the entire chunk pending. Never overwrite a newer
-			// notification that arrived while SQLite was busy.
-			w.mu.Lock()
-			for _, update := range updates {
-				if _, newer := w.pending[update.ID]; !newer {
-					w.pending[update.ID] = batch[update.ID]
-				}
+		for len(updates) > 0 {
+			err := w.store.FlushPoolRuntime(ctx, updates)
+			if err == nil {
+				break
 			}
-			w.mu.Unlock()
+			var row *store.RuntimeRowError
+			if errors.As(err, &row) && ctx.Err() == nil {
+				i := row.Index
+				log.Printf("api: isolated invalid runtime state for %s", updates[i].ID)
+				requeue(updates[i : i+1])
+				updates = append(updates[:i], updates[i+1:]...)
+				continue
+			}
+			log.Printf("api: persist %d account states: %v", len(updates), err)
+			requeue(updates)
+			break
 		}
 		updates = updates[:0]
 	}
-	for id, item := range batch {
-		updates = append(updates, store.RuntimeUpdate{ID: id, State: runtimeFromItem(item)})
+	for id, state := range batch {
+		updates = append(updates, store.RuntimeUpdate{ID: id, State: state})
 		if len(updates) == chunkSize {
 			persist()
 		}

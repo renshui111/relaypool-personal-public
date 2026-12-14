@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // AccountRuntime 只包含健康状态，绝不保存凭证或运行中的并发计数。
@@ -63,6 +65,16 @@ func (s *Store) UpdatePoolRuntime(ctx context.Context, id string, state AccountR
 	return nil
 }
 
+// RuntimeRowError identifies a deterministic, row-specific failure in a
+// rolled-back batch. Busy, cancellation and transaction errors stay batch-wide.
+type RuntimeRowError struct {
+	Index int
+	Err   error
+}
+
+func (e *RuntimeRowError) Error() string { return e.Err.Error() }
+func (e *RuntimeRowError) Unwrap() error { return e.Err }
+
 // FlushPoolRuntime commits one bounded batch. Deletions and replaced credentials
 // match zero rows by design, so they cannot roll back other accounts' updates.
 func (s *Store) FlushPoolRuntime(ctx context.Context, updates []RuntimeUpdate) error {
@@ -81,7 +93,7 @@ func (s *Store) FlushPoolRuntime(ctx context.Context, updates []RuntimeUpdate) e
 	for i, u := range updates {
 		values, err := u.args()
 		if err != nil {
-			return err
+			return &RuntimeRowError{Index: i, Err: err}
 		}
 		args[i] = values
 	}
@@ -95,8 +107,12 @@ func (s *Store) FlushPoolRuntime(ctx context.Context, updates []RuntimeUpdate) e
 		return err
 	}
 	defer stmt.Close()
-	for _, values := range args {
+	for i, values := range args {
 		if _, err := stmt.ExecContext(ctx, values...); err != nil {
+			var dbErr interface{ Code() int }
+			if errors.As(err, &dbErr) && dbErr.Code()&0xff == sqlite3.SQLITE_CONSTRAINT {
+				return &RuntimeRowError{Index: i, Err: err}
+			}
 			return err
 		}
 	}

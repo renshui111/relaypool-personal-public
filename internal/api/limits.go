@@ -19,7 +19,7 @@ type limitSamples struct {
 func (s *Server) captureLimits(item pool.Item, r provider.LimitReport) {
 	s.inspectionMu.Lock()
 	defer s.inspectionMu.Unlock()
-	current, ok := s.pool.ByID(item.ID)
+	current, ok := s.pool.RuntimeRef(item.ID)
 	if !ok || current.RuntimeEpoch != item.RuntimeEpoch || current.Binding != item.Binding || len(r.Model) > 256 {
 		return
 	}
@@ -64,7 +64,7 @@ func (s *Server) limitsFor(ctx context.Context, account store.Account) []provide
 	if samples.binding != account.Runtime.Binding || len(samples.reports) == 0 {
 		return nil
 	}
-	current, ok := s.pool.ByID(account.ID)
+	current, ok := s.pool.RuntimeRef(account.ID)
 	if !ok || current.RuntimeEpoch != samples.epoch || current.Binding != samples.binding {
 		return nil
 	}

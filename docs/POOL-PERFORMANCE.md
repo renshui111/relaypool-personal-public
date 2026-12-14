@@ -15,14 +15,14 @@
 
 白名单选号测试给每个账号配置相同的 64 个型号，命中最后一个型号。单次内存分配中位数由约 12.8 MB 降至约 75 KB。不同目录的账号需要各自建立索引，常驻内存会随账号和目录规模变化。刷新已有账号的单次分配量从约 1.21 MB 增至约 1.25 MB。以上数字不代表用户实际聊天、浏览器或模型生成的端到端延迟。
 
-## 实现与约束
+## 第一轮实现与约束
 
 - 整池同步先准备排序和只读型号索引，再在锁内合并。邻接的相同目录复用索引。空目录和未知目录仍有不同含义。手填、上游刷新、替换凭证和已验证型号各自有更新测试。
 - 大白名单建立请求级集合，候选名单只返回账号 ID。轮询缓存使用有长度前缀的账号集合摘要，权限检查仍逐个匹配。计算最大重试次数时找到足够候选即停止。
 - 共享额度按平台、区域、组名合并，以最晚恢复时间为准。组内顺序不影响整池加载后的冷却状态。
 - 健康写入每个事务最多 64 条。凭证版本不匹配和已删除账号跳过，整批写入失败会回滚并重新排队，优先保留写入期间到达的新状态。没有数据库结构变更。
 
-## 复测
+## 第一轮复测
 
 ```powershell
 go test -mod=readonly -run '^$' -bench 'Benchmark(PickRoute|PoolScale|PermissionRouting|RuntimeBurst)$' -benchmem -benchtime=300ms -count=3 -p=1 ./internal/pool ./internal/api
@@ -31,3 +31,31 @@ go vet -mod=readonly ./...
 ```
 
 Linux 下具备 C 编译器时，可额外执行 `go test -race ./internal/pool ./internal/executor ./internal/store ./internal/api ./internal/scheduler ./internal/provider/muse`。浏览器、联网和大文件下载测试均需手动开启，参见 [Muse 核验说明](MUSE.md)。
+
+## 第二轮调度、额度和健康状态优化
+
+同一台 Windows x64 主机上对比 `71c3c8b` 和本轮代码。对基线源码副本补入相同基准函数，按包串行执行，每项三次取中位数。使用临时 SQLite 和模拟渠道，无需真实账号。
+
+| 测试场景 | 基线 | 本轮 | 单次分配量变化 |
+| --- | ---: | ---: | ---: |
+| 8 个渠道各 4 个账号，每次目录请求模拟等待 2 ms | 76.02 ms | 19.41 ms | 13,766 → 21,544 B |
+| 单账号命中额度缓存，含凭证复核 | 90.02 µs | 34.95 µs | 6,052 → 2,083 B |
+| 已验证模型重复成功，目录含 1,024 个模型 | 5.314 µs | 0.329 µs | 18,783 → 0 B |
+| 64 个账号各有一次健康变化，合并写入 | 0.722 ms | 0.699 ms | 150,119 → 118,249 B |
+
+目录队列增加了少量内存分配，耗时收益来自跨渠道重叠等待。单渠道仍按顺序执行。64 条写入的耗时差异落在本机运行波动范围内。额度基准从已有账号快照开始，重复成功基准仅测 `MarkOK`，均不含 HTTP、上游生成和页面渲染。
+
+- 目录刷新、短令牌续期、定时保活共用 4 个名额，同一渠道同时只执行 1 项。排队后复核账号、地区、授权版本和启用状态。定时签到及手动操作不占用这 4 个名额，原有任务周期和自动续期条件不变。
+- 同一账号先合并查询，再读取和解析凭证。缓存命中时仍校验当前凭证摘要、授权版本和撤销状态。成功缓存 60 秒，上游错误缓存 15 秒，手动刷新保留 5 秒最短间隔。取消请求和身份变化不写入错误缓存。
+- 只有健康字段变化、恢复可用或首次证明型号时才生成成功快照。重复成功仍推进状态版本，迟到请求无法清除后续故障。写入队列只保存需要落库的字段。
+- 每批仍以 64 条为上限。遇到可定位到单行的编码或 SQLite 约束错误，先回滚该事务，单独保留问题行重试，再提交剩余行。数据库忙、取消和其他事务错误仍整批重排，保留更新的状态。无需迁移数据库或调整配置。
+
+### 第二轮复测
+
+```powershell
+go test -p=1 -mod=readonly -count=3 -run '^$' -bench 'Benchmark(QuotaCacheHit|CatalogSweepEightProviders|HealthRepeatedOK|RuntimeBurst)$' -benchtime=400ms -benchmem ./internal/scheduler ./internal/api ./internal/pool
+go test -mod=readonly -count=1 ./...
+go vet -mod=readonly ./...
+```
+
+在 Linux 测试镜像中运行时，需将仓库的 `prompts/` 目录放到源码根目录下，供接口层加载预设。Linux 并发检查使用 `CGO_ENABLED=1 go test -race -mod=readonly -count=1 ./internal/pool ./internal/store ./internal/api ./internal/scheduler`。

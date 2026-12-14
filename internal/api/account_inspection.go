@@ -3,8 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"time"
@@ -12,13 +10,6 @@ import (
 	"github.com/relaypool/relaypool/internal/provider"
 	"github.com/relaypool/relaypool/internal/store"
 )
-
-type quotaCacheEntry struct {
-	key     string
-	value   provider.QuotaSnapshot
-	expires time.Time
-	done    chan struct{}
-}
 
 func (s *Server) quotaSupported(family string) bool {
 	adapter, err := s.registry.Lookup(family)
@@ -39,98 +30,6 @@ func (s *Server) invalidateQuotaCache(accountID string) {
 		delete(s.quotaCache, accountID)
 	}
 	s.inspectionMu.Unlock()
-}
-
-func (s *Server) cachedAccountQuota(accountID string) *provider.QuotaSnapshot {
-	if accountID == "" {
-		return nil
-	}
-	now := time.Now()
-	s.inspectionMu.Lock()
-	defer s.inspectionMu.Unlock()
-	if s.quotaCache == nil {
-		return nil
-	}
-	entry := s.quotaCache[accountID]
-	if entry == nil || entry.done != nil || !entry.expires.After(now) {
-		return nil
-	}
-	val := entry.value
-	return &val
-}
-
-func (s *Server) cachedQuotaSnapshots() map[string]provider.QuotaSnapshot {
-	now := time.Now()
-	s.inspectionMu.Lock()
-	defer s.inspectionMu.Unlock()
-	out := map[string]provider.QuotaSnapshot{}
-	for id, entry := range s.quotaCache {
-		if entry != nil && entry.done == nil && entry.expires.After(now) {
-			out[id] = entry.value
-		}
-	}
-	return out
-}
-
-// 只缓存非敏感显示数据，凭证指纹参与校验；余额查询不调用健康报告或启停接口。
-func (s *Server) queryQuota(ctx context.Context, id string, cred provider.Credential, adapter provider.QuotaProvider, force bool) provider.QuotaSnapshot {
-	sum := sha256.Sum256(cred.Raw)
-	key := cred.Provider + ":" + hex.EncodeToString(sum[:])
-	for {
-		s.inspectionMu.Lock()
-		if s.quotaCache == nil {
-			s.quotaCache = map[string]*quotaCacheEntry{}
-		}
-		entry := s.quotaCache[id]
-		if entry != nil && entry.done != nil {
-			done := entry.done
-			s.inspectionMu.Unlock()
-			select {
-			case <-done:
-				continue
-			case <-ctx.Done():
-				return provider.QuotaSnapshot{State: "error", Message: "额度查询已取消"}
-			}
-		}
-		now := time.Now()
-		if entry != nil && entry.key == key && entry.expires.After(now) && (!force || now.Sub(entry.value.CheckedAt) < 5*time.Second) {
-			value := entry.value
-			s.inspectionMu.Unlock()
-			return value
-		}
-		// 有上限的缓存，已失效且没有在途查询的条目可安全移除。
-		if len(s.quotaCache) >= 2048 && entry == nil {
-			for other, cached := range s.quotaCache {
-				if cached.done == nil {
-					delete(s.quotaCache, other)
-					break
-				}
-			}
-			if len(s.quotaCache) >= 2048 {
-				s.inspectionMu.Unlock()
-				return provider.QuotaSnapshot{State: "error", Message: "额度查询较多，请稍后刷新"}
-			}
-		}
-		entry = &quotaCacheEntry{key: key, done: make(chan struct{})}
-		s.quotaCache[id] = entry
-		s.inspectionMu.Unlock()
-		value, err := adapter.FetchQuota(ctx, cred)
-		value.CheckedAt = time.Now().UTC()
-		if err != nil {
-			value = provider.QuotaSnapshot{State: "error", CheckedAt: time.Now().UTC(), Message: inspectionProblem(err, "额度")}
-		}
-		ttl := time.Minute
-		if value.State != "ok" {
-			ttl = 15 * time.Second
-		}
-		s.inspectionMu.Lock()
-		entry.value = value
-		entry.expires = time.Now().Add(ttl)
-		close(entry.done)
-		entry.done = nil
-		s.inspectionMu.Unlock()
-		return value
-	}
 }
 
 func (s *Server) handleAccountQuota(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +60,7 @@ func (s *Server) handleAccountQuota(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) inspectAccountQuota(parent context.Context, account store.Account, force bool) provider.QuotaSnapshot {
-	it, ok := s.pool.ByID(account.ID)
+	it, ok := s.pool.RuntimeRef(account.ID)
 	result := s.fetchAccountQuota(parent, account, force)
 	if ok && it.Binding == account.Runtime.Binding && result.State == "ok" {
 		switch account.Provider {
@@ -185,26 +84,7 @@ func (s *Server) fetchAccountQuota(parent context.Context, account store.Account
 	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	// Only providers with a quota-specific policy renew expiring credentials.
-	// No health reset, account enablement, or reward claim is performed here.
-	cred, err := (credentialSource{store: s.store, registry: s.registry, OnRevoked: s.recordCredentialRevocation}).loadCredentialWithPolicy(ctx, account.ID, true, true)
-	if err != nil {
-		if account.AuthType == "api_key" {
-			return provider.QuotaSnapshot{State: "error", Message: "无法读取 API 凭证，请核对密钥和地区后重新导入"}
-		}
-		return provider.QuotaSnapshot{State: "error", Message: "无法读取或续期积分登录态，请检查网络；持续失败时请重新进行浏览器授权"}
-	}
-	adapter, _ := s.registry.LookupForAccount(account.Provider, account.ID)
-	quota, ok := adapter.(provider.QuotaProvider)
-	if !ok {
-		return provider.QuotaSnapshot{State: "error", Message: "账号出口不可用"}
-	}
-	value := s.queryQuota(ctx, account.ID, cred, quota, force)
-	current, currentErr := s.store.GetCredential(ctx, account.ID)
-	if currentErr != nil || current.Revoked || !bytes.Equal(current.Payload, cred.Raw) {
-		value = provider.QuotaSnapshot{State: "unknown", Message: "账号凭证已变化，请重新查询额度"}
-	}
-	return value
+	return s.queryQuota(ctx, account, force)
 }
 
 // 直接查询上游目录，不把手填型号伪装成上游返回；失败保留原目录与调度状态。

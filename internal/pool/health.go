@@ -44,10 +44,15 @@ func (p *Pool) markOK(id, model string, version uint64, guardVersion bool, epoch
 		return
 	}
 	clearHealth := !guardVersion || item.StateVersion == version
+	changed := false
 	if clearHealth {
 		// 成功请求才标记已验证；迟到结果不能覆盖后续故障或新凭证的状态。
-		ready := true
-		item.Ready = &ready
+		changed = item.LastError != "" || item.LastKind != "" || item.BackoffLevel != 0 || !item.DownUntil.IsZero()
+		if item.Ready == nil || !*item.Ready {
+			ready := true
+			item.Ready = &ready
+			changed = true
+		}
 		item.LastError = ""
 		item.LastKind = ""
 		item.BackoffLevel = 0
@@ -56,35 +61,28 @@ func (p *Pool) markOK(id, model string, version uint64, guardVersion bool, epoch
 	item.StateVersion++
 
 	if want := routeModel(model); want != "" {
-		if clearHealth && item.ModelDownUntil != nil {
+		if clearHealth {
+			before := len(item.ModelDownUntil) + len(item.ModelBackoff) + len(item.ModelLastKind)
 			delete(item.ModelDownUntil, want)
-		}
-		if clearHealth && item.ModelBackoff != nil {
 			delete(item.ModelBackoff, want)
-		}
-		if clearHealth && item.ModelLastKind != nil {
 			delete(item.ModelLastKind, want)
+			changed = changed || before != len(item.ModelDownUntil)+len(item.ModelBackoff)+len(item.ModelLastKind)
 		}
-		// Record the model as proven so a later catalog refresh cannot drop
-		// an ID this account demonstrably serves.
-		p.rememberProvenModel(item, want)
+		if !itemHasProvenModel(*item, want) {
+			item.ProvenModels = append(item.ProvenModels, want)
+			changed = true
+		}
 	}
 
+	// Keep StateVersion advancing for late-result guards even when the
+	// persisted fields did not change. Avoid cloning the catalog on each hit.
+	if !changed || p.observer == nil {
+		p.mu.Unlock()
+		return
+	}
 	snapshot := item.Clone()
 	p.mu.Unlock()
 	p.notify(snapshot)
-}
-
-// rememberProvenModel adds a canonical model ID to the proven list. Callers
-// must hold the lock.
-func (p *Pool) rememberProvenModel(item *Item, canonical string) {
-	if item == nil || canonical == "" {
-		return
-	}
-	if itemHasProvenModel(*item, canonical) {
-		return
-	}
-	item.ProvenModels = append(item.ProvenModels, canonical)
 }
 
 // MarkClassified applies a classified failure to an account.

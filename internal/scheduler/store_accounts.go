@@ -39,7 +39,11 @@ type StoreAccounts struct {
 
 // SchedulableAccounts merges the durable account rows with the volatile state.
 func (a StoreAccounts) SchedulableAccounts() []AccountRef {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return a.SchedulableAccountsContext(context.Background())
+}
+
+func (a StoreAccounts) SchedulableAccountsContext(parent context.Context) []AccountRef {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	accounts, err := a.Store.ListJobAccounts(ctx)
 	if err != nil {

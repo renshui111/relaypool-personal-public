@@ -343,6 +343,10 @@ func (s *Server) wireScheduler() {
 	}
 
 	opts := scheduler.FromConfig(s.cfg)
+	opts.Current = func(a scheduler.AccountRef) bool {
+		it, ok := s.pool.RuntimeRef(a.ID)
+		return ok && it.Enabled && !it.CredentialRevoked && it.Binding == a.Binding && it.Provider == a.Provider && it.Region == a.Region
+	}
 	if s.store != nil {
 		opts.VerifyDue = s.verifyDue
 		opts.OnRevoked = s.recordCredentialRevocation

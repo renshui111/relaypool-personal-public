@@ -34,7 +34,11 @@ func (s *Server) requestCredentials() credentialSource {
 // CredentialFor loads and decodes an account's credential.
 func (c credentialSource) CredentialFor(accountID string) (provider.Credential, error) {
 	// 定时保活自行刷新，读取时不再刷新一次，避免同一令牌连续轮换。
-	return c.loadCredential(context.Background(), accountID, false)
+	return c.ReadCredential(context.Background(), accountID)
+}
+
+func (c credentialSource) ReadCredential(ctx context.Context, accountID string) (provider.Credential, error) {
+	return c.loadCredential(ctx, accountID, false)
 }
 
 // 请求中的刷新继承客户端取消信号，不让断开的请求继续等待上游。

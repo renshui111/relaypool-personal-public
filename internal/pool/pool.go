@@ -322,6 +322,19 @@ func (p *Pool) ByID(id string) (Item, bool) {
 	return p.items[idx].Clone(), true
 }
 
+// RuntimeRef returns only identity and scheduling flags. No model slices,
+// windows or cooldown maps are copied for background checks.
+func (p *Pool) RuntimeRef(id string) (Item, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	idx, ok := p.indexed[id]
+	if !ok {
+		return Item{}, false
+	}
+	it := &p.items[idx]
+	return Item{ID: id, Provider: it.Provider, Region: it.Region, Binding: it.Binding, RuntimeEpoch: it.RuntimeEpoch, Enabled: it.Enabled, CredentialRevoked: it.CredentialRevoked, AutoCheckin: it.AutoCheckin}, true
+}
+
 // SchedulingFlags omits model lists, cooldown maps and other routing data
 // which background timers do not need.
 type SchedulingFlags struct {

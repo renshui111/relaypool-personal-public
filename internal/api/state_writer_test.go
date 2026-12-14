@@ -171,3 +171,26 @@ func TestStateWriterConcurrentObserves(t *testing.T) {
 			account.LastErrorKind)
 	}
 }
+
+func TestStateWriterIsolatesInvalidSnapshot(t *testing.T) {
+	st := openTestStore(t)
+	w := newStateWriter(st)
+	for _, id := range []string{"bad", "good"} {
+		if _, err := st.CreateAccount(t.Context(), accountFixture(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.observe(pool.Item{ID: "bad", StateVersion: 1, GroupDownUntil: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)})
+	w.observe(pool.Item{ID: "good", StateVersion: 1, LastError: "kept"})
+	w.flush(t.Context())
+	a, err := st.GetAccount(t.Context(), "good")
+	if err != nil || a.LastError != "kept" || len(w.pending) != 1 {
+		t.Fatalf("good row lost, pending=%d error=%v", len(w.pending), err)
+	}
+	w.observe(pool.Item{ID: "bad", StateVersion: 2, LastError: "recovered"})
+	w.flush(t.Context())
+	a, err = st.GetAccount(t.Context(), "bad")
+	if err != nil || a.LastError != "recovered" || len(w.pending) != 0 {
+		t.Fatal("repaired state did not replace pending snapshot")
+	}
+}
