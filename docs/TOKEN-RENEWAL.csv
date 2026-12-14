@@ -36,7 +36,7 @@
 "mistral","global","api_key","无自动换发","通过","","未执行"
 "modelscope","cn","api_key","无自动换发","通过","","未执行"
 "muse","global","api_key","无自动换发","通过","","未执行"
-"muse-app","global","api_key","无自动换发","通过","内置浏览器会话失效时重新登录","未执行"
+"muse-app","global","api_key","无自动换发","通过","内置浏览器定时检查空闲会话，失效时重新登录","未执行"
 "muse-code","global","api_key","无自动换发","通过","内置登录密钥失效时重新登录","未执行"
 "nebius","global","api_key","无自动换发","通过","","未执行"
 "novita","global","api_key","无自动换发","通过","","未执行"

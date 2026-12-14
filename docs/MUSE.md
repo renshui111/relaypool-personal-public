@@ -153,17 +153,17 @@ Muse App 的可选字段 `bridge_account_id` 是桥接服务内的账号 ID。�
 
 ## 联调范围
 
-### 2026.12.14.3 发布前核验
+### 2026.12.14.4 发布前核验
 
-2026-12-14 在 Windows x64 上用 Go 1.26.9 在全量回归中开启以下 5 项测试，全部通过。测试使用临时数据目录，未提交个人账号凭证，也未调用付费模型。
+2026-12-14 使用 Windows x64 和 Go 1.26.9 运行全量回归，754 项全部通过，包含下表的 5 项可选测试。测试使用临时数据目录，未提交个人账号凭证，也未调用付费模型。
 
 | 测试 | 实测范围 | 用时 |
 | --- | --- | ---: |
-| `TestOfficialCodeInstaller` | 下载 Muse Code，核对文件大小和 SHA-256，检查缓存复用并执行 `login --help` | 46.82 秒 |
-| `TestAppBrowserLoginAndRestore` | 真实浏览器访问本机模拟站点，验证登录及重启恢复 | 12.54 秒 |
-| `TestAppBrowserFixedProxy` | 本机模拟站点验证固定代理认证、会话恢复和断线处理 | 12.02 秒 |
-| `TestAppPublicLoginWindow` | 打开 Muse 官网，确认登录入口可见 | 7.63 秒 |
-| `TestMusePublicEgress` | Go 与 Chromium 都通过指定代理访问 ipify，本次出口 IP 一致 | 2.18 秒 |
+| `TestOfficialCodeInstaller` | 下载 Muse Code，核对文件大小和 SHA-256，检查缓存复用并执行 `login --help` | 45.08 秒 |
+| `TestAppBrowserLoginAndRestore` | 真实浏览器访问本机模拟站点，验证登录、重启恢复、空闲保活和登录失效识别 | 13.67 秒 |
+| `TestAppBrowserFixedProxy` | 本机模拟站点验证固定代理认证、保活出口、会话恢复和断线处理 | 13.08 秒 |
+| `TestAppPublicLoginWindow` | 打开 Muse 官网，确认登录入口可见 | 7.55 秒 |
+| `TestMusePublicEgress` | Go 与 Chromium 都通过指定代理访问 ipify，本次出口 IP 一致 | 1.92 秒 |
 
 在单独的 PowerShell 会话中运行下列命令。需要可见桌面、浏览器、网络和约 400 MiB 的安装包下载流量。核对每个测试的 `PASS`，跳过的项目不能计为通过。
 
