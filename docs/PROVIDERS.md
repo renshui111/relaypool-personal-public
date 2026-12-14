@@ -1,6 +1,8 @@
 # 账号池渠道核验表
 
-2026-12-13 核验。个人版共 54 个渠道，包含国内和国际渠道、两个本地服务以及一个自定义入口。47 个渠道支持 API 密钥类凭证，13 个支持浏览器授权，其中 Claude、Gemini、Grok、Antigravity、Muse Code 和 Muse App 同时支持两种方式。
+[逐渠道十项核验与实测](CHANNEL-COVERAGE.md) · [下载 CSV](CHANNEL-COVERAGE.csv)
+
+2026-12-13 核验。个人版共 54 个渠道，包含国内和国际渠道、两个本地服务以及一个自定义入口。47 个渠道支持 API 密钥类凭证，14 个支持浏览器授权，其中 Claude、Gemini、Grok、Antigravity、OpenRouter、Muse Code 和 Muse App 同时支持两种方式。
 
 ## 添加账号
 
@@ -44,10 +46,10 @@
 | [硅基流动 SiliconFlow](https://docs.siliconflow.com/cn/api-reference/userinfo/get-user-info) `siliconflow` | `https://api.siliconflow.cn/v1`<br>`https://api.siliconflow.com/v1` | 国内与国际密钥分开，查询文本聊天模型和账户总余额。 | 401，账户余额 |
 | [MiniMax 海螺开放平台](https://platform.minimax.cn/docs/api-reference/text-openai-api) `minimax` | `https://api.minimax.cn/v1`<br>`https://api.minimax.io/v1` | 使用开放平台 API Key 和文本模型 ID，选择与密钥一致的站点。 | 手填 |
 | [阶跃星辰 StepFun](https://platform.stepfun.com/docs/zh/overview/concept) `stepfun` | `https://api.stepfun.com/v1`<br>`https://api.stepfun.ai/v1` | 使用开放平台 API Key。Step Plan 套餐另有专用地址。 | 401 |
-| [魔搭 ModelScope](https://modelscope.cn/docs/model-service/API-Inference/intro) `modelscope` | `https://api-inference.modelscope.cn/v1` | 使用有推理权限的访问令牌，模型 ID 保留组织名前缀。 | 手填 |
+| [魔搭 ModelScope](https://modelscope.cn/docs/model-service/API-Inference/intro) `modelscope` | `https://api-inference.modelscope.cn/v1` | 使用有推理权限的访问令牌，模型 ID 保留组织名前缀。 | 公开 42 |
 | [美团 LongCat](https://longcat.chat/platform/docs/) `longcat` | `https://api.longcat.chat/openai` | 使用 LongCat 开放平台密钥，保留 /openai 地址前缀。 | 手填 |
 | [蚂蚁百灵 Ling](https://developer.ant-ling.com/zh-CN/docs) `bailing` | `https://api.ant-ling.com/v1` | 控制台 API Key | 手填 |
-| [OpenRouter](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) `openrouter` | `https://openrouter.ai/api/v1` | 保留组织名/模型名。可查询当前密钥的限额和用量，无需管理密钥。 | 公开 466，Key 限额 |
+| [OpenRouter](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) `openrouter` | `https://openrouter.ai/api/v1` | 保留组织名/模型名。可查询当前密钥的限额和用量，无需管理密钥。 | 公开 466，Key 限额和可取得的账户余额 |
 | [GroqCloud](https://console.groq.com/docs/openai) `groq` | `https://api.groq.com/openai/v1` | 控制台 API Key | 401 |
 | [Mistral AI](https://docs.mistral.ai/getting-started/models/) `mistral` | `https://api.mistral.ai/v1` | 控制台 API Key | 401 |
 | [Cerebras Inference](https://inference-docs.cerebras.ai/resources/openai) `cerebras` | `https://api.cerebras.ai/v1` | 控制台 API Key | 403 |
@@ -61,7 +63,7 @@
 | [Nebius Token Factory](https://docs.tokenfactory.nebius.com/) `nebius` | `https://api.tokenfactory.nebius.com/v1` | 控制台 API Key | 401 |
 | [Novita AI](https://novita.ai/docs/guides/introduction) `novita` | `https://api.novita.ai/openai` | 控制台 API Key | 公开 45 |
 | [Scaleway](https://www.scaleway.com/en/docs/generative-apis/) `scaleway` | `https://api.scaleway.ai/v1` | 控制台 API Key | 手填 |
-| [FriendliAI Serverless](https://friendli.ai/docs/guides/serverless_endpoints/introduction) `friendli` | `https://api.friendli.ai/serverless/v1` | 控制台 API Key | 手填 |
+| [FriendliAI Serverless](https://friendli.ai/docs/guides/serverless_endpoints/introduction) `friendli` | `https://api.friendli.ai/serverless/v1` | 控制台 API Key | 公开 5 |
 | [Upstage Solar](https://developers.upstage.ai/docs/apis/chat) `upstage` | `https://api.upstage.ai/v1/solar` | 控制台 API Key | 手填 |
 | [Chutes](https://chutes.ai/) `chutes` | `https://llm.chutes.ai/v1` | 控制台 API Key | 公开 23 |
 | [Ollama Cloud](https://docs.ollama.com/cloud) `ollama-cloud` | `https://ollama.com/v1` | 使用 Ollama 云端密钥和已开放的云端模型名。 | 公开 27 |
@@ -105,7 +107,7 @@ TypeSafe 接收的用户消息文本示例为 `{"state":"OK","questions":{"check
 
 [本次改动与分项核验](POOL-UPGRADE.md)说明了云服务导入、额度预留和媒体任务的边界。详见[逐渠道测试表](POOL-TESTS.csv)。
 
-54 个渠道统一返回本地已知模型、查询状态及最近的上游限额信息。主动查询余额、积分或套餐窗口的 18 个渠道为 Codex、Claude、Antigravity、Grok、Ollama Cloud、 WorkBuddy、CodeArts、OfficeAce、DeepSeek、Kimi、硅基流动、OpenRouter、智谱、MiniMax、OpenCode Go、Cline、Command Code 和 Muse App，需满足对应凭证及站点条件。其他渠道目前只解析上游实际提供的限额响应头，并展示网关本地用量。限额缺失时保留未知，模型目录缺失时保留已知型号。
+54 个渠道统一返回本地已知模型、查询状态及最近的上游限额信息。主动查询余额、积分或套餐窗口的 20 个渠道为 Novita、已显式配置的兼容网关、 Codex、Claude、Antigravity、Grok、Ollama Cloud、 WorkBuddy、CodeArts、OfficeAce、DeepSeek、Kimi、硅基流动、OpenRouter、智谱、MiniMax、OpenCode Go、Cline、Command Code 和 Muse App，需满足对应凭证及站点条件。其他渠道目前只解析上游实际提供的限额响应头，并展示网关本地用量。限额缺失时保留未知，模型目录缺失时保留已知型号。
 
 [Meta](https://dev.meta.ai/docs/pricing-rate-limits)、[Groq](https://console.groq.com/docs/rate-limits) 和 [Anthropic](https://platform.claude.com/docs/en/api/rate-limits) 等接口会按请求和套餐返回不同窗口。本项目按账号及型号保留最近 8 组响应头快照，不持久化。未给出重置时间的窗口在 5 分钟后失效，重启和更换凭证都会清除。
 

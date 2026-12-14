@@ -91,7 +91,27 @@ func (s *Server) handleVerification(w http.ResponseWriter, r *http.Request) {
 			seen[k] = true
 		}
 	}
-	writeJSON(w, 200, map[string]any{"plan": plan, "history": history, "capabilities": latest})
+	// A read-only snapshot never initiates a billable probe or reveals hidden models.
+	state := "unverified"
+	for _, v := range latest {
+		if v.Capability == "chat" || v.Capability == "stream" {
+			if v.Status == "success" {
+				state = "recent_success"
+				break
+			}
+			state = "recent_failure"
+		}
+	}
+	if item.AccountDownUntil().After(time.Now()) {
+		state = "cooldown"
+	}
+	if item.Ready != nil && !*item.Ready {
+		state = "not_ready"
+	}
+	if !item.Enabled {
+		state = "disabled"
+	}
+	writeJSON(w, 200, map[string]any{"plan": plan, "history": history, "capabilities": latest, "availability": state})
 }
 
 type verificationBindingKey struct{}

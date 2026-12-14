@@ -35,7 +35,7 @@ func (c *Client) quotaPath() string {
 }
 
 func (c *Client) SupportsQuota() bool {
-	return c.oauth != nil || c.family == "ollama-cloud" || c.family == "muse-app" || c.family == "cline" || c.family == "command-code" || c.quotaPath() != ""
+	return c.family == "novita" || c.family == "openai-compatible" || c.oauth != nil || c.family == "ollama-cloud" || c.family == "muse-app" || c.family == "cline" || c.family == "command-code" || c.quotaPath() != ""
 }
 
 func quotaValue(n json.Number) *float64 {
@@ -48,6 +48,9 @@ func quotaValue(n json.Number) *float64 {
 
 func (c *Client) FetchQuota(ctx context.Context, cred provider.Credential) (provider.QuotaSnapshot, error) {
 	var out provider.QuotaSnapshot
+	if c.family == "openai-compatible" || c.family == "novita" {
+		return c.gatewayQuota(ctx, cred)
+	}
 	if c.oauth != nil || c.family == "ollama-cloud" {
 		return c.extraQuota(ctx, cred)
 	}
@@ -159,6 +162,18 @@ func (c *Client) FetchQuota(ctx context.Context, cred provider.Credential) (prov
 		out.Message = "仅表示当前 Key 的限额与用量。未设置限额时，剩余金额未知。"
 		if day, month := quotaValue(r.Data.Daily), quotaValue(r.Data.Monthly); day != nil && month != nil {
 			out.Message += fmt.Sprintf("今日已用 %g USD，本月已用 %g USD。", *day, *month)
+		}
+	}
+	if c.family == "openrouter" && cred.Field("base_url") == "https://openrouter.ai/api/v1" {
+		var credits struct {
+			Credits *float64 `json:"total_credits"`
+			Usage   *float64 `json:"total_usage"`
+		}
+		var result struct{ Data *json.RawMessage }
+		if c.walletGet(ctx, cred, "/credits", &result) == nil && result.Data != nil && json.Unmarshal(*result.Data, &credits) == nil && credits.Credits != nil && credits.Usage != nil {
+			left := *credits.Credits - *credits.Usage
+			out.Amounts = append(out.Amounts, provider.QuotaAmount{Label: "账户余额", Unit: "USD", Total: credits.Credits, Used: credits.Usage, Remaining: &left})
+			out.Message = "账户余额和当前密钥限额分别计算。"
 		}
 	}
 	if len(out.Amounts) == 0 {

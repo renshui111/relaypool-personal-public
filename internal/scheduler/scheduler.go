@@ -36,6 +36,7 @@ type AccountRef struct {
 	// AutoCheckin opts an account into the daily check-in job.
 	AutoCheckin         bool
 	CredentialExpiresAt time.Time
+	CredentialFormat    string
 }
 
 // AccountSource lists the accounts to schedule.
@@ -417,7 +418,7 @@ func (s *Scheduler) checkinOne(ctx context.Context, account AccountRef) {
 
 // Checkin 供定时任务和手动领取共用；同一账号只允许一个领取请求。
 func (s *Scheduler) Checkin(ctx context.Context, account AccountRef, manual bool) (provider.CheckinResult, error) {
-	capability := provider.CheckinFor(account.Provider, account.Region)
+	capability := provider.CheckinForCredential(account.Provider, account.Region, account.CredentialFormat)
 	if !capability.Supported {
 		return provider.CheckinResult{}, provider.ErrUnsupported
 	}

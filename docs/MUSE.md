@@ -80,8 +80,8 @@ Muse App 的可选字段 `bridge_account_id` 是桥接服务内的账号 ID。�
 | Muse App | Base64 或 URL | 提交、查询、链接和同站 MP4 |
 | Meta Model API | [Muse Image](https://dev.meta.ai/docs/image-generation) | 未接入 |
 | OpenAI | [Images API](https://developers.openai.com/api/docs/guides/image-generation) | 未接入 |
-| Gemini | 原生 generateContent 的图片数据 | 未接入 |
-| OpenRouter | Chat Completions 的图片输出 | 未接入 |
+| Gemini | 原生 generateContent 的图片数据 | Veo 任务与下载，限 API Key |
+| OpenRouter | Chat Completions 的图片输出 | 提交、查询和成品链接 |
 | Grok | 生成、编辑 | 生成、编辑、续写、任务查询和链接 |
 | Codex | Responses 图片工具生成与编辑 | 未接入 |
 | 火山方舟 | 图片生成 | 生成、查询、取消 |
@@ -89,7 +89,7 @@ Muse App 的可选字段 `bridge_account_id` 是桥接服务内的账号 ID。�
 | 硅基流动 | [图片](https://docs.siliconflow.com/en/api-reference/images/images-generations) | [提交](https://docs.siliconflow.com/en/api-reference/videos/videos_submit)和[查询](https://docs.siliconflow.com/en/api-reference/videos/get_videos_status) |
 | 自定义 OpenAI 兼容服务 | 需支持 /images/generations | 需支持 /videos/generations 和 /videos/{id} |
 
-Gemini 和 OpenRouter 的图片入口只接收 model 和 prompt。媒体型号不一定出现在聊天目录，必要时先在详情页手动配置。OpenAI 使用 API Key，Gemini 支持 API Key 或 Vertex 服务账号。各项参数与限制见[账号池升级说明](POOL-UPGRADE.md)。
+更多已接入的渠道详见[最新媒体和授权对照](CHANNEL-COVERAGE.md)。Gemini 和 OpenRouter 的图片入口只接收 model 和 prompt。媒体型号不一定出现在聊天目录，必要时先在详情页手动配置。OpenAI 使用 API Key，Gemini 支持 API Key 或 Vertex 服务账号。各项参数与限制见[账号池升级说明](POOL-UPGRADE.md)。
 
 ## 联调范围
 

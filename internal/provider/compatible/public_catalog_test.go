@@ -3,7 +3,9 @@
 package compatible
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,4 +57,29 @@ func (p publicCatalogTransport) RoundTrip(req *http.Request) (*http.Response, er
 	r := req.Clone(req.Context())
 	r.Header = make(http.Header)
 	return p.RoundTripper.RoundTrip(r)
+}
+
+// Public endpoint diagnostics are informational: a 401 is evidence of an
+// authentication requirement, not evidence that any stored account works.
+func TestCatalogInventory(t *testing.T) {
+	for _, p := range Profiles() {
+		if !strings.HasPrefix(p.DefaultBaseURL, "https://") || strings.Contains(p.DefaultBaseURL, "{") {
+			continue
+		}
+		t.Run(p.ID, func(t *testing.T) {
+			t.Parallel()
+			client := NewFor(p.ID, p.DefaultBaseURL, Config{Timeout: 10 * time.Second})
+			client.http.Transport = publicCatalogTransport{client.http.Transport}
+			cred := provider.Credential{Provider: p.ID, Fields: map[string]string{"base_url": p.DefaultBaseURL}}
+			m, e := client.FetchCatalog(t.Context(), cred)
+			status := "public"
+			if e != nil || len(m) == 0 {
+				status = "unconfirmed"
+				if f, ok := provider.AsFailure(e); ok {
+					status = fmt.Sprintf("HTTP-%d", f.Status)
+				}
+			}
+			t.Logf("catalog-result %s %s %d", p.ID, status, len(m))
+		})
+	}
 }

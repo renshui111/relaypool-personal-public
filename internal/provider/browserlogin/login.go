@@ -186,6 +186,13 @@ func Begin(ctx context.Context, client *http.Client, family string, opts provide
 			host = "https://qoder.com"
 		}
 		s.AuthURL = host + "/device/selectAccounts?" + q.Encode()
+	case "openrouter":
+		s.Region = "global"
+		q.Set("callback_url", opts.RedirectURI)
+		q.Set("state", state)
+		q.Set("code_challenge", challenge(verifier))
+		q.Set("code_challenge_method", "S256")
+		s.AuthURL = "https://openrouter.ai/auth?" + q.Encode()
 	case "grok":
 		if strings.TrimSpace(opts.ClientID) == "" {
 			return nil, fmt.Errorf("请填写获准使用 xAI API 的 OAuth 客户端 ID")
@@ -392,7 +399,17 @@ func Complete(ctx context.Context, client *http.Client, s *provider.BrowserLogin
 		return s.Raw, nil
 	}
 	var tokens map[string]any
-	if s.Family == "gemini" || s.Family == "antigravity" || s.Family == "grok" {
+	if s.Family == "openrouter" {
+		if q.Get("code") == "" || q.Get("error") != "" {
+			return nil, fmt.Errorf("OpenRouter 未返回有效授权码")
+		}
+		reply, status, e := call(ctx, client, "POST", "https://openrouter.ai/api/v1/auth/keys", encode(map[string]string{"code": q.Get("code"), "code_verifier": s.Verifier, "code_challenge_method": "S256"}), http.Header{})
+		key := stringField(reply, "key")
+		if e != nil || status/100 != 2 || key == "" || strings.ContainsAny(key, "\r\n") {
+			return nil, fmt.Errorf("OpenRouter 授权换取密钥失败")
+		}
+		tokens = map[string]any{"api_key": key, "base_url": "https://openrouter.ai/api/v1"}
+	} else if s.Family == "gemini" || s.Family == "antigravity" || s.Family == "grok" {
 		if q.Get("code") == "" {
 			return nil, fmt.Errorf("回调缺少授权码，或用户取消了授权")
 		}

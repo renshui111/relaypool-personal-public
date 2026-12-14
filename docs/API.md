@@ -1,6 +1,6 @@
 # API 使用
 
-完整的新增接口和示例见[账号池与媒体接口](POOL-UPGRADE.md)。
+[平台能力、可用性状态与最新媒体协议](CHANNEL-COVERAGE.md)。完整的新增接口和示例见[账号池与媒体接口](POOL-UPGRADE.md)。
 
 ## 地址和鉴权
 

@@ -401,6 +401,7 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid_credential", err.Error())
 			return
 		}
+		account.CredentialFormat = gatewayFormat(account.Provider, credential.Raw, account.CredentialFormat)
 		account.AuthType = credentialAuthType(credential)
 		account.CredentialExpiresAt = credential.ExpiresAt
 	} else if account.AuthType != "" && account.AuthType != "api_key" && account.AuthType != "oauth" {
@@ -459,6 +460,7 @@ func (s *Server) attachCredential(r *http.Request, account store.Account, req cr
 	if format == "" {
 		format = account.Provider + "-" + credentialAuthType(credential) + "-v1"
 	}
+	format = gatewayFormat(account.Provider, credential.Raw, format)
 	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity([]byte(req.Credential), credential)
 	return s.store.UpsertCredential(r.Context(), store.Credential{
 		AccountID:    account.ID,
@@ -608,6 +610,7 @@ func (s *Server) handlePutCredential(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = account.Provider + "-" + credentialAuthType(decoded) + "-v1"
 	}
+	format = gatewayFormat(account.Provider, payload, format)
 	remoteUID, nickname, domain, enterpriseID := extractCredentialIdentity(payload, decoded)
 	cleanup := s.museProfileCleanup(r.Context(), id)
 	if err := s.store.ReplaceCredential(r.Context(), store.Credential{

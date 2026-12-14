@@ -7,6 +7,9 @@ import (
 )
 
 func (c *Client) GenerateMedia(ctx context.Context, cred provider.Credential, in provider.MediaRequest) (*provider.MediaResult, error) {
+	if in.Kind == "video" && c.family == "gemini" && cred.Field("mode") == "vertex" {
+		return nil, provider.MediaInvalid("当前 Veo 任务仅支持 Gemini API Key")
+	}
 	if c.family == "codex" {
 		return c.codexImages(ctx, cred, in)
 	}

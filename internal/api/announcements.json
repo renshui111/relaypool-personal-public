@@ -1,19 +1,39 @@
 {
-  "release": "2026.12.13.1",
+  "release": "2026.12.13.2",
   "published_on": "2026-12-13",
-  "title": "账号令牌自动续期",
-  "summary": "开启保活后每 5 分钟检查临期凭证。刷新授权仍有效时，网关会按渠道规则续期。",
+  "title": "渠道能力与账号核验",
+  "summary": "添加账号时可查看各渠道的文字、图片、视频、保活和授权能力。具体权限取决于使用的模型和凭证。",
   "changes": [
     {
-      "title": "补齐续期检查",
-      "description": "WorkBuddy 在聊天、查额度和签到前检查，Qoder 和国内 Trae 在签到前检查。果办单独续期积分会话。"
+      "title": "查询额度和目录",
+      "description": "新增 Novita 余额、OpenRouter 账户余额、可选 New API 和 Sub2API 额度查询。魔搭和 FriendliAI 可读取公开目录。部分手填渠道支持保存前尝试查询。"
     },
     {
-      "title": "减少重复刷新",
-      "description": "同一份 WorkBuddy 凭证的并发换发请求会合并。上游撤销授权或只导入临时密钥时，仍需重新授权。"
+      "title": "图片和视频",
+      "description": "新增智谱、百炼、MiniMax、魔搭等渠道的媒体操作。Gemini 支持 Veo 视频任务及文件读取。生成可能产生费用。"
+    },
+    {
+      "title": "登录与签到",
+      "description": "OpenRouter 可通过官方授权页换取密钥。New API 签到需另外提供本人用户令牌和用户 ID，授权后可按需启用。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.13.1",
+      "published_on": "2026-12-13",
+      "title": "账号令牌自动续期",
+      "summary": "开启保活后每 5 分钟检查临期凭证。刷新授权仍有效时，网关会按渠道规则续期。",
+      "changes": [
+        {
+          "title": "补齐续期检查",
+          "description": "WorkBuddy 在聊天、查额度和签到前检查，Qoder 和国内 Trae 在签到前检查。果办单独续期积分会话。"
+        },
+        {
+          "title": "减少重复刷新",
+          "description": "同一份 WorkBuddy 凭证的并发换发请求会合并。上游撤销授权或只导入临时密钥时，仍需重新授权。"
+        }
+      ]
+    },
     {
       "release": "2026.12.13",
       "published_on": "2026-12-13",

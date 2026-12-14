@@ -33,11 +33,28 @@ func (s *Server) providerEntries() []map[string]any {
 	out := []map[string]any{}
 	for _, entry := range entries {
 		id := entry["id"].(string)
+		if id == "openrouter" {
+			entry["browser_login_note"] = "通过 OpenRouter 官方授权页生成用户控制的 API Key，授权后可在平台撤销。"
+		}
 		if id == "grok" || id == "antigravity" {
 			entry["auth_types"] = []string{"api_key", "oauth"}
 			entry["browser_login_note"] = "使用自己获准的 OAuth 客户端 ID。Antigravity 另需已开通权限的 Google 项目 ID。"
 		}
 		entry["browser_login"] = provider.BrowserLoginSupported(id)
+		entry["text_generation"] = id != "typesafe"
+		entry["account_probe"] = true
+		entry["structured_evaluation"] = id == "typesafe"
+		entry["renewal_mode"] = "none"
+		switch id {
+		case "workbuddy", "qoder", "trae", "trae-intl", "claude", "codex", "grok", "antigravity", "codearts":
+			entry["renewal_mode"] = "authorization"
+		case "gemini":
+			entry["renewal_mode"] = "authorization_or_service_account"
+		case "officeace":
+			entry["renewal_mode"] = "billing_session"
+		}
+		entry["keepalive_supported"] = entry["renewal_mode"] != "none"
+		entry["keepalive_enabled"] = s.cfg.Schedule.KeepaliveEnabled && entry["keepalive_supported"] == true
 		if id == "muse-app" || id == "muse-code" {
 			entry["browser_login_note"] = "在网关主机使用浏览器授权直接登录。API 密钥入口仅供已有外部桥接服务使用。"
 		}
@@ -51,6 +68,7 @@ func (s *Server) providerEntries() []map[string]any {
 		entry["video_extensions"] = provider.SupportsOperation(id, "video", "extensions")
 		entry["image_generation"] = provider.SupportsMedia(id, "image")
 		entry["video_generation"] = provider.SupportsMedia(id, "video")
+		entry["catalog_probe"] = entry["models_required"] == true && id != "antigravity" && id != "perplexity"
 		entry["catalog_mode"] = "upstream"
 		if entry["models_required"] == true {
 			entry["catalog_mode"] = "manual"
@@ -74,6 +92,9 @@ func (s *Server) providerEntries() []map[string]any {
 		}
 		if id == "openai-compatible" {
 			entry["regions"] = []string{"cn", "global"}
+		}
+		if id == "openai-compatible" {
+			entry["newapi_checkin"] = provider.CheckinFor("newapi", "cn")
 		}
 		entry["checkin"] = provider.CheckinFor(id, "cn")
 		entry["checkin_by_region"] = map[string]any{"cn": provider.CheckinFor(id, "cn"), "global": provider.CheckinFor(id, "global")}

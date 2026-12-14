@@ -97,7 +97,7 @@ try{
   await evaluate("document.querySelector('.acc-preview-models button').click()");
   check(await evaluate("window.RPAPP.accounts.form.api_models===''"),'remove model selection');
   await evaluate("window.RPAPP.accounts.closeOnboard()");
-  check(await evaluate("window.RPAPP.accounts.providers.filter(p=>p.browser_login).length===13&&window.RPAPP.accounts.providers.filter(p=>p.quota_supported).length===18"),'provider capabilities');
+  check(await evaluate("window.RPAPP.accounts.providers.filter(p=>p.browser_login).length===14&&window.RPAPP.accounts.providers.filter(p=>p.quota_supported).length===20"),'provider capabilities');
   for(const family of ['grok','antigravity']){
    await evaluate("window.RPAPP.accounts.openOnboard('login')");
    await sleep(80);

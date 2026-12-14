@@ -145,6 +145,9 @@ func (s *Server) handleAccountPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cred, err := decodeImportedCredential(adapter, []byte(req.Credential))
+	if c, ok := adapter.(*compatible.Client); ok && req.QueryCatalog && entry["catalog_probe"] == true && err != nil {
+		cred, err = c.DecodeCatalogCredential([]byte(req.Credential))
+	}
 	if err != nil {
 		writeError(w, 400, "invalid_credential", credentialProblem(req.Provider, err))
 		return

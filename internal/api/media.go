@@ -75,7 +75,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		in.Download = strings.HasSuffix(r.URL.Path, "/content")
-		if in.Download && item.Provider != "muse-app" {
+		if in.Download && item.Provider != "muse-app" && item.Provider != "gemini" {
 			writeError(w, 400, "invalid_request", "此渠道返回视频链接，请查询任务状态")
 			return
 		}
@@ -251,7 +251,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if media.Video != nil && media.Video.URL == "" && result.Provider == "muse-app" {
+		if media.Video != nil && media.Video.URL == "" && (result.Provider == "muse-app" || result.Provider == "gemini") {
 			media.Video.URL = "/v1/videos/" + id + "/content"
 		}
 		media.RequestID = id

@@ -1268,13 +1268,18 @@
                 <div class="acc-provider-guide">
                   <b>{{ accounts.selectedProvider.name }}</b>
                   <span>{{ accounts.selectedProvider.catalog_mode==='manual' || (accounts.form.provider==='gemini' && !accounts.usesAPIKey) ? '手填型号' : '可查询目录' }}</span>
-                  <span>{{ accounts.selectedProvider.quota_supported ? '支持额度查询' : '按响应头读取限额' }}</span>
+                  <span>{{ accounts.selectedProvider.quota_supported ? '额度查询视凭证而定' : '按响应头读取限额' }}</span>
+                  <span>{{ accounts.selectedProvider.structured_evaluation ? '结构化评估' : '文本' }}</span>
+                  <span v-if="accounts.selectedProvider.image_generation">图片生成</span>
+                  <span v-if="accounts.selectedProvider.video_generation">视频任务</span>
+                  <span v-if="accounts.selectedProvider.browser_login">浏览器授权</span>
+                  <span v-if="accounts.selectedProvider.keepalive_supported">{{ accounts.selectedProvider.keepalive_enabled ? '可续期凭证自动保活' : '保活未启用' }}</span>
                   <a v-if="accounts.selectedProvider.documentation" :href="accounts.selectedProvider.documentation" target="_blank" rel="noopener noreferrer">官方接入说明 ↗</a>
                 </div>
                 <div class="hint">{{ accounts.selectedProvider.note }}</div>
                 <div class="hint">{{ accounts.selectedCheckin.note }}</div>
                 <div class="hint">{{ accounts.selectedProvider.browser_login ? '支持浏览器授权后自动保存登录态' : 'API 密钥直接填写；订阅登录态需手动导入本人凭证，不支持浏览器自动保存' }}</div>
-                <label v-if="accounts.onboardTab==='manual' && ['gemini','claude','ollama-cloud','grok','antigravity'].includes(accounts.form.provider)"><input type="checkbox" v-model="accounts.form.rawJSON" @change="accounts.clearPreview()"> 完整 JSON 导入（Vertex 服务账号需加 location，Bedrock 需 mode、location 与 API Key 或 IAM 密钥对，Ollama 可含 usage_cookie）</label>
+                <label v-if="accounts.onboardTab==='manual' && ['openai-compatible','gemini','claude','ollama-cloud','grok','antigravity'].includes(accounts.form.provider)"><input type="checkbox" v-model="accounts.form.rawJSON" @change="accounts.clearPreview()"> 完整 JSON 导入（Vertex 服务账号需加 location，Bedrock 需 mode、location 与 API Key 或 IAM 密钥对，Ollama 可含 usage_cookie，兼容网关可设 gateway 为 newapi 或 sub2api）</label>
                 <div class="field" v-if="!accounts.form.rawJSON && accounts.onboardTab!=='api' && accounts.selectedProvider.auth_types.length>1"><label for="platform-auth">凭证类型</label><select id="platform-auth" v-model="accounts.form.auth_type"><option value="api_key">官方 API 密钥</option><option value="oauth">本人客户端登录态</option></select></div>
                 <div v-if="accounts.usesAPIKey">
                   <div class="field" v-if="accounts.selectedProvider.endpoints && accounts.selectedProvider.endpoints.length"><label for="platform-endpoint">官方地区 / 套餐地址</label><select id="platform-endpoint" v-model="accounts.form.endpoint_url" @change="accounts.selectEndpoint()"><option v-for="e in accounts.selectedProvider.endpoints" :key="e.url" :value="e.url">{{ e.name }}</option></select></div>
@@ -1305,7 +1310,7 @@
                   </div>
                 </div>
                 <div class="acc-preview" aria-live="polite">
-                  <p class="hint">{{ accounts.usesAPIKey && !accounts.selectedProvider.models_required ? '点击检查会携带密钥读取上方地址的模型目录。请先确认地址，不发聊天请求。' : '仅在网关检查字段和地区，不向厂商发送凭证。' }}</p>
+                  <p class="hint">{{ accounts.usesAPIKey && !accounts.selectedProvider.models_required ? '点击检查会携带密钥读取上方地址的模型目录。请先确认地址，不发聊天请求。' : '检查凭证格式只在网关执行。若另选尝试读取目录，会携带密钥访问所填地址。' }}</p>
                   <p v-if="accounts.preview" :class="{'acc-preview-error': ['error','expired'].includes(accounts.preview.state)}">{{ accounts.preview.message }} <span v-if="accounts.preview.expires_at">到期时间 {{ $fmt.time(accounts.preview.expires_at) }}</span></p>
                   <details v-if="accounts.preview?.details?.length">
                     <summary>选择型号并查看上游能力</summary>
@@ -1316,6 +1321,7 @@
                   </details>
                 </div>
                 <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px">
+                  <button type="button" v-if="accounts.usesAPIKey && accounts.selectedProvider.catalog_probe" class="btn" :disabled="accounts.previewBusy || accounts.creating" @click="accounts.previewAccount(true)">尝试读取目录</button>
                   <button type="button" id="account-preview" class="btn" :disabled="accounts.previewBusy || accounts.creating" @click="accounts.previewAccount()">{{ accounts.previewBusy ? '检查中…' : (accounts.usesAPIKey && !accounts.selectedProvider.models_required ? '检查并读取目录' : '检查凭证格式') }}</button>
                   <button class="btn primary" :disabled="accounts.creating || accounts.previewBusy" @click="accounts.create()">{{ accounts.creating ? '创建中…' : '创建账号' }}</button>
                   <button class="btn" @click="accounts.resetForm()">取消</button>
@@ -1795,7 +1801,7 @@
                     <button class="btn small" v-if="accountDetail.acc.provider==='doubao' && accountDetail.mediaKind==='video' && accountDetail.mediaResult?.status==='pending'" :disabled="accountDetail.mediaBusy" @click="accountDetail.cancelMedia()">取消方舟任务</button>
                     <div class="note error" v-if="accountDetail.mediaError">{{ accountDetail.mediaError }}</div>
                     <p v-if="accountDetail.mediaResult?.request_id" style="overflow-wrap:anywhere">{{ accountDetail.mediaResult.request_id }} · {{ accountDetail.mediaResult.status==='cancelled'?'已取消':accountDetail.mediaResult.status==='failed'?'失败':accountDetail.mediaResult.status==='done'?'已完成':'处理中' }}</p>
-                    <button v-if="accountDetail.mediaResult?.video?.url && accountDetail.acc.provider==='muse-app'" class="btn small" :disabled="accountDetail.mediaBusy" @click="accountDetail.downloadVideo()">下载视频</button>
+                    <button v-if="accountDetail.mediaResult?.video?.url && ['muse-app','gemini'].includes(accountDetail.acc.provider)" class="btn small" :disabled="accountDetail.mediaBusy" @click="accountDetail.downloadVideo()">下载视频</button>
                     <a v-if="accountDetail.mediaResult?.video?.url?.startsWith('https://') || accountDetail.mediaResult?.video?.url?.startsWith('http://')" :href="accountDetail.mediaResult.video.url" target="_blank" rel="noopener noreferrer">打开视频 ↗</a>
                     <div v-for="image in (accountDetail.mediaResult?.data || [])">
                       <a v-if="image.url" :href="image.url" target="_blank" rel="noopener noreferrer">打开图片 ↗</a>

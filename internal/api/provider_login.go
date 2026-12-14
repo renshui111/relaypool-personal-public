@@ -208,7 +208,7 @@ func (s *Server) saveProviderLogin(ctx context.Context, p pendingLogin, adapter 
 		Nickname:     nickname,
 		Domain:       domain,
 		EnterpriseID: enterpriseID,
-		AuthType:     "oauth",
+		AuthType:     credentialAuthType(decoded),
 		ExpiresAt:    decoded.ExpiresAt,
 	}); err != nil {
 		return store.Account{}, fmt.Errorf("授权成功，但保存登录态失败，请重试")

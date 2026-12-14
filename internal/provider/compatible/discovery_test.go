@@ -98,7 +98,12 @@ func TestQuotaByChannel(t *testing.T) {
 			}
 		})
 	}
-	if New(Config{}).SupportsQuota() {
-		t.Fatal("arbitrary gateway should not assume quota API")
+	c := New(Config{})
+	cred, e := c.DecodeCredential([]byte(`{"base_url":"https://example.invalid/v1","api_key":"test"}`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if q, e := c.FetchQuota(t.Context(), cred); e != nil || q.State != "unsupported" {
+		t.Fatal("arbitrary gateway must not assume quota API")
 	}
 }

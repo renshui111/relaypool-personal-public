@@ -1,5 +1,7 @@
 # 账号池、接入和媒体接口升级
 
+后续版本已扩展额度、媒体和授权入口。当前数据见[最新渠道核验](CHANNEL-COVERAGE.md)。
+
 2026-12-13 · personal · 对照 [Sub2API 源码快照](https://github.com/Wei-Shaw/sub2api/tree/b0d97176144fddc6e860a011bb43e10397650165) 和[原始差距清单](SUB2API-REVIEW.md)。本次保留个人版的 SQLite、账号权限、现有路由和两种内置 Muse 登录。厂商条目和站点详见[渠道清单](PROVIDERS.md)。
 
 ## 怎么用

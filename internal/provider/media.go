@@ -42,15 +42,27 @@ type MediaResult struct {
 
 func MediaOnlyModel(family, model string) bool {
 	m := strings.ToLower(model)
+	switch family {
+	case "glm":
+		return strings.HasPrefix(m, "cogview") || strings.HasPrefix(m, "cogvideo") || strings.HasPrefix(m, "vidu") || strings.HasPrefix(m, "glm-image")
+	case "qwen":
+		return strings.HasPrefix(m, "wan2") || strings.HasPrefix(m, "wanx") || strings.HasPrefix(m, "qwen-image")
+	case "minimax":
+		return strings.HasPrefix(m, "image-") || strings.Contains(m, "hailuo") || strings.HasPrefix(m, "t2v-")
+	case "gemini":
+		return strings.HasPrefix(m, "veo-") || strings.HasPrefix(m, "imagen-") || strings.Contains(m, "-image")
+	case "together", "modelscope", "deepinfra", "openrouter", "nebius", "stepfun":
+		return strings.Contains(m, "flux") || strings.Contains(m, "/veo-") || strings.HasPrefix(m, "step-1x") || strings.Contains(m, "stable-diffusion")
+	}
 	return (family == "doubao" && (strings.Contains(m, "seedance") || strings.Contains(m, "seedream"))) || (family == "muse-app" && (strings.HasPrefix(m, "muse-image") || strings.HasPrefix(m, "muse-video"))) || (family == "muse" && strings.HasPrefix(m, "muse-image-")) || (family == "openai" && (strings.HasPrefix(m, "gpt-image-") || strings.HasPrefix(m, "dall-e-"))) || (family == "grok" && strings.HasPrefix(m, "grok-imagine-"))
 }
 func SupportsMedia(family, kind string) bool {
 	switch family {
 	case "muse-app", "grok", "openai-compatible", "siliconflow", "opencode-zen":
 		return kind == "image" || kind == "video"
-	case "doubao":
+	case "glm", "qwen", "minimax", "openrouter", "gemini", "doubao":
 		return kind == "video" || kind == "image"
-	case "codex", "openai", "muse", "gemini", "openrouter":
+	case "codex", "openai", "muse", "deepinfra", "modelscope", "together", "nebius", "stepfun":
 		return kind == "image"
 	}
 	return false
@@ -90,6 +102,9 @@ func RequestMedia(family string, in MediaRequest, send func(method, path string,
 		params = map[string]json.RawMessage{}
 	}
 	params["model"], _ = json.Marshal(in.Model)
+	if family == "minimax" || family == "qwen" || (in.Kind == "video" && (family == "glm" || family == "openrouter" || family == "gemini")) {
+		return vendorMedia(family, in, send)
+	}
 	var body any = params
 	if in.Kind == "video" {
 		if in.JobID != "" && !taskID.MatchString(in.JobID) {

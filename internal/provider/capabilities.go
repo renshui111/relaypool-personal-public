@@ -21,9 +21,19 @@ type CheckinRefreshPolicy interface {
 	NeedsCheckinRefresh(Credential) bool
 }
 
+const NewAPICheckinFormat = "newapi-checkin-v1"
+
+func CheckinForCredential(family, region, format string) CheckinCapability {
+	if family == "openai-compatible" && format == NewAPICheckinFormat {
+		return CheckinFor("newapi", region)
+	}
+	return CheckinFor(family, region)
+}
 func CheckinFor(family, region string) CheckinCapability {
 	c := CheckinCapability{Mode: "none", Label: "无需签到", Note: "此渠道没有已接入的签到接口"}
 	switch family {
+	case "newapi":
+		c = CheckinCapability{Supported: true, Mode: "conditional", Label: "New API 每日签到", Note: "仅限启用签到且允许自动领取的 New API 站点，需单独配置本人用户令牌与用户 ID。遇到人机验证请在站点手动完成。", Timezone: "UTC+8"}
 	case "codearts", "officeace":
 		c = CheckinCapability{Supported: true, Mode: "daily", Label: "领取每日积分", Note: "领取后复核上游奖励；额度与资格以上游为准，需要完整浏览器授权", Timezone: "UTC+8"}
 	case "workbuddy":
@@ -50,7 +60,7 @@ func CheckinPeriod(t time.Time, capability CheckinCapability) string {
 
 func BrowserLoginSupported(family string) bool {
 	switch family {
-	case "grok", "antigravity", "muse-code", "muse-app", "workbuddy", "qoder", "trae", "trae-intl", "codex", "gemini", "claude", "codearts", "officeace":
+	case "openrouter", "grok", "antigravity", "muse-code", "muse-app", "workbuddy", "qoder", "trae", "trae-intl", "codex", "gemini", "claude", "codearts", "officeace":
 		return true
 	}
 	return false

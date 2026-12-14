@@ -58,7 +58,15 @@ func (c *Client) Family() string    { return c.family }
 func (*Client) Kind() provider.Kind { return provider.KindInProcess }
 
 // 地址与模型列表由账号配置提供；密钥仅在发给该地址时使用，不跟随重定向。
+// DecodeCatalogCredential permits a read-only discovery request before any
+// models are selected. The persisted account still needs normal validation.
+func (c *Client) DecodeCatalogCredential(raw []byte) (provider.Credential, error) {
+	return c.decodeCredential(raw, true)
+}
 func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
+	return c.decodeCredential(raw, false)
+}
+func (c *Client) decodeCredential(raw []byte, catalogOnly bool) (provider.Credential, error) {
 	if c.oauth != nil {
 		var v struct {
 			Mode   string
@@ -98,7 +106,7 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 	if len(input.Models) > 2048 {
 		return provider.Credential{}, fmt.Errorf("模型名称数量超出上限")
 	}
-	if c.profile.ModelsRequired && len(input.Models) == 0 {
+	if !catalogOnly && c.profile.ModelsRequired && len(input.Models) == 0 {
 		return provider.Credential{}, fmt.Errorf("该平台需要填写账号实际可用的模型 ID")
 	}
 	for _, model := range input.Models {
@@ -109,6 +117,11 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 	input.BridgeAccount = strings.TrimSpace(input.BridgeAccount)
 	if input.BridgeAccount != "" && (c.family != "muse-app" || !bridgeID.MatchString(input.BridgeAccount)) {
 		return provider.Credential{}, fmt.Errorf("Muse App 桥接账号 ID 仅支持字母、数字、下划线和短横线")
+	}
+	if c.family == "openai-compatible" {
+		if _, err := gatewaySettings(raw, strings.TrimRight(endpoint.String(), "/")); err != nil {
+			return provider.Credential{}, err
+		}
 	}
 	input.APIKey = strings.TrimSpace(input.APIKey)
 	for i := range input.Models {
@@ -142,6 +155,17 @@ func (c *Client) requestWithMime(ctx context.Context, cred provider.Credential, 
 		request.Header.Set("Authorization", "Bearer "+cred.Field("api_key"))
 	}
 	request.Header.Set("Content-Type", mime)
+	if c.family == "modelscope" {
+		if path == "/images/generations" {
+			request.Header.Set("X-ModelScope-Async-Mode", "true")
+		}
+		if strings.HasPrefix(path, "/tasks/") {
+			request.Header.Set("X-ModelScope-Task-Type", "image_generation")
+		}
+	}
+	if c.family == "qwen" && path == "/services/aigc/video-generation/video-synthesis" {
+		request.Header.Set("X-DashScope-Async", "enable")
+	}
 	if c.authenticate != nil {
 		if err := c.authenticate(request, cred, body); err != nil {
 			return nil, err
@@ -465,9 +489,7 @@ func (c *Client) ChatStream(ctx context.Context, cred provider.Credential, req *
 	}
 	return &provider.Stream{Body: workbuddy.WithIdleTimeout(response.Body, c.idle), ContentType: "text/event-stream", Model: req.Model, NormalizeChunk: c.normalizeChunk}, nil
 }
-func (*Client) Checkin(context.Context, provider.Credential) (provider.CheckinResult, error) {
-	return provider.CheckinResult{}, provider.ErrUnsupported
-}
+
 func (c *Client) Refresh(ctx context.Context, cred provider.Credential) (provider.Credential, error) {
 	if c.oauth != nil && cred.Field("access_token") != "" {
 		return c.oauth.Refresh(ctx, cred)

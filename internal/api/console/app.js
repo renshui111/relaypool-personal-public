@@ -789,17 +789,18 @@
         if(selected.has(id))selected.delete(id);else selected.add(id);
         this.form.api_models=[...selected].join(", ");
       },
-      async previewAccount() {
+      async previewAccount(tryCatalog=false) {
         if (this.previewBusy) return;
         const f=this.form, base=RP.baseUrl(), epoch=++this.previewEpoch;
         this.previewBusy=true;
         this.preview=null;
         const current=()=>epoch===this.previewEpoch && f===this.form && base===RP.baseUrl();
         try {
-          const credential=RPAccounts.buildCredential(f,this.selectedProvider);
+          const probe=tryCatalog&&this.selectedProvider.catalog_probe&&this.usesAPIKey;
+          const credential=RPAccounts.buildCredential(f,probe?{...this.selectedProvider,models_required:false}:this.selectedProvider);
           if(!credential)throw Error("检查前请先填写凭证");
           const data=await RP.previewAccount({provider:f.provider,region:f.region,auth_type:f.rawJSON?"":f.auth_type,credential,
-            query_catalog:this.usesAPIKey && !this.selectedProvider.models_required});
+            query_catalog:!!probe || (this.usesAPIKey && !this.selectedProvider.models_required)});
           if(current())this.preview=data;
         } catch(e) {
           if(current())this.preview={state:"error",message:e.message||"检查失败"};
@@ -819,7 +820,8 @@
       get usesAPIKey() {return !this.form.rawJSON && this.form.provider!=="workbuddy" && this.form.auth_type==="api_key";},
 	  get providerRegions() {return this.selectedProvider.regions || ["cn","global"];},
 	  get credentialExample() {
-		if(this.form.provider==="codearts")return '{"access_key":"本人临时AK","secret_key":"本人临时SK","security_token":"本人安全令牌","expires_at":"实际到期时间，例如 2026-11-04T12:00:00Z"}';
+		if(this.form.provider==="openai-compatible"&&this.form.rawJSON)return '{"gateway":"newapi","base_url":"https://本人网关/v1","api_key":"推理密钥","checkin_user_id":123,"checkin_user_token":"仅签到需要的本人用户令牌"}';
+        if(this.form.provider==="codearts")return '{"access_key":"本人临时AK","secret_key":"本人临时SK","security_token":"本人安全令牌","expires_at":"实际到期时间，例如 2026-11-04T12:00:00Z"}';
 		if(this.form.provider==="officeace")return '{"model_app_key":"本人应用Key","model_app_secret":"本人应用Secret","model_base_url":"https://账号下发的模型网关/v2"}';
 		if(this.form.provider==="trae-intl")return '{"region":"global","access_token":"本人国际令牌","refresh_token":"本人国际刷新令牌","uid":"本人账号ID","referer_origin":"https://work.trae.ai","timezone":"Asia/Shanghai","models":["auto"]}';
 		if(this.form.provider==="qoder")return '{"auth":{"accessToken":"本人令牌","refreshToken":"drt-本人刷新令牌","region":"cn"},"account":{"uid":"本人账号ID"}}';
@@ -867,7 +869,7 @@
           for(const field of ["base_url","project_id"])if(parsed[field]!=null && typeof parsed[field]!=="string")throw new Error("凭证中的地址和项目 ID 必须是文本");
           if(parsed.models!=null && (!Array.isArray(parsed.models) || parsed.models.some(model=>typeof model!=="string")))throw new Error("凭证中的模型列表必须是文本数组");
           const kind=RPAccounts.credentialKind(parsed);
-          if(parsed.mode==="bedrock"||parsed.type==="service_account"||parsed.usage_cookie){
+          if(parsed.gateway||parsed.mode==="bedrock"||parsed.type==="service_account"||parsed.usage_cookie){
             if(this.onboardTab!=="manual")throw Error("云服务和用量会话请在手动导入中选择完整 JSON");
             this.form.rawJSON=true;
           }
@@ -1052,7 +1054,11 @@
       //   3. 失败要能重试，不能把面板锁死。
       get loginProviders() {return this.providers.filter(p=>p.browser_login);},
       get loginRegions() {const p=this.providers.find(p=>p.id===this.login.form.provider);return p?.regions || ["cn","global"];},
-      get selectedCheckin() {return this.selectedProvider.checkin_by_region?.[this.form.region] || this.selectedProvider.checkin || {supported:false,note:"无需签到"};},
+      get selectedCheckin() {
+        if(this.form.rawJSON&&this.selectedProvider.newapi_checkin){
+          try{const g=JSON.parse(this.form.credential);if(g.gateway==="newapi"&&g.checkin_user_id&&g.checkin_user_token)return this.selectedProvider.newapi_checkin;}catch{}
+        }
+        return this.selectedProvider.checkin_by_region?.[this.form.region] || this.selectedProvider.checkin || {supported:false,note:"无需签到"};},
       selectLoginProvider() {const p=this.providers.find(p=>p.id===this.login.form.provider);this.login.form.region=p?.default_region || "global";this.login.form.client_id="";this.login.form.client_secret="";this.login.form.project_id="";this.login.form.redirect_uri="";},
       login: {
         open:false,step:"form",starting:false,authUrl:"",loginId:"",error:"",done:false,secondsLeft:0,
@@ -2392,9 +2398,9 @@
   app.$fmt = fmt;
   app.$esc = esc;
   app.$providerName = providerName;
-  app.$version = "personal-2026.12.13.1";
-  app.$buildVersion = "personal-2026.12.13.1";
-  app.$buildAt = "2026-12-13T15:33:54Z";
+  app.$version = "personal-2026.12.13.2";
+  app.$buildVersion = "personal-2026.12.13.2";
+  app.$buildAt = "2026-12-13T15:49:27Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

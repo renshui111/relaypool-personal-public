@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"github.com/relaypool/relaypool/internal/provider"
 	"github.com/relaypool/relaypool/internal/scheduler"
@@ -8,8 +9,31 @@ import (
 	"net/http"
 )
 
+const newAPICheckinFormat = provider.NewAPICheckinFormat
+
+func gatewayFormat(family string, raw []byte, format string) string {
+	if family != "openai-compatible" {
+		return format
+	}
+	var g struct {
+		Gateway string
+		Token   string `json:"checkin_user_token"`
+		User    int64  `json:"checkin_user_id"`
+	}
+	if json.Unmarshal(raw, &g) == nil && g.Gateway == "newapi" && g.Token != "" && g.User > 0 {
+		return newAPICheckinFormat
+	}
+	if format == newAPICheckinFormat {
+		return "openai-compatible-api_key-v1"
+	}
+	return format
+}
 func accountCheckinCapability(a store.Account) provider.CheckinCapability {
-	return provider.CheckinFor(a.Provider, a.Region)
+	if a.Provider == "openai-compatible" && a.CredentialFormat != newAPICheckinFormat {
+		return provider.CheckinCapability{Mode: "none", Label: "未配置签到", Note: "仅支持已单独配置本人签到凭证的 New API 网关"}
+	}
+
+	return provider.CheckinForCredential(a.Provider, a.Region, a.CredentialFormat)
 }
 
 func (s *Server) handleAccountCheckin(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +50,7 @@ func (s *Server) handleAccountCheckin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "account_disabled", "请先启用账号再领取奖励")
 		return
 	}
-	result, err := s.scheduler.Checkin(r.Context(), scheduler.AccountRef{ID: a.ID, Provider: a.Provider, Region: a.Region, Enabled: a.Enabled}, true)
+	result, err := s.scheduler.Checkin(r.Context(), scheduler.AccountRef{ID: a.ID, Provider: a.Provider, Region: a.Region, CredentialFormat: a.CredentialFormat, Enabled: a.Enabled}, true)
 	// A claim may change the balance even if verification subsequently fails.
 	// Do not show the pre-claim cached balance when the console reloads.
 	s.inspectionMu.Lock()
