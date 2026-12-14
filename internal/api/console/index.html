@@ -1427,6 +1427,7 @@
                   <div class="acc-blade-tags">
                     <span class="acc-tag-pill">{{ $providerName(a.provider) }} · {{ a.region==='global' ? '国际' : '国内' }}</span>
                     <span v-if="!a.enabled" class="badge b-off">已停用</span>
+                    <span v-else-if="a.catalog_auth_failed" class="badge b-warn">目录鉴权失败</span>
                     <span v-else-if="a.status==='ready' && a.verification_state==='verified'" class="badge b-ok">已验证</span>
                     <span v-else-if="a.status==='ready'" class="badge b-outline">{{ a.verification_state==='models_only' ? '仅有模型列表' : '待验证' }}</span>
                     <span v-else-if="a.status==='cooldown'" class="badge b-warn">冷却 {{ $fmt.dur(a.retry_after_seconds) }}</span>
@@ -1546,7 +1547,8 @@
                     <td>{{ $providerName(a.provider) }}<div class="dim" style="font-size:11px">{{ a.region==='global' ? '国际' : '国内' }}</div></td>
                     <td>
                       <span v-if="!a.enabled" class="badge b-off">已停用</span>
-                      <span v-else-if="a.status==='ready' && a.verification_state==='verified'" class="badge b-ok">已验证</span>
+                      <span v-else-if="a.catalog_auth_failed" class="badge b-warn">目录鉴权失败</span>
+                    <span v-else-if="a.status==='ready' && a.verification_state==='verified'" class="badge b-ok">已验证</span>
                     <span v-else-if="a.status==='ready'" class="badge b-outline">{{ a.verification_state==='models_only' ? '仅有模型列表' : '待验证' }}</span>
                       <span v-else-if="a.status==='cooldown'" class="badge b-warn" :title="a.cooldown_until"><span class="dot"></span>冷却 {{ $fmt.dur(a.retry_after_seconds) }}</span>
                       <span v-else class="badge b-off"><span class="dot"></span>{{ $fmt.accountStatus(a) }}</span>
@@ -1656,6 +1658,7 @@
                 <button class="btn small" :disabled="accountDetail.probeBusy || !accountDetail.acc.has_credential" @click="accountDetail.probeAccount('responses')">验证 Responses 兼容</button>
                 <span class="hint">专项验证仅手动运行，检查函数参数但不执行工具。</span>
               </div>
+              <div v-if="accountDetail.acc.catalog_auth_failed" class="note error">上游目录最近返回 401。请检查授权和站点，必要时重新登录。已有的型号与历史测试结果不能证明当前仍有权限。</div>
               <div v-if="accountDetail.acc.reserve_until" class="note info">额度预留 · {{ accountDetail.acc.reserve_label }} · {{ new Date(accountDetail.acc.reserve_until).toLocaleString() }} 恢复候选资格</div>
               <p v-if="accountDetail.acc.quality">近期请求样本 {{ accountDetail.acc.quality.samples }} · 平滑错误率 {{ (accountDetail.acc.quality.error_rate*100).toFixed(1) }}% · 响应等待 {{ Math.round(accountDetail.acc.quality.wait_ms) }} ms</p>
               <div v-if="accountDetail.verification?.capabilities?.length">

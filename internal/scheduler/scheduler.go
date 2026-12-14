@@ -37,6 +37,7 @@ type AccountRef struct {
 	AutoCheckin         bool
 	CredentialExpiresAt time.Time
 	CredentialFormat    string
+	Binding             uint64
 }
 
 // AccountSource lists the accounts to schedule.
@@ -101,8 +102,9 @@ type Scheduler struct {
 	now func() time.Time
 	// lastRun tracks the last hour each hour-triggered job fired, so a job
 	// does not re-fire on every tick within its hour.
-	lastRun      map[string]time.Time
-	catalogRetry map[string]time.Time
+	lastRun       map[string]time.Time
+	catalogRetry  map[string]time.Time
+	catalogDenied map[string]catalogDenial
 
 	// Lifecycle operations are serialized through worker startup and shutdown.
 	// Workers must not take lifecycleMu: Stop holds it while waiting for them.
@@ -305,13 +307,16 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 		renewed = true
 		cred, err = s.refreshAndReload(ctx, account.ID, adapter, cred)
 		if err != nil {
+			s.RecordCatalogStatus(account.ID, account.Binding, err)
 			log.Printf("scheduler: credential renewal before catalog failed for %s (%s)", account.ID, account.Provider)
 			return
 		}
 	}
 	models, err := adapter.FetchCatalog(ctx, cred)
+	s.RecordCatalogStatus(account.ID, account.Binding, err)
 	if err != nil && !renewed && s.opts.KeepaliveEnabled {
 		models, _, err = s.RetryRejectedCatalog(ctx, adapter, cred, err)
+		s.RecordCatalogStatus(account.ID, account.Binding, err)
 	}
 	if err != nil {
 		log.Printf("scheduler: catalog for %s (%s): status=%d", account.ID, account.Provider, catalogHTTPStatus(err))
@@ -323,6 +328,42 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 	s.accounts.MergeCatalog(account.ID, models)
 }
 
+type catalogDenial struct {
+	binding uint64
+	at      time.Time
+}
+
+// A denied catalog is evidence about catalog authentication only. Keep
+// chat routing independent and discard stale evidence after reauthorization.
+func (s *Scheduler) RecordCatalogStatus(id string, binding uint64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		if s.catalogDenied[id].binding == binding {
+			delete(s.catalogDenied, id)
+		}
+		return
+	}
+	if catalogHTTPStatus(err) != 401 {
+		return
+	}
+	if s.catalogDenied == nil {
+		s.catalogDenied = map[string]catalogDenial{}
+	}
+	now := s.now()
+	for k, v := range s.catalogDenied {
+		if now.Sub(v.at) >= time.Hour {
+			delete(s.catalogDenied, k)
+		}
+	}
+	s.catalogDenied[id] = catalogDenial{binding, now}
+}
+func (s *Scheduler) CatalogDenied(id string, binding uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.catalogDenied[id]
+	return ok && v.binding == binding && s.now().Sub(v.at) < time.Hour
+}
 func catalogHTTPStatus(err error) int {
 	if f, ok := provider.AsFailure(err); ok {
 		return f.Status

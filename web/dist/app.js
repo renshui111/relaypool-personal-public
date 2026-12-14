@@ -123,6 +123,7 @@
 	},
 	accountStatus(account) {
 	  if(!account.enabled)return "已停用";
+      if(account.catalog_auth_failed)return "目录鉴权失败";
 	  if(account.status==="cooldown")return "冷却中";
 	  if(account.ready===false)return "凭证异常";
 	  if(account.verification_state==="verified")return "已验证";
@@ -2400,7 +2401,7 @@
   app.$providerName = providerName;
   app.$version = "personal-2026.12.13.2";
   app.$buildVersion = "personal-2026.12.13.2";
-  app.$buildAt = "2026-12-13T15:49:27Z";
+  app.$buildAt = "2026-12-14T02:42:56Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

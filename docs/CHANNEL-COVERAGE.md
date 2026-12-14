@@ -25,7 +25,7 @@
 ## 账号池操作
 
 - `GET /admin/providers` 增加 text_generation、structured_evaluation、catalog_probe、renewal_mode、keepalive_supported、keepalive_enabled 和 account_probe。checkin_by_region 给出常规签到能力，newapi_checkin 单独描述有条件的网关签到。
-- `GET /admin/accounts/{id}/inspect/verification` 的 availability 可为 disabled、not_ready、cooldown、unverified、recent_success 或 recent_failure。仅参考当前凭证近 7 天内可见的文本和流式验证，每个型号与验证方式各取最新一次。存在成功记录时仍要核对目标型号。仅查状态不会调用上游。
+- `GET /admin/accounts/{id}/inspect/verification` 的 availability 可为 disabled、not_ready、cooldown、catalog_auth_failed、unverified、recent_success 或 recent_failure。仅参考当前凭证近 7 天内可见的文本和流式验证，每个型号与验证方式各取最新一次。存在成功记录时仍要核对目标型号。仅查状态不会调用上游。目录鉴权失败单独显示，重新授权或目录读取成功后清除，最长保留一小时。它不自动停用账号。
 - `POST /admin/accounts/test` 可主动验证所选账号和型号。图片、视频请在详情页单独生成，避免批量验证产生媒体费用。视频任务绑定原账号、原密钥和凭证版本。
 - [OpenRouter PKCE](https://openrouter.ai/docs/use-cases/oauth-pkce) 在官方页面授权后换取用户可撤销的 API Key。额度查询分别显示当前 Key 用量和能够取得的[账户余额](https://openrouter.ai/docs/api/api-reference/credits/get-credits)。
 - Novita 只在官方默认地址查询本人余额，按万分之一美元换算。没有金额字段时保留未知。
@@ -67,4 +67,4 @@
 
 对照 [Sub2API](SUB2API-REVIEW.md)、[New API 额度适配](https://github.com/QuantumNous/new-api/blob/eb34206a16231ab7ba2ad86c1f9390fd446b0ead/controller/channel-billing.go)、[签到接口](https://github.com/QuantumNous/new-api/blob/eb34206a16231ab7ba2ad86c1f9390fd446b0ead/controller/checkin.go)、[视频任务处理](https://github.com/QuantumNous/new-api/tree/eb34206a16231ab7ba2ad86c1f9390fd446b0ead/plugins/tasks)和 [OpenCode Usage Limits 的 Novita 解析](https://github.com/mynameistito/opencode-plugins/blob/68a30f3659258d88d807cf7eeeb408f6db07d26f/packages/opencode-usage-limits/src/providers/novita-ai.ts)。按本项目的鉴权、调度与返回格式独立实现，不依赖另外部署这些项目。
 
-本轮 702 项 Go 顶层测试、静态检查、105 项浏览器检查、53 渠道 SDK 模拟回归通过。WorkBuddy 使用独立双地区用例。新增[渠道检查](../internal/api/channel_coverage_test.go)、[媒体协议测试](../internal/api/vendor_media_test.go)、[授权、余额及签到测试](../internal/provider/compatible/gateway_test.go)。每个平台的公开目录访问与本地模拟分开记录。
+本轮 704 项 Go 顶层测试、静态检查、105 项浏览器检查、53 渠道 SDK 模拟回归通过。WorkBuddy 使用独立双地区用例。新增[渠道检查](../internal/api/channel_coverage_test.go)、[媒体协议测试](../internal/api/vendor_media_test.go)、[授权、余额及签到测试](../internal/provider/compatible/gateway_test.go)。每个平台的公开目录访问与本地模拟分开记录。

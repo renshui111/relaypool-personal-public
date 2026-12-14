@@ -66,6 +66,7 @@ func (a StoreAccounts) SchedulableAccounts() []AccountRef {
 			AutoCheckin:         account.AutoCheckin,
 			CredentialExpiresAt: account.CredentialExpiresAt,
 			CredentialFormat:    account.CredentialFormat,
+			Binding:             account.Runtime.Binding,
 		}
 		if volatile, ok := state[account.ID]; ok {
 			// The pool is the live source for enablement: an operator who

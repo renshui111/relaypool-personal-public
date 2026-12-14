@@ -123,6 +123,7 @@
 	},
 	accountStatus(account) {
 	  if(!account.enabled)return "已停用";
+      if(account.catalog_auth_failed)return "目录鉴权失败";
 	  if(account.status==="cooldown")return "冷却中";
 	  if(account.ready===false)return "凭证异常";
 	  if(account.verification_state==="verified")return "已验证";

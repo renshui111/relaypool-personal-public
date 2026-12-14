@@ -108,6 +108,9 @@ func (s *Server) handleVerification(w http.ResponseWriter, r *http.Request) {
 	if item.Ready != nil && !*item.Ready {
 		state = "not_ready"
 	}
+	if s.scheduler != nil && s.scheduler.CatalogDenied(id, item.Binding) {
+		state = "catalog_auth_failed"
+	}
 	if !item.Enabled {
 		state = "disabled"
 	}

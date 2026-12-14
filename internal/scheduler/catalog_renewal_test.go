@@ -130,3 +130,26 @@ func TestCatalogRenewal(t *testing.T) {
 		})
 	}
 }
+func TestCatalogDenialExpiresAndFollowsBinding(t *testing.T) {
+	h := newHarness(t, time.Now(), account("a"))
+	s := h.scheduler
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401})
+	if !s.CatalogDenied("a", 2) || s.CatalogDenied("a", 3) {
+		t.Fatal("wrong credential binding")
+	}
+	s.RecordCatalogStatus("a", 1, nil)
+	if !s.CatalogDenied("a", 2) {
+		t.Fatal("stale response cleared current failure")
+	}
+	now = now.Add(time.Hour)
+	if s.CatalogDenied("a", 2) {
+		t.Fatal("stale auth result")
+	}
+	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401})
+	s.RecordCatalogStatus("a", 2, nil)
+	if s.CatalogDenied("a", 2) {
+		t.Fatal("recovered")
+	}
+}
