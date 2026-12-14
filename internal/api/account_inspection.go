@@ -269,6 +269,9 @@ func (s *Server) handleAccountCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	models, err := adapter.FetchCatalog(ctx, cred)
+	if err != nil && account.Enabled && account.Provider == "workbuddy" && s.scheduler != nil && (account.CredentialExpiresAt.IsZero() || time.Until(account.CredentialExpiresAt) > 10*time.Minute) {
+		models, cred, err = s.scheduler.RetryRejectedCatalog(ctx, adapter, cred, err)
+	}
 	if err != nil {
 		fallback("error", inspectionProblem(err, "模型目录"))
 		return

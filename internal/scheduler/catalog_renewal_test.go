@@ -12,6 +12,62 @@ type catalogRenewProvider struct {
 	seen string
 }
 
+type rejectedCatalog struct {
+	*fakeProvider
+	status  int
+	queries int
+}
+
+func (p *rejectedCatalog) FetchCatalog(ctx context.Context, c provider.Credential) ([]provider.ModelInfo, error) {
+	p.queries++
+	if c.Field("access_token") == "refreshed" {
+		return []provider.ModelInfo{{NativeModel: "sample"}}, nil
+	}
+	return nil, &provider.Failure{Status: p.status}
+}
+func TestCatalogRecoveryOnEarlyRejection(t *testing.T) {
+	for _, mode := range []string{"recover", "missing", "denied", "busy", "persist-failure", "disabled", "rate-bound"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t, time.Now(), account("a"))
+			adapter := &rejectedCatalog{fakeProvider: h.provider, status: 401}
+			if mode == "denied" {
+				adapter.status = 403
+			}
+			if mode == "busy" {
+				adapter.status = 429
+			}
+			h.scheduler.registry.Register(adapter)
+			h.scheduler.opts.KeepaliveEnabled = mode != "disabled"
+			src := &rewardSavingAccounts{fakeAccounts: h.accounts, creds: h.creds, failure: mode == "persist-failure"}
+			h.scheduler.accounts = src
+			cred := h.creds.byID["a"]
+			if mode != "missing" {
+				cred.Fields["refresh_token"] = "rt"
+			}
+			cred.ExpiresAt = time.Now().Add(time.Hour)
+			h.creds.byID["a"] = cred
+			h.scheduler.refreshCatalogs(t.Context())
+			if mode == "rate-bound" {
+				h.creds.byID["a"] = cred
+				h.scheduler.refreshCatalogs(t.Context())
+			}
+			_, _, calls := h.provider.counts()
+			wantRefresh, wantQueries := 0, 1
+			switch mode {
+			case "recover":
+				wantRefresh, wantQueries = 1, 2
+			case "rate-bound":
+				wantRefresh, wantQueries = 1, 3
+			case "persist-failure":
+				wantRefresh = 1
+			}
+			if calls != wantRefresh || adapter.queries != wantQueries {
+				t.Fatalf("refresh=%d queries=%d", calls, adapter.queries)
+			}
+		})
+	}
+}
+
 func (p *catalogRenewProvider) NeedsRefresh(c provider.Credential) bool {
 	return c.Field("access_token") == "at"
 }

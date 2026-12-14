@@ -101,7 +101,8 @@ type Scheduler struct {
 	now func() time.Time
 	// lastRun tracks the last hour each hour-triggered job fired, so a job
 	// does not re-fire on every tick within its hour.
-	lastRun map[string]time.Time
+	lastRun      map[string]time.Time
+	catalogRetry map[string]time.Time
 
 	// Lifecycle operations are serialized through worker startup and shutdown.
 	// Workers must not take lifecycleMu: Stop holds it while waiting for them.
@@ -299,7 +300,9 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 		// but not yet logged in, so this is not worth a warning on every tick.
 		return
 	}
+	renewed := false
 	if policy, ok := adapter.(provider.RefreshPolicy); ok && policy.NeedsRefresh(cred) {
+		renewed = true
 		cred, err = s.refreshAndReload(ctx, account.ID, adapter, cred)
 		if err != nil {
 			log.Printf("scheduler: credential renewal before catalog failed for %s (%s)", account.ID, account.Provider)
@@ -307,14 +310,66 @@ func (s *Scheduler) refreshOneCatalog(ctx context.Context, account AccountRef) {
 		}
 	}
 	models, err := adapter.FetchCatalog(ctx, cred)
+	if err != nil && !renewed && s.opts.KeepaliveEnabled {
+		models, _, err = s.RetryRejectedCatalog(ctx, adapter, cred, err)
+	}
 	if err != nil {
-		log.Printf("scheduler: catalog for %s (%s): %v", account.ID, account.Provider, err)
+		log.Printf("scheduler: catalog for %s (%s): status=%d", account.ID, account.Provider, catalogHTTPStatus(err))
 		return
 	}
 	if ctx.Err() != nil {
 		return
 	}
 	s.accounts.MergeCatalog(account.ID, models)
+}
+
+func catalogHTTPStatus(err error) int {
+	if f, ok := provider.AsFailure(err); ok {
+		return f.Status
+	}
+	return 0
+}
+
+// Retry only a read-only WorkBuddy catalog. A valid local expiry does not
+// guarantee upstream acceptance. Never replay a generation or reward claim.
+func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.Provider, cred provider.Credential, err error) ([]provider.ModelInfo, provider.Credential, error) {
+	if ctx.Err() != nil || adapter.Family() != "workbuddy" || cred.Provider != "workbuddy" || cred.AccountID == "" || catalogHTTPStatus(err) != 401 {
+		return nil, cred, err
+	}
+	if cred.Field("refresh_token") == "" {
+		log.Printf("scheduler: workbuddy catalog rejected; refresh unavailable")
+		return nil, cred, err
+	}
+	now := s.now()
+	s.mu.Lock()
+	if s.catalogRetry == nil {
+		s.catalogRetry = map[string]time.Time{}
+	}
+	for id, until := range s.catalogRetry {
+		if !now.Before(until) {
+			delete(s.catalogRetry, id)
+		}
+	}
+	if _, exists := s.catalogRetry[cred.AccountID]; exists {
+		s.mu.Unlock()
+		return nil, cred, err
+	}
+	s.catalogRetry[cred.AccountID] = now.Add(time.Hour)
+	s.mu.Unlock()
+	latest, e := s.creds.CredentialFor(cred.AccountID)
+	if e != nil || latest.Provider != cred.Provider || latest.Field("access_token") != cred.Field("access_token") || latest.Field("refresh_token") != cred.Field("refresh_token") {
+		return nil, cred, err
+	}
+	fresh, e := s.refreshAndReload(ctx, cred.AccountID, adapter, latest)
+	if e != nil {
+		log.Printf("scheduler: workbuddy catalog renewal failed; status=%d", catalogHTTPStatus(e))
+		return nil, cred, e
+	}
+	models, e := adapter.FetchCatalog(ctx, fresh)
+	if e == nil {
+		log.Printf("scheduler: workbuddy catalog recovered after renewal")
+	}
+	return models, fresh, e
 }
 
 // cooldownLoop sweeps expired cooldowns.
