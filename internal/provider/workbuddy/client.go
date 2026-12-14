@@ -658,11 +658,11 @@ func (c *Client) requestRenewal(ctx context.Context, cred Credential, issuer boo
 
 	if resp.StatusCode != http.StatusOK {
 		body := strings.TrimSpace(readErrorBody(resp.Body))
-		code, message, _, _ := decodeUpstreamError(body)
-		if code == fmt.Sprint(codeSessionDead) || containsAny(message, textSessionDead) {
-			return Credential{}, newFailure(resp.StatusCode, "auth", "12153", "WorkBuddy 上游会话已失效", nil)
+		if f := renewalDenial(resp.StatusCode, body); f != nil {
+			return Credential{}, f
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
+			code, message, _, _ := decodeUpstreamError(body)
 			switch {
 			case containsAny(body, "invalid_grant", "Invalid refresh token", "Refresh token expired", "Stale token"):
 				return Credential{}, newFailure(401, "auth", "workbuddy_invalid_grant", "WorkBuddy 刷新凭证已被拒绝", nil)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/relaypool/relaypool/internal/provider"
+	"github.com/relaypool/relaypool/internal/provider/workbuddy"
 	"github.com/relaypool/relaypool/internal/store"
 )
 
@@ -88,6 +89,12 @@ func (c credentialSource) loadCredentialWithPolicy(parent context.Context, accou
 		previous := append([]byte(nil), record.Payload...)
 		updated, err := adapter.Refresh(refreshCtx, cred)
 		if err != nil {
+			if cred.Provider == workbuddy.Family && workbuddy.RejectedRenewal(err) && refreshCtx.Err() == nil {
+				// Reload once with renewal disabled, including the binding check.
+				if latest, e := c.loadCredential(refreshCtx, accountID, false); e == nil && workbuddy.AdoptRotation(cred, latest) {
+					return latest, nil
+				}
+			}
 			return provider.Credential{}, err
 		}
 		if len(updated.Raw) == 0 {

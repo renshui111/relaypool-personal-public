@@ -20,6 +20,7 @@ import (
 
 	"github.com/relaypool/relaypool/internal/config"
 	"github.com/relaypool/relaypool/internal/provider"
+	"github.com/relaypool/relaypool/internal/provider/workbuddy"
 )
 
 // CredentialSource resolves an account to its credential.
@@ -353,7 +354,7 @@ func (s *Scheduler) RecordCatalogStatus(id string, binding uint64, err error) {
 		return
 	}
 	reason := renewalReason(err)
-	if catalogHTTPStatus(err) != 401 && reason != "session_expired" {
+	if catalogHTTPStatus(err) != 401 && reason == "" {
 		return
 	}
 	if s.catalogDenied == nil {
@@ -380,7 +381,11 @@ func renewalReason(err error) string {
 	if f, ok := provider.AsFailure(err); ok {
 		switch f.Code {
 		case "12153":
-			return "session_expired"
+			switch f.Type {
+			case "session_missing", "refresh_revoked", "token_inactive", "refresh_expired", "token_format", "invalid_grant":
+				return f.Type
+			}
+			return "refresh_12153"
 		case "workbuddy_invalid_grant":
 			return "invalid_grant"
 		case "workbuddy_refresh_denied":
@@ -442,6 +447,10 @@ func (s *Scheduler) RetryRejectedCatalog(ctx context.Context, adapter provider.P
 	s.catalogRetry[key] = now.Add(time.Hour)
 	s.mu.Unlock()
 	latest, e := s.creds.CredentialFor(cred.AccountID)
+	if e == nil && workbuddy.AdoptRotation(cred, latest) {
+		models, fetchErr := adapter.FetchCatalog(ctx, latest)
+		return models, latest, fetchErr
+	}
 	if e != nil || latest.Provider != cred.Provider || latest.Field("access_token") != cred.Field("access_token") || latest.Field("refresh_token") != cred.Field("refresh_token") {
 		return nil, cred, err
 	}
@@ -623,6 +632,11 @@ func (s *Scheduler) refreshAndReload(ctx context.Context, accountID string, adap
 	}
 	updated, err := refreshWithSnapshot(ctx, adapter, cred)
 	if err != nil {
+		if cred.Provider == workbuddy.Family && workbuddy.RejectedRenewal(err) && ctx.Err() == nil {
+			if latest, e := s.creds.CredentialFor(accountID); e == nil && workbuddy.AdoptRotation(cred, latest) {
+				return latest, nil
+			}
+		}
 		return provider.Credential{}, err
 	}
 	if err := saver.SaveRefreshedCredential(ctx, accountID, updated); err != nil {

@@ -3,6 +3,7 @@ package workbuddy
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -14,6 +15,25 @@ func (*Client) NeedsRefresh(c provider.Credential) bool {
 }
 func (c *Client) NeedsCheckinRefresh(v provider.Credential) bool { return c.NeedsRefresh(v) }
 func (c *Client) NeedsQuotaRefresh(v provider.Credential) bool   { return c.NeedsRefresh(v) }
+
+// AdoptRotation permits one read of a concurrent writer's committed result.
+// Never try a historical token, another account, or a credential from disk
+// outside the pool. The caller still has to authenticate with the new token.
+func AdoptRotation(old, current provider.Credential) bool {
+	return old.Provider == Family && current.Provider == Family &&
+		old.AccountID != "" && current.AccountID == old.AccountID && current.Region == old.Region &&
+		old.Field("uid") != "" && old.Field("uid") == current.Field("uid") &&
+		old.Field("enterprise_id") == current.Field("enterprise_id") &&
+		old.Field("domain") == current.Field("domain") &&
+		current.Field("access_token") != "" && current.Field("access_token") != old.Field("access_token") &&
+		current.Field("refresh_token") != "" && current.Field("refresh_token") != old.Field("refresh_token") &&
+		(current.ExpiresAt.IsZero() || current.ExpiresAt.After(time.Now()))
+}
+
+func RejectedRenewal(err error) bool {
+	f, ok := provider.AsFailure(err)
+	return ok && (f.Status == http.StatusUnauthorized || f.Code == "12153")
+}
 
 type renewal struct {
 	done  chan struct{}
@@ -36,10 +56,8 @@ func (c *Client) Refresh(ctx context.Context, v provider.Credential) (provider.C
 	if input.RefreshToken == "" {
 		return provider.Credential{}, provider.ErrUnsupported
 	}
-	raw, err := input.Encode()
-	if err != nil {
-		return provider.Credential{}, err
-	}
+	// Nickname edits and expiry normalization must not split one rotation.
+	raw, _ := json.Marshal([]string{input.Domain, input.UID, input.EnterpriseID, input.AccessToken, input.RefreshToken})
 	key := sha256.Sum256(raw)
 	c.renewMu.Lock()
 	if c.renewals == nil {
@@ -69,7 +87,9 @@ func (c *Client) Refresh(ctx context.Context, v provider.Credential) (provider.C
 			if prior.err != nil {
 				return provider.Credential{}, prior.err
 			}
-			return prior.value.toProvider(v.AccountID), nil
+			value := prior.value
+			value.Nickname = input.Nickname
+			return value.toProvider(v.AccountID), nil
 		}
 	}
 	if len(c.renewals) >= 256 && !earliest.IsZero() {
@@ -84,7 +104,7 @@ func (c *Client) Refresh(ctx context.Context, v provider.Credential) (provider.C
 	}
 	c.renewMu.Lock()
 	r.err = err
-	if f, ok := provider.AsFailure(err); ok && (f.Status == http.StatusUnauthorized || f.Code == "12153") {
+	if RejectedRenewal(err) {
 		r.until = time.Now().Add(time.Hour)
 	} else if err != nil {
 		delete(c.renewals, key)

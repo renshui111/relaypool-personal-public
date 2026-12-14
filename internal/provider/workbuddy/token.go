@@ -6,7 +6,50 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/relaypool/relaypool/internal/provider"
 )
+
+// 12153 wraps several different issuer failures. Keep only a fixed category,
+// never the issuer's text, identifiers, or copies of submitted credentials.
+func renewalDenial(status int, raw string) *provider.Failure {
+	code, message, _, _ := decodeUpstreamError(raw)
+	var details struct {
+		Error       json.RawMessage `json:"error"`
+		Description string          `json:"error_description"`
+	}
+	_ = json.Unmarshal([]byte(raw), &details)
+	var oauthError string
+	if json.Unmarshal(details.Error, &oauthError) != nil && len(details.Error) != 0 {
+		var nested struct {
+			Description string `json:"error_description"`
+		}
+		_ = json.Unmarshal(details.Error, &nested)
+		oauthError = nested.Description
+	}
+	message = strings.Join([]string{message, oauthError, details.Description}, " ")
+	if code != "12153" && !containsAny(message, textSessionDead) {
+		return nil
+	}
+	f := newFailure(status, "auth", "12153", "WorkBuddy 拒绝续期，未说明具体原因", nil)
+	switch {
+	case containsAny(message, "refresh token revoked", "refresh token has been revoked", "refresh token is revoked"):
+		f.Type, f.Message = "refresh_revoked", "WorkBuddy 已撤销刷新令牌"
+	case containsAny(message, textSessionDead):
+		f.Type, f.Message = "session_missing", "WorkBuddy 找不到原登录会话"
+	case containsAny(message, "token format error", "malformed token"):
+		f.Type, f.Message = "token_format", "WorkBuddy 返回令牌格式错误"
+	case containsAny(message, "refresh token expired", "refresh token has expired"):
+		f.Type, f.Message = "refresh_expired", "WorkBuddy 报告刷新令牌已过期"
+	case containsAny(message, "token is not active", "token not active"):
+		f.Type, f.Message = "token_inactive", "WorkBuddy 报告令牌未激活或已失效"
+	case containsAny(message, "invalid_grant"):
+		f.Type, f.Message = "invalid_grant", "WorkBuddy 拒绝当前授权"
+	default:
+		f.Type = "refresh_12153"
+	}
+	return f
+}
 
 // Unverified claims are only time hints. They never choose a server, identify
 // an account, grant access or disallow a refresh.
@@ -90,6 +133,11 @@ func decodeRefreshResponse(raw []byte, now time.Time) (Credential, error) {
 		return Credential{}, fmt.Errorf("WorkBuddy 续期响应格式无效")
 	}
 	if codeRaw, ok := obj["code"]; ok {
+		if string(codeRaw) != "0" {
+			if f := renewalDenial(200, string(raw)); f != nil {
+				return Credential{}, f
+			}
+		}
 		var code *int
 		if json.Unmarshal(codeRaw, &code) != nil || code == nil {
 			return Credential{}, fmt.Errorf("WorkBuddy 续期响应状态无效")

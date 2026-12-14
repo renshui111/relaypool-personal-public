@@ -106,6 +106,69 @@ func TestRenewalRejectionBoundaries(t *testing.T) {
 	}
 }
 
+func TestRenewalDenialDetails(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`{"code":12153,"msg":"private-value"}`, "refresh_12153"},
+		{`{"code":"12153","message":"invalid_grant: refresh token revoked private-value"}`, "refresh_revoked"},
+		{`{"code":12153,"error":"invalid_grant","error_description":"Offline user session not found private-value"}`, "session_missing"},
+		{`{"code":12153,"msg":"refresh token failed:10000:token format error private-value"}`, "token_format"},
+		{`{"code":12153,"msg":"invalid_grant: Token is not active private-value"}`, "token_inactive"},
+		{`{"code":12153,"msg":"refresh token expired private-value"}`, "refresh_expired"},
+		{`{"code":12153,"error":"invalid_grant"}`, "invalid_grant"},
+	} {
+		for _, status := range []int{401, 200} {
+			c := New(Config{})
+			calls := 0
+			c.http.Transport = checkinBusinessTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			for _, name := range []string{"old", "renamed"} {
+				_, err := c.Refresh(t.Context(), Credential{UID: "u", Nickname: name, AccessToken: "current", RefreshToken: "refresh", Domain: "www.codebuddy.cn"}.toProvider("a"))
+				f, ok := provider.AsFailure(err)
+				if !ok || f.Code != "12153" || f.Type != tc.want || f.Body != "" || strings.Contains(err.Error(), "private-value") {
+					t.Fatalf("wrong denial for %s / %d", tc.want, status)
+				}
+			}
+			if calls != 1 {
+				t.Fatal("retried a rejected credential")
+			}
+		}
+	}
+	for _, body := range []string{`{"request_id":12153}`, `<html>12153</html>`, `{"msg":"reference 12153"}`} {
+		if renewalDenial(401, body) != nil {
+			t.Fatal("unrelated text taken as rejection")
+		}
+	}
+}
+
+func TestAdoptRotationIdentity(t *testing.T) {
+	prev := Credential{UID: "user", EnterpriseID: "tenant", Domain: "www.codebuddy.cn", AccessToken: "old", RefreshToken: "old-r"}.toProvider("a")
+	fresh := func() provider.Credential {
+		return Credential{UID: "user", EnterpriseID: "tenant", Domain: "www.codebuddy.cn", AccessToken: "new", RefreshToken: "new-r"}.toProvider("a")
+	}
+	if !AdoptRotation(prev, fresh()) {
+		t.Fatal("same account pair ignored")
+	}
+	for _, edit := range []func(*provider.Credential){
+		func(v *provider.Credential) { v.AccountID = "b" },
+		func(v *provider.Credential) { v.Provider = "other" },
+		func(v *provider.Credential) { v.Region = provider.RegionGlobal },
+		func(v *provider.Credential) { v.Fields["uid"] = "other" },
+		func(v *provider.Credential) { v.Fields["enterprise_id"] = "other" },
+		func(v *provider.Credential) { v.Fields["domain"] = "other" },
+		func(v *provider.Credential) { v.Fields["access_token"] = "old" },
+		func(v *provider.Credential) { v.Fields["refresh_token"] = "old-r" },
+		func(v *provider.Credential) { v.ExpiresAt = time.Now().Add(-time.Hour) },
+	} {
+		v := fresh()
+		edit(&v)
+		if AdoptRotation(prev, v) {
+			t.Fatal("unverified rotation")
+		}
+	}
+}
+
 func TestRenewalExpiryHints(t *testing.T) {
 	jwt := "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1900000100}`)) + ".sig"
 	got, err := decodeTokenData([]byte(`{"accessToken":"`+jwt+`","refreshToken":"`+jwt+`"}`), time.Now())

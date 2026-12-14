@@ -25,6 +25,20 @@ func (p *rejectedCatalog) FetchCatalog(ctx context.Context, c provider.Credentia
 	}
 	return nil, &provider.Failure{Status: p.status}
 }
+
+func TestCatalogAdoptsAlreadyCommittedRotation(t *testing.T) {
+	h := newHarness(t, time.Now(), account("a"))
+	p := &rejectedCatalog{fakeProvider: h.provider, status: 401}
+	cred := provider.Credential{AccountID: "a", Provider: "workbuddy", Region: "cn", Fields: map[string]string{"uid": "u", "access_token": "old", "refresh_token": "r"}}
+	latest := cred
+	latest.Fields = map[string]string{"uid": "u", "access_token": "refreshed", "refresh_token": "next"}
+	h.creds.byID["a"] = latest
+	models, got, err := h.scheduler.RetryRejectedCatalog(t.Context(), p, cred, &provider.Failure{Status: 401})
+	_, _, calls := p.counts()
+	if err != nil || len(models) != 1 || got.Field("access_token") != "refreshed" || calls != 0 || p.queries != 1 {
+		t.Fatal("should use new pair once without renewal", err)
+	}
+}
 func TestCatalogRecoveryOnEarlyRejection(t *testing.T) {
 	for _, mode := range []string{"recover", "missing", "denied", "busy", "persist-failure", "disabled", "rate-bound", "new-login"} {
 		t.Run(mode, func(t *testing.T) {
@@ -167,7 +181,7 @@ func TestCatalogDenialExpiresAndFollowsBinding(t *testing.T) {
 		t.Fatal("stale renewal evidence")
 	}
 	s.RecordCatalogStatus("a", 2, &provider.Failure{Status: 401, Code: "12153"})
-	if s.CatalogRenewalReason("a", 2) != "session_expired" {
-		t.Fatal("missing session evidence")
+	if s.CatalogRenewalReason("a", 2) != "refresh_12153" {
+		t.Fatal("misclassified ambiguous renewal denial")
 	}
 }

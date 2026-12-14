@@ -31,6 +31,30 @@ func (p *reloadProvider) Refresh(ctx context.Context, c provider.Credential) (pr
 	return p.refresh(ctx, c)
 }
 
+func TestRejectedWorkBuddyRefreshReadsConcurrentRotationOnce(t *testing.T) {
+	db := openTestStore(t)
+	const id = "rotating"
+	seedCredential(t, db, id, "workbuddy")
+	write := func(payload string) {
+		if err := db.UpsertCredential(t.Context(), store.Credential{AccountID: id, Format: "workbuddy-oauth-v1", Payload: []byte(payload)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"uid":"u","access_token":"a","refresh_token":"r"}`)
+	p := &reloadProvider{stubProvider: &stubProvider{family: "workbuddy"}}
+	p.refresh = func(context.Context, provider.Credential) (provider.Credential, error) {
+		write(`{"uid":"u","access_token":"new","refresh_token":"next"}`)
+		return provider.Credential{}, &provider.Failure{Status: 401, Code: "12153"}
+	}
+	registry := provider.NewRegistry()
+	registry.Register(p)
+	source := credentialSource{store: db, registry: registry}
+	got, err := source.CredentialForContext(t.Context(), id)
+	if err != nil || got.Field("access_token") != "new" || p.calls != 1 {
+		t.Fatal("did not adopt committed rotation", err)
+	}
+}
+
 func TestRequestCredentialReloadValidation(t *testing.T) {
 	for _, mode := range []string{"success", "mutated-input", "empty-result", "refresh-provider", "refresh-region", "replacement", "replacement-provider", "replacement-region", "account-provider", "account-region", "deleted", "initial-provider"} {
 		t.Run(mode, func(t *testing.T) {
