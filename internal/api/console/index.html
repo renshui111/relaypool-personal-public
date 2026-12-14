@@ -1186,14 +1186,14 @@
                 <div v-if="accounts.login.step==='form'" class="grid cols-2">
                   <div class="field"><label for="login-provider">登录平台</label><select id="login-provider" v-model="accounts.login.form.provider" @change="accounts.selectLoginProvider()"><option v-for="p in accounts.loginProviders" :key="p.id" :value="p.id">{{ p.name }}</option></select></div>
                   <div class="field"><label for="login-region">账号地区</label><select id="login-region" v-model="accounts.login.form.region"><option v-for="r in accounts.loginRegions" :key="r" :value="r">{{ r==='cn'?'国内':'国际' }}</option></select></div>
-                  <div class="field" v-if="!['muse-app','muse-code'].includes(accounts.login.form.provider)">
+                  <div class="field">
                     <label for="login-proxy">网关固定代理（可选）</label>
                     <input id="login-proxy" type="password" autocomplete="new-password" v-model="accounts.login.form.proxy_url" placeholder="留空沿用全局设置">
-                    <small class="dim">例如 http://host.docker.internal:7890。仅用于网关请求，授权网页使用浏览器网络。</small>
+                    <small class="dim">例如 http://host.docker.internal:7890。{{ accounts.login.form.provider==='muse-app' ? '独立浏览器也走此代理。支持 HTTP(S) 或免密 SOCKS5。' : '外部授权网页使用浏览器网络。' }}</small>
                   </div>
                   <div class="field"><label for="login-name">名称（可选）</label><input id="login-name" type="text" v-model="accounts.login.form.name" placeholder="留空自动命名"></div>
-                  <div class="note info" v-if="accounts.login.form.provider==='muse-code'" style="grid-column:1/-1">网关首次登录会下载并校验官方 Muse Code 程序（Windows 约 400 MB）。请在官方页面确认授权，完成后自动查询型号。</div>
-                  <div class="note info" v-if="accounts.login.form.provider==='muse-app'" style="grid-column:1/-1">请在网关主机上打开的独立 Edge 或 Chrome 窗口登录。登录状态保存在网关专用浏览器目录。仅在可信设备上使用，并限制账号池的访问权限。</div>
+                  <div class="note info" v-if="accounts.login.form.provider==='muse-code'" style="grid-column:1/-1">配置代理或使用无桌面容器时，网关会申请 Meta 设备码。请打开官方授权页核对设备码。桌面默认使用官方 Muse Code 程序，首次下载约 400 MB。</div>
+                  <div class="note info" v-if="accounts.login.form.provider==='muse-app'" style="grid-column:1/-1">内置登录需要网关主机有桌面和 Edge 或 Chrome。独立浏览器使用账号代理并保存独立登录目录。Docker Desktop 开启 WSLg 后，窗口会显示在 Windows 桌面。请在官网点击登录，完成后进入新对话。</div>
                   <div class="field" v-if="!['workbuddy','muse-app'].includes(accounts.login.form.provider)"><label for="login-models">{{ accounts.login.form.provider==='gemini' ? '可用型号（建议填写，订阅目录需手填）' : '账号可用型号（可选）' }}</label><input id="login-models" type="text" v-model="accounts.login.form.models" placeholder="填写实际模型 ID，多个用逗号分隔"></div>
                   <div class="field" v-if="['gemini','antigravity','grok'].includes(accounts.login.form.provider)"><label for="login-client">自己的 OAuth 客户端 ID</label><input id="login-client" type="text" v-model="accounts.login.form.client_id" autocomplete="off"></div>
                   <div class="field" v-if="['gemini','antigravity','grok'].includes(accounts.login.form.provider)"><label for="login-secret">对应客户端密钥（如需）</label><input id="login-secret" type="password" v-model="accounts.login.form.client_secret" autocomplete="off"></div>
@@ -1259,7 +1259,7 @@
                 <div class="grid cols-2">
                   <div class="field"><label for="field-5">名称</label><input id="field-5" type="text" v-model="accounts.form.name" placeholder="wb-cn-1"></div>
                   <div class="field"><label for="field-6">渠道</label><select id="field-6" v-model="accounts.form.provider" @change="accounts.selectProvider()"><option v-for="p in accounts.onboardingProviders" :key="p.id" :value="p.id">{{ p.name }}</option></select></div>
-                  <div class="field" v-if="!['muse-app','muse-code'].includes(accounts.form.provider)">
+                  <div class="field">
                     <label for="manual-proxy">网关固定代理（可选）</label>
                     <input id="manual-proxy" type="password" autocomplete="new-password" v-model="accounts.form.proxy_url" placeholder="留空沿用全局设置">
                     <small class="dim">检查模型目录时也会使用此代理。</small>
@@ -1671,7 +1671,7 @@
                   <button class="btn small" :disabled="accountDetail.egressBusy || !accountDetail.acc.egress.enabled || accountDetail.acc.egress.blocked" @click="accountDetail.changeEgress('test')">检测出口 IP</button>
                   <button v-if="accountDetail.acc.egress.enabled" class="btn small" :disabled="accountDetail.egressBusy" @click="accountDetail.changeEgress('inherit')">恢复全局</button>
                 </div>
-                <div class="dim">支持 HTTP、HTTPS 和 SOCKS5。绑定后代理失败不会直连。授权网页仍使用浏览器网络。手动检测仅通过已保存的代理访问 api.ipify.org，不发送账号凭证。</div>
+                <div class="dim">{{ accountDetail.acc.provider==='muse-app' ? '支持 HTTP(S) 或免密 SOCKS5。内置浏览器使用此代理。外部桥接只控制网关到桥接服务的连接。' : '支持 HTTP、HTTPS 和 SOCKS5。外部授权网页仍使用浏览器网络。' }} 代理失败不会直连。手动检测使用已保存的代理访问 api.ipify.org，不发送账号凭证。</div>
                 <div role="status" v-if="accountDetail.egressBusy || accountDetail.egressResult">{{ accountDetail.egressBusy ? '处理中…' : accountDetail.egressResult }}</div>
                 <div role="alert" v-if="accountDetail.egressError">{{ accountDetail.egressError }}</div>
               </template>

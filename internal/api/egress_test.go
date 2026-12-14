@@ -30,12 +30,6 @@ func TestEgressAllProviders(t *testing.T) {
 	for _, family := range s.registry.Families() {
 		t.Run(family, func(t *testing.T) {
 			a := s.newEgressRoute(family, "socks5://127.0.0.1:1080")
-			if family == "muse-app" || family == "muse-code" {
-				if a != nil {
-					t.Fatal("client bridge must not claim fixed proxy support")
-				}
-				return
-			}
 			b := s.newEgressRoute(family, "socks5://127.0.0.1:1080")
 			shared, _ := s.registry.Lookup(family)
 			if a == nil || b == nil || a.adapter.Family() != family || a.adapter == b.adapter || a.adapter == shared {

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"log"
 	"sync"
 	"time"
@@ -174,21 +173,34 @@ func (w *stateWriter) flush(parent context.Context) {
 	w.pending = map[string]pool.Item{}
 	w.mu.Unlock()
 
-	for id, item := range batch {
+	// Keep transactions short so a large pool cannot monopolize SQLite.
+	const chunkSize = 64
+	updates := make([]store.RuntimeUpdate, 0, min(len(batch), chunkSize))
+	persist := func() {
 		ctx, cancel := context.WithTimeout(parent, 3*time.Second)
-		err := w.store.UpdatePoolRuntime(ctx, id, runtimeFromItem(item))
-		cancel()
-		if err != nil {
-			log.Printf("api: persist runtime state for %s: %v", id, err)
-			// 临时写入故障保留最新快照，下一次定时刷盘重试，不扩大队列。
-			if !errors.Is(err, store.ErrNotFound) {
-				w.mu.Lock()
-				if _, newer := w.pending[id]; !newer {
-					w.pending[id] = item
+		defer cancel()
+		if err := w.store.FlushPoolRuntime(ctx, updates); err != nil {
+			log.Printf("api: persist %d account states: %v", len(updates), err)
+			// Rollback leaves the entire chunk pending. Never overwrite a newer
+			// notification that arrived while SQLite was busy.
+			w.mu.Lock()
+			for _, update := range updates {
+				if _, newer := w.pending[update.ID]; !newer {
+					w.pending[update.ID] = batch[update.ID]
 				}
-				w.mu.Unlock()
 			}
+			w.mu.Unlock()
 		}
+		updates = updates[:0]
+	}
+	for id, item := range batch {
+		updates = append(updates, store.RuntimeUpdate{ID: id, State: runtimeFromItem(item)})
+		if len(updates) == chunkSize {
+			persist()
+		}
+	}
+	if len(updates) > 0 {
+		persist()
 	}
 }
 

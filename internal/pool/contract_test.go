@@ -27,6 +27,7 @@ var runtimeStateFields = []string{
 	"ModelBackoff",
 	"ModelLastKind",
 	"Models",
+	"catalogIndex", // Derived from the retained or replacement catalog.
 	"ModelsAt",
 	"ProvenModels",
 	"StateVersion",

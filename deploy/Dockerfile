@@ -50,6 +50,7 @@ RUN go run ./scripts/collect-go-licenses.go /out/licenses/go
 
 # ---- runtime ----
 FROM alpine:3.22
+ARG MUSE_BROWSER=0
 
 # ca-certificates is required for the outbound TLS calls to the providers.
 # tzdata is required because check-in scheduling is expressed in LOCAL hours;
@@ -58,6 +59,7 @@ FROM alpine:3.22
 # 基础标签可能来自旧缓存；先升级系统包，避免保留已修复的 OpenSSL 漏洞。
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates tzdata \
+    && if [ "$MUSE_BROWSER" = "1" ]; then apk add --no-cache chromium font-noto-cjk; fi \
     && addgroup -S -g 10001 relaypool \
     && adduser -S -D -H -u 10001 -G relaypool relaypool \
     && mkdir -p /data /run/relaypool \
@@ -74,6 +76,7 @@ COPY prompts /app/prompts
 COPY internal/provider/subscriptions/NOTICE.md internal/provider/subscriptions/LICENSE-*.txt /app/licenses/subscriptions/
 COPY LICENSE NOTICE.md /app/licenses/
 COPY licenses/web /app/licenses/web/
+COPY licenses/docker /app/licenses/docker/
 COPY licenses/protocols /app/licenses/protocols/
 COPY licenses/huawei /app/licenses/huawei/
 COPY licenses/prompts /app/licenses/prompts/

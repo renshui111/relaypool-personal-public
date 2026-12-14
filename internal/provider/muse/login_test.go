@@ -162,31 +162,57 @@ func TestCodeCancel(t *testing.T) {
 		t.Fatal("cancelled session still active")
 	}
 }
-func TestAppBrowserLoginAndRestore(t *testing.T) {
+func TestAppBrowserLoginAndRestore(t *testing.T) { testAppBrowser(t, false) }
+func TestAppBrowserFixedProxy(t *testing.T)      { testAppBrowser(t, true) }
+func testAppBrowser(t *testing.T, proxied bool) {
 	if os.Getenv("RELAYPOOL_TEST_MUSE_BROWSER") != "1" {
 		t.Skip("requires local Chromium")
 	}
 	c := testClient(t, app)
-	c.headlessLogin = true
+	c.headlessLogin = os.Getenv("RELAYPOOL_TEST_MUSE_WINDOW") != "1"
 	var first atomic.Bool
+	var authenticated, challenge, direct atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/thread/new" {
+		if proxied {
+			// Chromium background CONNECTs are proxy requests, not origin hits.
+			if r.Method == http.MethodConnect {
+				w.WriteHeader(502)
+				return
+			}
+			if !r.URL.IsAbs() {
+				t.Error("expected absolute proxy URL")
+				w.WriteHeader(500)
+				return
+			}
+			if r.URL.Path != "/thread/new" && r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Header.Get("Proxy-Authorization") != "Basic dXNlcjpwYXNz" {
+				challenge.Add(1)
+				w.Header().Set("Proxy-Authenticate", `Basic realm="test"`)
+				w.WriteHeader(407)
+				return
+			}
+			authenticated.Add(1)
+		}
+		if r.URL.Path != "/thread/new" && r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
 		if _, err := r.Cookie("synthetic"); err != nil {
-			if !first.CompareAndSwap(false, true) {
+			if r.URL.Path != "/" || !first.CompareAndSwap(false, true) {
 				t.Error("session not restored")
 				http.Error(w, "login required", 401)
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: "synthetic", Value: "1", Path: "/", HttpOnly: true, MaxAge: 3600})
-			io.WriteString(w, "<html><body><textarea></textarea><button>Sign in</button><script>setTimeout(()=>location.reload(),100)</script></body></html>")
+			io.WriteString(w, "<html><head><title>Relaypool Muse test</title></head><body><p>Relaypool Muse test - no sign-in needed</p><textarea></textarea><button>Sign in</button><script>setTimeout(()=>location.replace('/thread/new'),300)</script></body></html>")
 			return
 		}
 
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, `<html><body>
+		io.WriteString(w, `<html><head><title>Relaypool Muse test</title></head><body><p>Relaypool Muse test - no sign-in needed</p>
  <script>
  document.write('<textarea></textarea><button aria-label="Send" onclick="reply()">Send</button><button aria-label="Settings" onclick="settings()">Settings</button>')
  function settings(){document.body.insertAdjacentHTML('beforeend','<div role="dialog">Usage<br>25% used</div>')}
@@ -204,6 +230,13 @@ func TestAppBrowserLoginAndRestore(t *testing.T) {
 	}))
 	defer up.Close()
 	c.site = up.URL
+	var origin *httptest.Server
+	if proxied {
+		origin = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { direct.Add(1); w.WriteHeader(500) }))
+		defer origin.Close()
+		c.site = origin.URL
+		c.proxyURL = strings.Replace(up.URL, "://", "://user:pass@", 1)
+	}
 	cred := authorize(t, c)
 	ctx, stop := context.WithTimeout(t.Context(), 65*time.Second)
 	defer stop()
@@ -254,6 +287,16 @@ func TestAppBrowserLoginAndRestore(t *testing.T) {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
+	}
+	if proxied {
+		if authenticated.Load() < 7 || challenge.Load() == 0 || direct.Load() != 0 {
+			t.Fatalf("auth=%d challenge=%d direct=%d", authenticated.Load(), challenge.Load(), direct.Load())
+		}
+		up.Close()
+		before := direct.Load()
+		if err := c.page(ctx, cred.Field("muse_profile"), false, func(context.Context) error { return nil }); err == nil || direct.Load() != before {
+			t.Fatal("proxy outage bypassed")
+		}
 	}
 	c.Forget(cred.Field("muse_profile"))
 	if _, err := os.Stat(filepath.Join(c.root, "profiles", cred.Field("muse_profile"))); !os.IsNotExist(err) {

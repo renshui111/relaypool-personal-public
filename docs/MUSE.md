@@ -4,19 +4,51 @@
 
 在「账号池 → 接入账号 → 浏览器一键授权」选择 **Muse Code 客户端** 或 **Muse App 客户端**，点击「开始浏览器授权」。保持控制台打开，在网关主机完成本人授权，最长等待 15 分钟。两个适配器都随网关启动，无需另开端口、部署 Python 服务或填写桥接密钥。授权过期后在账号详情页重新授权。原有桥接账号重新授权成功后会切换为内置模式，取消会保留原凭证。
 
+### Windows Docker Desktop 直接弹窗
+
+需要 Docker Desktop 的 Linux 容器、WSL 2 和可用的 WSLg 图形会话。默认轻量镜像保留原有权限。要启用弹窗，请在项目目录使用以下命令。已有实例请先备份数据。
+
+```powershell
+docker compose -f compose.yml -f compose.wslg.yml config --quiet
+docker compose -f compose.yml -f compose.wslg.yml up -d --build --wait
+```
+
+Windows 本机可以在未提交的 `.env` 中指定 `COMPOSE_FILE=compose.yml;compose.wslg.yml`，之后日常使用 `docker compose` 即可。显式使用 `-f compose.yml` 会忽略图形配置。不要同时运行两个使用同一数据库的实例。
+
+1. 打开控制台，在浏览器授权中选择 Muse App 和国际站。按需填写固定代理。网关会在运行 Docker Desktop 的 Windows 桌面上打开独立 Chromium 窗口。
+2. 在官网首页点击 **Log in**，完成本人授权，进入新对话。首次进入不直接请求未登录时会返回 401 的对话地址。窗口关闭后网关重新打开独立目录验证会话恢复。
+3. 返回账号详情检测出口。内置浏览器的实际登录、对话、额度和媒体使用同一固定代理。支持 HTTP(S) 和免密 SOCKS5，代理密码不出现在浏览器启动参数中。浏览器授权期间、生成视频以及浏览器忙碌时不能修改出口。
+
+图形版额外安装 Chromium 和中文字体，只读挂载 WSLg 的 Wayland 套接字，不挂载宿主浏览器目录或 Docker 管理套接字，不新增监听端口。保留非 root、只读根目录、禁止提权、丢弃全部 Linux 能力及浏览器沙箱。图形版使用调整过的系统调用过滤配置，允许 Chromium 在用户命名空间内建立隔离环境。仅在受信任的本机使用，容器进程可以连接桌面显示服务。
+
+如果启动时提示 `wayland-0` 不存在，请检查 WSLg 会话和 Docker Desktop 后端。重启 WSL 或 Docker Desktop 后显示套接字可能重新创建，必要时用相同的两个配置文件加 `--force-recreate` 重建网关。回到轻量版可移除本机 `COMPOSE_FILE` 设置，使用 `docker compose -f compose.yml up -d --build --wait`。勿使用 `down -v`。
+
+### 图形版复测
+
+构建待测镜像后执行下列命令。脚本会弹出真正的 Muse 官网窗口，测试期间不要登录。它使用随机本机端口、空白临时数据库及临时浏览器目录，验证浏览器进程、取消授权和目录清理，最后移除测试容器。
+
+```powershell
+docker build -f deploy/Dockerfile --build-arg MUSE_BROWSER=1 -t relaypool:wslg-candidate .
+./scripts/test-muse-wslg.ps1
+```
+
+`RELAYPOOL_TEST_MUSE_WINDOW=1` 配合 `RELAYPOOL_TEST_MUSE_BROWSER=1` 可用交互窗口跑模拟站点，包含代理认证、登录恢复、聊天、额度、图像、视频和代理断开。`RELAYPOOL_TEST_MUSE_LANDING=1` 开启真实官网首页可见性检查，`RELAYPOOL_TEST_MUSE_IP=1` 通过只转发到 ipify 的临时本机代理检测出口。两项联网检查均不提交用户凭证。设备授权流程使用模拟响应测试，没有核验真实账号订阅和生成质量。
+
 ### Windows 本机运行
 
 在项目根目录使用 `go build -o relaypool.exe ./cmd/server` 编译，或使用已构建的 Windows 程序。在程序目录运行 `.\relaypool.exe`，另开终端在同一目录用 `.\relaypool.exe -show-api-key` 查看本机管理密钥。在 [管理台](http://127.0.0.1:8787/console/) 登录。默认数据路径相对于启动目录，建议固定为较短的本地路径。默认 Docker 容器没有可交互桌面，容器数据卷与本机默认数据目录彼此独立。
 
 ### Muse Code
 
-首次使用会根据系统和架构下载官方 Muse Code 1.4.28-R10562.1 登录程序（Windows x64 约 400 MiB），按内置清单校验大小和 SHA-256 后缓存在数据目录的 `muse/bin`。已有官方程序时，可将 `RELAYPOOL_MUSE_CLI` 设为可信可执行文件的绝对路径。网关仅在授权期间执行 [muse login](https://dev.meta.ai/docs/muse-code/auth)，使用专用临时目录，不使用开发机原有登录文件。请在官方页面核对并批准登录。
+配置固定代理、图形容器显式设置 `RELAYPOOL_MUSE_DEVICE_LOGIN=1` 或无桌面的 Linux 默认环境下，网关使用 Meta 设备授权。在管理台打开官方链接并核对设备码。轮询遵循平台间隔，收到降速提示延长等待，拒绝、超时或取消会终止。网关仅在内存中使用本次设备授权令牌换取模型密钥，浏览器授权页面使用你自己的网络。代理失败不会切换为 CLI 或直连。
+
+桌面版未指定代理时，首次使用会根据系统和架构下载官方 Muse Code 1.4.28-R10562.1 登录程序（Windows x64 约 400 MiB），按内置清单校验大小和 SHA-256 后缓存在数据目录的 `muse/bin`。已有官方程序时，可将 `RELAYPOOL_MUSE_CLI` 设为可信可执行文件的绝对路径。网关仅在授权期间执行 [muse login](https://dev.meta.ai/docs/muse-code/auth)，使用专用临时目录，不使用开发机原有登录文件。请在官方页面核对并批准登录。
 
 只保存本次授权取得的模型密钥和型号清单。账号必须能读取 Meta 模型目录才会入池。建议将型号留空，让网关自动选择目录中的聊天型号。指定型号必须在目录内。目录不保证推理权限，仍可在详情页按型号测试。限额来自上游响应头，缺失时显示未知。
 
 ### Muse App
 
-网关主机须有可交互桌面及 Edge 或 Chrome，可通过 `RELAYPOOL_MUSE_BROWSER` 指定浏览器绝对路径。在网关打开的独立窗口登录 [Muse App](https://muse.ai/)，进入对话页后等待窗口自动关闭。网关会重启浏览器验证登录能恢复，再将账号加入池中。远程控制台不会把主机上的登录窗口转发到另一台电脑。
+网关主机须有可交互桌面及 Edge、Chrome 或 Chromium，可通过 `RELAYPOOL_MUSE_BROWSER` 指定浏览器绝对路径。在网关打开的独立窗口登录 [Muse App](https://muse.ai/)，进入对话页后等待窗口自动关闭。网关会重启浏览器验证登录能恢复，再将账号加入池中。远程控制台不会把主机上的登录窗口转发到另一台电脑。
 
 - 每个账号独占数据目录下的 `muse/profiles` 子目录。浏览器管理站点数据，网关凭证库仅保存目录标识和型号。限制目录、备份及网关访问权限，勿提交到 Git。账号删除或替换会清理旧目录。退出远端设备会话请使用平台账号设置。
 - 同一账号的浏览器操作串行执行。每次打开新对话，`muse-chat` 接收纯文本。流式请求在回复完成后一次发送 SSE。网关不自动批准网页上的操作确认。设置页可读时展示套餐已用和剩余百分比。

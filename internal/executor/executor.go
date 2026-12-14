@@ -415,7 +415,7 @@ func (e *Executor) newRouteLoop(req Request) *routeLoop {
 	if req.SingleAttempt || req.OnlyAccount != "" {
 		attempts = 1
 	}
-	if e.pool != nil {
+	if e.pool != nil && attempts > 1 {
 		// Size the budget to the pool but never exceed the configured cap: a
 		// single account should not be retried MaxAttempts times.
 		route := pool.RouteQuery{
@@ -425,7 +425,7 @@ func (e *Executor) newRouteLoop(req Request) *routeLoop {
 			AllowedProviders: req.AllowedProviders,
 			AllowedAccounts:  req.AllowedAccounts,
 		}
-		if size := e.pool.LenRoute(route); size > 0 && size < attempts {
+		if size := e.pool.CountRoute(route, attempts); size > 0 && size < attempts {
 			attempts = size
 		}
 	}

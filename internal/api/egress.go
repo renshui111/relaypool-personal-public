@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/relaypool/relaypool/internal/provider"
+	"github.com/relaypool/relaypool/internal/provider/compatible"
+	"github.com/relaypool/relaypool/internal/provider/muse"
 	"github.com/relaypool/relaypool/internal/store"
 )
 
@@ -32,7 +34,7 @@ type egressRoutes struct {
 }
 
 func supportsEgress(family string) bool {
-	return family != "muse-app" && family != "muse-code"
+	return family != ""
 }
 
 func (routes *egressRoutes) set(id string, route *egressRoute) {
@@ -104,7 +106,7 @@ func (s *Server) newEgressRoute(family, raw string) *egressRoute {
 		return nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.Opaque != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") || strings.ContainsAny(u.Hostname(), "%@") {
+	if err != nil || u.Hostname() == "" || u.Opaque != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") || strings.ContainsAny(u.Hostname(), "%@;,=") {
 		return nil
 	}
 	switch u.Scheme {
@@ -132,6 +134,23 @@ func (s *Server) newEgressRoute(family, raw string) *egressRoute {
 	}
 	cfg := s.cfg
 	cfg.Upstream.ProxyURL = u.String()
+	if family == "muse-app" || family == "muse-code" {
+		original, _ := s.registry.Lookup(family)
+		c, ok := original.(*muse.Client)
+		if !ok {
+			return nil
+		}
+		if family == "muse-app" && strings.HasPrefix(u.Scheme, "socks") && u.User != nil {
+			return nil
+		}
+		opts := compatible.Config{Timeout: cfg.Upstream.Timeout, HeaderTimeout: cfg.Upstream.HeaderTimeout, IdleTimeout: cfg.Upstream.IdleTimeout, ProxyURL: cfg.Upstream.ProxyURL}
+		for _, profile := range compatible.Profiles() {
+			if profile.ID == family {
+				return &egressRoute{proxy: u, adapter: c.Routed(compatible.NewFor(family, profile.DefaultBaseURL, opts), opts)}
+			}
+		}
+		return nil
+	}
 	adapter, err := buildProviders(cfg, family).Lookup(family)
 	if err != nil {
 		return nil
@@ -158,11 +177,19 @@ func (s *Server) egressAccount(w http.ResponseWriter, r *http.Request) (store.Ac
 		writeError(w, 500, "internal_error", "读取账号失败")
 		return store.Account{}, false
 	}
-	if !supportsEgress(account.Provider) {
-		writeError(w, 400, "unsupported_provider", "此渠道的独立客户端无法由网关控制出口")
+	if !s.registry.Has(account.Provider) {
+		writeError(w, 400, "unsupported_provider", "账号渠道未注册")
 		return store.Account{}, false
 	}
 	return account, true
+}
+
+func writeProxyProblem(w http.ResponseWriter, family string) {
+	msg := "请填写有效的 HTTP、HTTPS 或 SOCKS5 代理地址和端口"
+	if family == "muse-app" {
+		msg = "Muse App 支持 HTTP(S) 或免密 SOCKS5，请检查协议、地址和端口"
+	}
+	writeError(w, 400, "invalid_proxy", msg)
 }
 
 func (s *Server) prepareEgress(w http.ResponseWriter, r *http.Request, family, raw string) (*egressRoute, bool) {
@@ -179,7 +206,7 @@ func (s *Server) prepareEgress(w http.ResponseWriter, r *http.Request, family, r
 	}
 	route := s.newEgressRoute(family, raw)
 	if route == nil {
-		writeError(w, 400, "invalid_proxy", "请检查代理地址和渠道是否支持固定出口")
+		writeProxyProblem(w, family)
 		return nil, false
 	}
 	return route, true
@@ -238,11 +265,26 @@ func (s *Server) handleAccountEgress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "account_busy", "请等账号授权和调用完成后再修改出口")
 		return
 	}
+	if account.Provider == "muse-app" && account.AuthType == "oauth" && account.HasCredential {
+		original, _ := s.registry.Lookup("muse-app")
+		if app, ok := original.(*muse.Client); ok {
+			record, err := s.store.GetCredential(r.Context(), id)
+			if err != nil {
+				writeError(w, 500, "internal_error", "读取 Muse 登录状态失败")
+				return
+			}
+			cred, err := app.DecodeCredential(record.Payload)
+			if err == nil && app.ProfileBusy(cred.Field("muse_profile")) {
+				writeError(w, 409, "account_busy", "请等 Muse 浏览器或视频任务结束后再修改出口")
+				return
+			}
+		}
+	}
 	var route *egressRoute
 	if !req.Inherit {
 		route = s.newEgressRoute(account.Provider, req.ProxyURL)
 		if route == nil {
-			writeError(w, 400, "invalid_proxy", "请填写有效的 HTTP、HTTPS 或 SOCKS5 代理地址和端口")
+			writeProxyProblem(w, account.Provider)
 			return
 		}
 		if !s.store.CredentialsEncrypted() {
@@ -287,7 +329,20 @@ func (s *Server) handleTestEgress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "proxy_required", "请先保存有效代理")
 		return
 	}
-	ip, err := probeEgress(r.Context(), route.proxy)
+	// A built-in App account actually uses Chromium, not Go's HTTP client.
+	var ip string
+	var err error
+	if app, ok := route.adapter.(*muse.Client); ok && account.Provider == "muse-app" && account.AuthType == "oauth" {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		var body []byte
+		body, err = app.ProbeIP(ctx)
+		if err == nil {
+			ip, err = parseProbeIP(body)
+		}
+	} else {
+		ip, err = probeEgress(r.Context(), route.proxy)
+	}
 	if s.egress.get(account.ID) != route {
 		writeError(w, 409, "proxy_changed", "出口已变化，请重新检测")
 		return
@@ -318,11 +373,18 @@ func probeEgress(ctx context.Context, proxy *url.URL) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
+	if resp.StatusCode != 200 || err != nil {
+		return "", errors.New("invalid IP response")
+	}
+	return parseProbeIP(body)
+}
+
+func parseProbeIP(body []byte) (string, error) {
 	var result struct {
 		IP string `json:"ip"`
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
-	if resp.StatusCode != 200 || err != nil || len(body) > 1024 || json.Unmarshal(body, &result) != nil {
+	if len(body) > 1024 || json.Unmarshal(body, &result) != nil {
 		return "", errors.New("invalid IP response")
 	}
 	ip, err := netip.ParseAddr(result.IP)

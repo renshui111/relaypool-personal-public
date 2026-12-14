@@ -40,6 +40,7 @@ func (s *Server) museProfileCleanup(ctx context.Context, id string) func() {
 	if !ok || item.Provider != "muse-app" {
 		return noop
 	}
+	// Routed clients share this profile owner. Cleanup must also work for a damaged proxy binding.
 	p, _ := s.registry.Lookup("muse-app")
 	c, ok := p.(*muse.Client)
 	if !ok {

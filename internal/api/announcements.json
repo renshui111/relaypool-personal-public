@@ -1,23 +1,43 @@
 {
-  "release": "2026.12.14.1",
+  "release": "2026.12.14.2",
   "published_on": "2026-12-14",
-  "title": "账号独立网络出口",
-  "summary": "在账号详情或首次浏览器授权时绑定固定代理。未绑定的账号沿用原有网络设置。",
+  "title": "账号池性能与 Muse 登录",
+  "summary": "优化大账号池选取和状态写入。Muse App 与 Muse Code 现在可以绑定固定代理。",
   "changes": [
     {
-      "title": "独立连接池",
-      "description": "绑定后，网关的模型调用、额度查询、续期和重新授权请求使用该账号的代理。代理不可用时不会自动切回直连。"
+      "title": "加快账号选取",
+      "description": "模型目录建立索引，白名单按请求匹配，按批保存健康状态。共享额度组在重新加载时统一恢复冷却期限。"
     },
     {
-      "title": "手动检测出口",
-      "description": "通过已保存代理向 api.ipify.org 查询 IP，提示最近 15 分钟检测到的重复出口。检测不携带平台凭证。"
+      "title": "Docker 弹窗登录",
+      "description": "Windows 上通过 Docker Desktop 的 WSLg 配置打开独立 Chromium 窗口。从 Muse 官网首页登录，网关重新打开对话页验证登录状态。"
     },
     {
-      "title": "适用范围",
-      "description": "授权网页遵循浏览器网络设置。Muse App 和 Muse Code 的独立进程暂不支持此功能。固定代理无法保证独立公网 IP 或账号可用性。"
+      "title": "固定出口",
+      "description": "Muse App 的独立浏览器使用 HTTP(S) 或免密 SOCKS5 代理。Muse Code 绑定代理后使用 Meta 设备授权。请核对设备码并在官方页面完成授权。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.14.1",
+      "published_on": "2026-12-14",
+      "title": "账号独立网络出口",
+      "summary": "在账号详情或首次浏览器授权时绑定固定代理。未绑定的账号沿用原有网络设置。",
+      "changes": [
+        {
+          "title": "独立连接池",
+          "description": "绑定后，网关的模型调用、额度查询、续期和重新授权请求使用该账号的代理。代理不可用时不会自动切回直连。"
+        },
+        {
+          "title": "手动检测出口",
+          "description": "通过已保存代理向 api.ipify.org 查询 IP，提示最近 15 分钟检测到的重复出口。检测不携带平台凭证。"
+        },
+        {
+          "title": "适用范围",
+          "description": "授权网页遵循浏览器网络设置。Muse App 和 Muse Code 的独立进程暂不支持此功能。固定代理无法保证独立公网 IP 或账号可用性。"
+        }
+      ]
+    },
     {
       "release": "2026.12.13.2",
       "published_on": "2026-12-13",

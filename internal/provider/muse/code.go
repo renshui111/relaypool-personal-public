@@ -133,6 +133,15 @@ func (c *Client) codeCatalog(ctx context.Context, cred provider.Credential) ([]p
 }
 
 func (c *Client) loginCode(ctx context.Context, o provider.BrowserLoginOptions, a *attempt) ([]byte, error) {
+	// A bound route must not depend on whether a particular CLI honors proxy
+	// environment variables. The device flow also works in headless containers.
+	if c.proxyURL != "" || os.Getenv("RELAYPOOL_MUSE_DEVICE_LOGIN") == "1" || (runtime.GOOS == "linux" && os.Getenv("RELAYPOOL_MUSE_CLI") == "" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "") {
+		key, err := c.deviceLogin(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		return c.verifyCodeKey(ctx, o, a, key)
+	}
 	a.report("正在准备并校验官方 Muse Code 登录程序，首次运行可能需要几分钟。")
 	exe, err := c.binary(ctx)
 	if err != nil {
@@ -187,6 +196,9 @@ func (c *Client) loginCode(ctx context.Context, o provider.BrowserLoginOptions, 
 	if key == "" {
 		return nil, errors.New("登录完成，但账号未获得模型调用密钥")
 	}
+	return c.verifyCodeKey(ctx, o, a, key)
+}
+func (c *Client) verifyCodeKey(ctx context.Context, o provider.BrowserLoginOptions, a *attempt, key string) ([]byte, error) {
 	a.report("正在用本次授权查询 Meta 型号。")
 	verify, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()

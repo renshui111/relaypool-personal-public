@@ -103,6 +103,8 @@ type ModelInfo struct {
 // runtime health observed by the executor, and per-model state that isolates
 // one model's failures from the rest of the account.
 type Item struct {
+	// Canonical IDs of Models, immutable and shared only inside the pool.
+	catalogIndex             map[string]struct{}
 	Quality                  Quality
 	ReserveUntil             time.Time
 	ReserveLabel             string
@@ -179,6 +181,7 @@ type Item struct {
 // are copied because callers must not observe concurrent mutation.
 func (i Item) Clone() Item {
 	out := i
+	out.catalogIndex = nil
 	out.Models = cloneStrings(i.Models)
 	out.ProvenModels = cloneStrings(i.ProvenModels)
 	out.ModelDownUntil = cloneTimeMap(i.ModelDownUntil)
@@ -239,6 +242,9 @@ func cloneStringMap(in map[string]string) map[string]string {
 // RouteQuery selects candidates for one request. Empty fields are not
 // filtered; Excluded is honoured before anything else.
 type RouteQuery struct {
+	prepared  bool
+	canonical string
+	accounts  map[string]struct{}
 	// PublicModel is the model the client asked for. Empty or "auto" matches
 	// any account regardless of catalog.
 	PublicModel string
@@ -269,7 +275,33 @@ func routeModel(model string) string {
 	return id
 }
 
+func (q RouteQuery) prepare() RouteQuery {
+	if q.prepared {
+		return q
+	}
+	q.prepared = true
+	q.canonical = routeModel(q.PublicModel)
+	if len(q.AllowedAccounts) > 8 {
+		q.accounts = make(map[string]struct{}, len(q.AllowedAccounts))
+		for _, id := range q.AllowedAccounts {
+			q.accounts[id] = struct{}{}
+		}
+	}
+	return q
+}
+
+func (q RouteQuery) model() string {
+	if q.prepared {
+		return q.canonical
+	}
+	return routeModel(q.PublicModel)
+}
+
 func itemHasCatalogModel(item Item, want string) bool {
+	if item.catalogIndex != nil {
+		_, ok := item.catalogIndex[want]
+		return ok
+	}
 	if want == "" || item.Models == nil {
 		return false
 	}
@@ -296,8 +328,7 @@ func itemHasProvenModel(item Item, want string) bool {
 // itemCouldServeModel reports whether an account is even a candidate for a
 // model. Unknown catalogs fail open so a freshly added account is usable
 // before its first catalog refresh completes.
-func itemCouldServeModel(item Item, publicModel string) bool {
-	want := routeModel(publicModel)
+func itemCouldServeModel(item Item, want string) bool {
 	if want == "" {
 		return true
 	}
@@ -325,7 +356,7 @@ func (i Item) AccountDownUntil() time.Time {
 
 // itemModelDown reports whether this model is cooling down for this account.
 func itemModelDown(item Item, q RouteQuery, now time.Time) bool {
-	want := routeModel(q.PublicModel)
+	want := q.model()
 	if item.modelReserve(want).After(now) {
 		return true
 	}
@@ -356,14 +387,14 @@ func resumeAt(item Item, q RouteQuery) time.Time {
 	if until := item.AccountDownUntil(); !until.IsZero() {
 		resume = until
 	}
-	if want := routeModel(q.PublicModel); want != "" && item.ModelDownUntil != nil {
+	if want := q.model(); want != "" && item.ModelDownUntil != nil {
 		if until, ok := item.ModelDownUntil[want]; ok {
 			if resume.IsZero() || until.After(resume) {
 				resume = until
 			}
 		}
 	}
-	if until := item.modelReserve(routeModel(q.PublicModel)); until.After(resume) {
+	if until := item.modelReserve(q.model()); until.After(resume) {
 		resume = until
 	}
 	return resume
@@ -372,7 +403,11 @@ func resumeAt(item Item, q RouteQuery) time.Time {
 // routeMatches applies the provider/region/allowed filters. A query with an
 // empty filter does not constrain that dimension.
 func routeMatches(item Item, q RouteQuery) bool {
-	if q.AllowedAccounts != nil {
+	if q.accounts != nil {
+		if _, ok := q.accounts[item.ID]; !ok {
+			return false
+		}
+	} else if q.AllowedAccounts != nil {
 		found := false
 		for _, id := range q.AllowedAccounts {
 			if id == item.ID {
@@ -418,7 +453,7 @@ func routeMatches(item Item, q RouteQuery) bool {
 // 重试提示可以参考刚尝试过的账号，但禁用或未就绪的账号不会自动恢复。
 func routeHintMatches(item Item, q RouteQuery) bool {
 	q.Excluded = nil
-	return routeMatches(item, q) && itemCouldServeModel(item, q.PublicModel)
+	return routeMatches(item, q) && itemCouldServeModel(item, q.model())
 }
 
 func itemWeight(item Item) int {

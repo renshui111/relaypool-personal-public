@@ -182,6 +182,7 @@ type Diagnosis struct {
 }
 
 func (p *Pool) Diagnose(q RouteQuery) []Diagnosis {
+	q = q.prepare()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
@@ -207,12 +208,12 @@ func (p *Pool) Diagnose(q RouteQuery) []Diagnosis {
 			row.Reason = "credential_revoked"
 		case it.Ready != nil && !*it.Ready:
 			row.Reason = "not_ready"
-		case !itemCouldServeModel(it, q.PublicModel):
+		case !itemCouldServeModel(it, q.model()):
 			row.Reason = "model_missing"
 		case resumeAt(it, q).After(now):
 			row.Until = resumeAt(it, q)
 			row.Reason = "cooldown"
-			if row.Until.Equal(it.ReserveUntil) || row.Until.Equal(it.modelReserve(routeModel(q.PublicModel))) {
+			if row.Until.Equal(it.ReserveUntil) || row.Until.Equal(it.modelReserve(q.model())) {
 				row.Reason = "reserve"
 			}
 		case itemSaturated(it):

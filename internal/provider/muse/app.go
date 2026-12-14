@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -88,18 +89,47 @@ func (c *Client) page(ctx context.Context, id string, login bool, run func(conte
 	} else if st, err := os.Lstat(path); err != nil || !st.IsDir() {
 		return provider.ErrNotReady
 	}
+	// The anonymous thread endpoint may return a JSON 401 without any login
+	// controls. Start on the public landing page and verify a new thread only
+	// after the user has authenticated.
+	target := c.site + "/thread/new"
+	if login {
+		target = c.site + "/"
+	}
+	return c.browser(ctx, path, !login || c.headlessLogin, target, run)
+}
+
+func (c *Client) browser(ctx context.Context, path string, headless bool, target string, run func(context.Context) error) error {
 	opts := []chromedp.ExecAllocatorOption{chromedp.UserDataDir(path), chromedp.Flag("profile-directory", "Default"), chromedp.NoFirstRun, chromedp.NoDefaultBrowserCheck, chromedp.Flag("disable-sync", true), chromedp.Flag("disable-extensions", true), chromedp.Flag("no-sandbox", false), chromedp.WindowSize(1250, 900)}
 	if p := browserPath(); p != "" {
 		opts = append(opts, chromedp.ExecPath(p))
 	}
-	if !login || c.headlessLogin {
+	proxy, err := browserProxy(c.proxyURL)
+	if err != nil {
+		return err
+	}
+	if proxy != nil {
+		// No direct fallback, including the implicit Chromium loopback exception.
+		opts = append(opts, chromedp.ProxyServer(proxy.Scheme+"://"+proxy.Host),
+			chromedp.Flag("proxy-bypass-list", "<-loopback>"), chromedp.Flag("disable-quic", true),
+			chromedp.Flag("disable-background-networking", true), chromedp.Flag("force-webrtc-ip-handling-policy", "disable_non_proxied_udp"))
+	}
+	if !headless && runtime.GOOS == "linux" && os.Getenv("WAYLAND_DISPLAY") != "" {
+		opts = append(opts, chromedp.Flag("ozone-platform", "wayland"), chromedp.Flag("disable-gpu", true))
+	}
+	if headless {
 		opts = append(opts, chromedp.Flag("headless", "new"), chromedp.Flag("disable-gpu", true))
 	}
 	alloc, release := chromedp.NewExecAllocator(ctx, opts...)
 	defer release()
 	tab, closeTab := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closeTab()
-	if err := chromedp.Run(tab, chromedp.Navigate(c.site+"/thread/new")); err != nil {
+	if proxy != nil && proxy.User != nil {
+		if err := browserProxyAuth(tab, proxy); err != nil {
+			return errors.New("无法启动 Muse 浏览器代理认证")
+		}
+	}
+	if err := chromedp.Run(tab, chromedp.Navigate(target)); err != nil {
 		return errors.New("无法打开 Muse 独立窗口，请确认网关主机已安装 Edge 或 Chrome 并可访问 muse.ai")
 	}
 	defer func() {
@@ -111,7 +141,7 @@ func (c *Client) page(ctx context.Context, id string, login bool, run func(conte
 }
 func literal(s string) string { b, _ := json.Marshal(s); return string(b) }
 func (c *Client) ready(ctx context.Context, login bool) error {
-	js := `(()=>{if(location.origin!==` + literal(c.site) + ` || !location.pathname.startsWith('/thread/'))return false;
+	js := `(()=>{if(location.origin!==` + literal(c.site) + ` || !(location.pathname.startsWith('/thread/') || (` + strconv.FormatBool(login) + ` && location.pathname==='/')))return false;
  const field=document.querySelector("textarea"),shell=document.querySelector("[data-hatch-shell-hydration-state]");
  return document.readyState==="complete" && !document.body.innerText.includes("Connecting...") && !!field && field.offsetWidth>0 && !field.disabled && (!shell || shell.dataset.hatchShellHydrationState==="hydrated") &&
  !!document.querySelector('[data-testid="hatch-dock-more"],button[aria-label="Settings"],button[aria-label="设置"],button[aria-label="設定"]') &&
@@ -132,6 +162,9 @@ func (c *Client) ready(ctx context.Context, login bool) error {
 	}
 }
 func (c *Client) loginApp(ctx context.Context, id string, o provider.BrowserLoginOptions, a *attempt) ([]byte, error) {
+	if runtime.GOOS == "linux" && !c.headlessLogin && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return nil, errors.New("当前网关没有桌面。请启用 Docker 的 WSLg 配置，在 Windows 桌面版打开登录，或手动添加已授权的 Muse App 桥接地址")
+	}
 	a.report("请在网关主机的独立浏览器中登录 Muse App，进入新对话页后会自动保存。")
 	err := c.page(ctx, id, true, func(tab context.Context) error {
 		if err := c.ready(tab, true); err != nil {

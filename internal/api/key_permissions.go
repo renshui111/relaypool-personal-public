@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
 
 	"github.com/relaypool/relaypool/internal/pool"
@@ -182,7 +181,6 @@ func (s *Server) permittedRouteAccounts(w http.ResponseWriter, r *http.Request, 
 	if p.AllAccounts && p.AllModels {
 		return nil, true
 	}
-	ids := []string{}
 	// 每次请求只构建一次白名单索引，不随账号数量重复解析全部模型规则。
 	accounts := make(map[string]struct{}, len(p.AccountIDs))
 	for _, id := range p.AccountIDs {
@@ -205,17 +203,17 @@ func (s *Server) permittedRouteAccounts(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 	}
-	for _, item := range s.pool.Items() {
-		_, accountAllowed := accounts[item.ID]
-		if (p.AllAccounts || accountAllowed) && (channel == "" || item.Provider == channel) && (allChannels || channels[item.Provider]) {
-			ids = append(ids, item.ID)
-		}
+	if p.AllAccounts {
+		accounts = nil
 	}
+	if allChannels {
+		channels = nil
+	}
+	ids := s.pool.PermittedIDs(accounts, channel, channels)
 	if len(ids) == 0 {
 		writeError(w, 403, "key_permission_denied", "当前密钥未获准调用这个账号或模型")
 		return nil, false
 	}
-	sort.Strings(ids)
 	return ids, true
 }
 

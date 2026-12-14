@@ -1,6 +1,8 @@
 package pool
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -532,6 +534,7 @@ func (p *Pool) mergeModels(id string, binding *uint64, models []string) {
 		merged = append(merged, m)
 	}
 	item.Models = merged
+	item.catalogIndex = seen
 	item.ModelsAt = time.Now()
 	item.StateVersion++
 }
@@ -571,6 +574,7 @@ func (p *Pool) SetConfiguredModels(id string, models []string) {
 		item.ProvenModels = nil
 	}
 	item.Models = cleaned
+	item.catalogIndex = seen
 	item.ModelsAt = time.Now()
 	item.StateVersion++
 	snapshot := item.Clone()
@@ -585,22 +589,76 @@ func (p *Pool) SetConfiguredModels(id string, models []string) {
 // those fields; without that, every config refresh would silently clear an
 // active cooldown and re-hammer a dead account.
 func (p *Pool) SyncFromStore(items []Item) {
+	// Sort indices, never mutate or reorder the caller's slice. Build indexes
+	// outside the scheduling lock and share identical consecutive catalogs.
+	order := make([]int, len(items))
 	want := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		want[item.ID] = struct{}{}
+	for i := range items {
+		order[i] = i
+		want[items[i].ID] = struct{}{}
 	}
-
+	sort.SliceStable(order, func(i, j int) bool { return items[order[i]].ID < items[order[j]].ID })
+	indexes := make([]map[string]struct{}, len(items))
+	for i := range items {
+		if items[i].Models == nil {
+			continue
+		}
+		if i > 0 && indexes[i-1] != nil && slices.Equal(items[i-1].Models, items[i].Models) {
+			indexes[i] = indexes[i-1]
+			continue
+		}
+		it := items[i]
+		it.catalogIndex = nil
+		it.indexCatalog()
+		indexes[i] = it.catalogIndex
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// 一次同步只持锁一次，避免调度器看到账号删除和更新之间的半成品。
-	for index := len(p.items) - 1; index >= 0; index-- {
-		existing := p.items[index]
-		if _, ok := want[existing.ID]; !ok {
-			p.removeLocked(existing.ID)
+	// Compact deleted rows once instead of repeatedly shifting the full slice.
+	retained := p.items[:0]
+	for i := range p.items {
+		it := &p.items[i]
+		if _, ok := want[it.ID]; !ok {
+			delete(p.indexed, it.ID)
+			p.dropRotationCursor(it.ID)
+			continue
+		}
+		p.indexed[it.ID] = len(retained)
+		retained = append(retained, *it)
+	}
+	clear(p.items[len(retained):])
+	p.items = retained
+	if len(p.items) == 0 {
+		p.resetCursorsLocked()
+	}
+	if cap(p.items) < len(want) {
+		p.items = slices.Grow(p.items, len(want)-len(p.items))
+	}
+	for _, i := range order {
+		it := items[i]
+		it.catalogIndex = indexes[i]
+		p.upsertLocked(it)
+	}
+	// Propagate the latest deadline to every peer regardless of row order.
+	type group struct{ provider, region, name string }
+	deadlines := map[group]time.Time{}
+	for i := range p.items {
+		it := &p.items[i]
+		if it.QuotaScope != "shared" || it.QuotaGroup == "" {
+			continue
+		}
+		k := group{it.Provider, it.Region, it.QuotaGroup}
+		if it.GroupDownUntil.After(deadlines[k]) {
+			deadlines[k] = it.GroupDownUntil
 		}
 	}
-	for _, item := range items {
-		p.upsertLocked(item)
+	if len(deadlines) > 0 {
+		for i := range p.items {
+			it := &p.items[i]
+			if it.QuotaScope == "shared" && it.QuotaGroup != "" {
+				it.GroupDownUntil = deadlines[group{it.Provider, it.Region, it.QuotaGroup}]
+			}
+		}
 	}
 }
 

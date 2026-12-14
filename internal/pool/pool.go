@@ -2,6 +2,9 @@ package pool
 
 import (
 	"container/list"
+	"crypto/sha256"
+	"encoding/binary"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,8 +20,9 @@ import (
 // itself at this scale and would make the rotation cursor much harder to
 // reason about.
 type Pool struct {
-	mu    sync.Mutex
-	items []Item
+	mu         sync.Mutex
+	items      []Item
+	candidates []*Item
 	// indexed maps ID to position in items so lookups stay O(1).
 	indexed map[string]int
 
@@ -111,13 +115,20 @@ func (p *Pool) Len() int {
 
 // LenRoute reports how many accounts could possibly serve the query, ignoring
 // cooldown. It is used to size the failover attempt budget.
-func (p *Pool) LenRoute(q RouteQuery) int {
+func (p *Pool) LenRoute(q RouteQuery) int { return p.CountRoute(q, 0) }
+
+// CountRoute stops once the retry budget is covered. A zero limit counts all.
+func (p *Pool) CountRoute(q RouteQuery, limit int) int {
+	q = q.prepare()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	count := 0
 	for _, item := range p.items {
-		if routeMatches(item, q) && itemCouldServeModel(item, q.PublicModel) {
+		if routeMatches(item, q) && itemCouldServeModel(item, q.model()) {
 			count++
+			if limit > 0 && count == limit {
+				return count
+			}
 		}
 	}
 	return count
@@ -132,6 +143,15 @@ func (p *Pool) Upsert(item Item) {
 		previous = p.items[index].GroupDownUntil
 	}
 	p.upsertLocked(item)
+	if item.QuotaScope == "shared" && item.QuotaGroup != "" {
+		current := &p.items[p.indexed[item.ID]]
+		for i := range p.items {
+			peer := &p.items[i]
+			if sameQuotaGroup(*current, *peer) && peer.GroupDownUntil.After(current.GroupDownUntil) {
+				current.GroupDownUntil = peer.GroupDownUntil
+			}
+		}
+	}
 	current := p.items[p.indexed[item.ID]]
 	var snapshot *Item
 	if !previous.Equal(current.GroupDownUntil) {
@@ -146,7 +166,9 @@ func (p *Pool) Upsert(item Item) {
 
 // 复制调用方数据并保持账号按 ID 排序，把排序开销移出请求热路径。
 func (p *Pool) upsertLocked(item Item) {
+	index := item.catalogIndex
 	item = item.Clone()
+	item.catalogIndex = index
 	item.Provider = NormalizeProvider(item.Provider)
 	item.Region = NormalizeRegion(item.Region)
 	if idx, ok := p.indexed[item.ID]; ok {
@@ -174,6 +196,7 @@ func (p *Pool) upsertLocked(item Item) {
 		// A catalog refresh from the store must not clobber a live snapshot.
 		if item.Models == nil && item.Binding == existing.Binding {
 			item.Models = existing.Models
+			item.catalogIndex = existing.catalogIndex
 			item.ModelsAt = existing.ModelsAt
 		}
 		if item.Binding == existing.Binding {
@@ -192,6 +215,7 @@ func (p *Pool) upsertLocked(item Item) {
 		item.StateVersion = existing.StateVersion + 1
 		item.RuntimeEpoch = existing.RuntimeEpoch
 		item.CredentialRevision = existing.CredentialRevision
+		item.indexCatalog()
 		p.items[idx] = item
 	} else {
 		p.epoch++
@@ -200,19 +224,43 @@ func (p *Pool) upsertLocked(item Item) {
 		idx := sort.Search(len(p.items), func(i int) bool { return p.items[i].ID >= item.ID })
 		p.items = append(p.items, Item{})
 		copy(p.items[idx+1:], p.items[idx:])
+		item.indexCatalog()
 		p.items[idx] = item
 		for i := idx; i < len(p.items); i++ {
 			p.indexed[p.items[i].ID] = i
 		}
 	}
-	// 新加入同一额度组的账号继承尚未到期的组冷却。
-	if current, ok := p.indexed[item.ID]; ok {
-		for _, peer := range p.items {
-			if sameQuotaGroup(p.items[current], peer) && peer.GroupDownUntil.After(p.items[current].GroupDownUntil) {
-				p.items[current].GroupDownUntil = peer.GroupDownUntil
-			}
+}
+
+// The map only indexes the immutable catalog. ProvenModels are tracked separately.
+func (i *Item) indexCatalog() {
+	if i.Models == nil || i.catalogIndex != nil {
+		return
+	}
+	i.catalogIndex = make(map[string]struct{}, len(i.Models))
+	for _, model := range i.Models {
+		if id := CanonicalModelID(model); id != "" {
+			i.catalogIndex[id] = struct{}{}
 		}
 	}
+}
+
+// PermittedIDs returns only sorted IDs, without copying credentials, model
+// lists or per-model cooldown maps for every restricted inference request.
+func (p *Pool) PermittedIDs(accounts map[string]struct{}, channel string, channels map[string]bool) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := make([]string, 0, min(len(p.items), max(8, len(accounts))))
+	for i := range p.items {
+		it := &p.items[i]
+		if _, ok := accounts[it.ID]; accounts != nil && !ok {
+			continue
+		}
+		if (channel == "" || channel == it.Provider) && (channels == nil || channels[it.Provider]) {
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids
 }
 
 // Remove deletes an account and its rotation cursors.
@@ -237,12 +285,17 @@ func (p *Pool) removeLocked(id string) {
 	}
 	p.dropRotationCursor(id)
 	if len(p.items) == 0 {
-		p.lastPicked = map[string]string{}
-		p.lastRegion = map[string]string{}
-		p.weightCounter = map[string]map[string]int64{}
-		p.routeUsage = map[string]*list.Element{}
-		p.routeLRU.Init()
+		p.resetCursorsLocked()
 	}
+}
+
+func (p *Pool) resetCursorsLocked() {
+	p.candidates = nil
+	p.lastPicked = map[string]string{}
+	p.lastRegion = map[string]string{}
+	p.weightCounter = map[string]map[string]int64{}
+	p.routeUsage = map[string]*list.Element{}
+	p.routeLRU.Init()
 }
 
 // dropRotationCursor forgets any cursor pointing at a removed account so the
@@ -253,9 +306,8 @@ func (p *Pool) dropRotationCursor(id string) {
 			delete(p.lastPicked, cursorKey)
 		}
 	}
-	for cursorKey, counters := range p.weightCounter {
+	for _, counters := range p.weightCounter {
 		delete(counters, id)
-		_ = cursorKey
 	}
 }
 
@@ -329,6 +381,7 @@ const (
 //
 // See PickResult for why this does not return a bare (Item, bool).
 func (p *Pool) PickRoute(q RouteQuery) PickResult {
+	q = q.prepare()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.pickRouteLocked(q)
@@ -336,6 +389,7 @@ func (p *Pool) PickRoute(q RouteQuery) PickResult {
 
 // AcquireRoute 在同一把锁内完成选择和占位，成功后必须调用一次 Release。
 func (p *Pool) AcquireRoute(q RouteQuery) PickResult {
+	q = q.prepare()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	result := p.pickRouteLocked(q)
@@ -360,7 +414,7 @@ func (p *Pool) pickRouteLocked(q RouteQuery) PickResult {
 	if q.PreferAccount != "" {
 		if idx, ok := p.indexed[q.PreferAccount]; ok {
 			pinned := p.items[idx]
-			if routeMatches(pinned, q) && itemCouldServeModel(pinned, q.PublicModel) &&
+			if routeMatches(pinned, q) && itemCouldServeModel(pinned, q.model()) &&
 				!itemDown(pinned, now) && !itemModelDown(pinned, q, now) && !itemSaturated(pinned) {
 				p.touchRoute(regionKey)
 				p.lastPicked[regionKey] = pinned.ID
@@ -371,11 +425,16 @@ func (p *Pool) pickRouteLocked(q RouteQuery) PickResult {
 
 	// Collect candidates that can serve right now.
 	// 只暂存指针，避免复制每个账号的完整状态；锁内指针不会失效。
-	available := make([]*Item, 0, len(p.items))
+	if cap(p.candidates) < len(p.items) {
+		p.candidates = make([]*Item, len(p.items))
+	}
+	available := p.candidates[:0]
+	// No pointer to an obsolete pool backing array survives a request.
+	defer clear(p.candidates[:len(p.items)])
 	var highestPriority int
 	for i := range p.items {
 		item := &p.items[i]
-		if !routeMatches(*item, q) || !itemCouldServeModel(*item, q.PublicModel) {
+		if !routeMatches(*item, q) || !itemCouldServeModel(*item, q.model()) {
 			continue
 		}
 		if itemDown(*item, now) || itemModelDown(*item, q, now) || itemSaturated(*item) {
@@ -639,7 +698,7 @@ func rotationKey(q RouteQuery) string {
 	parts := []string{
 		strings.ToLower(strings.TrimSpace(q.ProviderFilter)),
 		strings.ToLower(strings.TrimSpace(q.RegionFilter)),
-		routeModel(q.PublicModel),
+		q.model(),
 	}
 	allowed := make([]string, 0, len(q.AllowedProviders))
 	for _, provider := range q.AllowedProviders {
@@ -653,9 +712,24 @@ func rotationKey(q RouteQuery) string {
 	}
 	if q.AllowedAccounts != nil {
 		parts = append(parts, "account-policy")
-		ids := append([]string{}, q.AllowedAccounts...)
-		sort.Strings(ids)
-		parts = append(parts, ids...)
+		ids := q.AllowedAccounts
+		if !sort.StringsAreSorted(ids) {
+			ids = slices.Clone(ids)
+			sort.Strings(ids)
+		}
+		// Bound the LRU key even for very large policies. Length prefixes separate
+		// arbitrary account IDs. Membership is always checked independently.
+		hash := sha256.New()
+		var size [8]byte
+		for i, id := range ids {
+			if i > 0 && id == ids[i-1] {
+				continue
+			}
+			binary.BigEndian.PutUint64(size[:], uint64(len(id)))
+			hash.Write(size[:])
+			hash.Write([]byte(id))
+		}
+		parts = append(parts, string(hash.Sum(nil)))
 	}
 	// 引号编码防止模型名或渠道名里的分隔符造成键冲突。
 	var key strings.Builder

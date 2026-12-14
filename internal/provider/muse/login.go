@@ -29,15 +29,22 @@ type Client struct {
 	*compatible.Client
 	root, site, metaBase string
 	direct               *compatible.Client
-	ctx                  context.Context
-	stop                 context.CancelFunc
-	mu                   sync.Mutex
-	pending              map[string]*attempt
-	locks                map[string]*profileLock
-	install              sync.Mutex
-	jobs                 map[string]*videoJob
-	wg                   sync.WaitGroup
+	proxyURL             string
 	headlessLogin        bool
+	*clientState
+}
+
+// All transports belonging to one family share the login limit, browser
+// profile locks, job ownership and shutdown. No HTTP clients are shared.
+type clientState struct {
+	ctx     context.Context
+	stop    context.CancelFunc
+	mu      sync.Mutex
+	pending map[string]*attempt
+	locks   map[string]*profileLock
+	install sync.Mutex
+	jobs    map[string]*videoJob
+	wg      sync.WaitGroup
 }
 type attempt struct {
 	cancel         context.CancelFunc
@@ -57,12 +64,17 @@ func New(base *compatible.Client, data string, cfg compatible.Config) *Client {
 		site:     "https://muse.ai",
 		metaBase: "https://api.meta.ai/v1",
 		direct:   compatible.NewFor("muse", "https://api.meta.ai/v1", cfg),
-		ctx:      ctx, stop: stop,
-		pending: map[string]*attempt{},
-		locks:   map[string]*profileLock{},
-		jobs:    map[string]*videoJob{},
+		proxyURL: cfg.ProxyURL,
+		clientState: &clientState{ctx: ctx, stop: stop,
+			pending: map[string]*attempt{},
+			locks:   map[string]*profileLock{},
+			jobs:    map[string]*videoJob{}},
 	}
 }
+func (c *Client) Routed(base *compatible.Client, cfg compatible.Config) *Client {
+	return &Client{Client: base, root: c.root, site: c.site, metaBase: c.metaBase, clientState: c.clientState, proxyURL: cfg.ProxyURL, headlessLogin: c.headlessLogin, direct: compatible.NewFor("muse", c.metaBase, cfg)}
+}
+
 func (c *Client) Close() {
 	c.stop()
 	c.mu.Lock()
@@ -160,6 +172,24 @@ func (c *Client) EndLogin(s *provider.BrowserLoginSession, saved bool) {
 	if !saved && c.Family() == app {
 		c.Forget(s.State)
 	}
+}
+
+// ProfileBusy includes video work, which outlives the HTTP submission.
+func (c *Client) ProfileBusy(id string) bool {
+	if !profileID.MatchString(id) {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if g := c.locks[id]; g != nil && len(g.busy) > 0 {
+		return true
+	}
+	for _, job := range c.jobs {
+		if job.owner == id && job.status == "pending" {
+			return true
+		}
+	}
+	return false
 }
 func (c *Client) Forget(id string) {
 	if !profileID.MatchString(id) {

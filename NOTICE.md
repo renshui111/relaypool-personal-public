@@ -22,3 +22,9 @@
 新增授权代码为本项目的协议实现。Codex 设备授权参考 OpenAI 的官方登录说明及公开源码；Google 授权使用部署者自己的 OAuth 客户端，不包含第三方客户端密钥。
 
 Qoder 设备授权、积分活动和 Trae 地区授权协议参考 [buddy-proxy](https://github.com/jsongo/buddy-proxy)（MIT，Mayer），活动字段同时核对 [CreditDaddy](https://github.com/techysy/CreditDaddy)（MIT，CreditDaddy contributors）。保留对应声明于 `licenses/protocols/`。Trae 国内 PKCE 与积分确认另参考订阅适配器中已固定的 cli2api 来源。仅用于协议互操作，未执行或集成第三方注册、风控身份生成和客户端目录扫描脚本。有关来源及许可记录见 `licenses/protocols/` 与 `internal/provider/subscriptions/NOTICE.md`。
+
+## Muse 与图形容器
+
+- Muse Code 的设备授权流程参考 [Jcode 设备授权说明](https://github.com/1jehuang/jcode/blob/master/docs/MUSE_NATIVE_AUTH.md)、[Muse 订阅客户端](https://github.com/evangit2/muse-sub-proxy) 和 [oh-my-pi 订阅密钥交换](https://github.com/can1357/oh-my-pi/blob/main/packages/ai/src/registry/oauth/muse-code.ts)。本项目用 Go 实现请求和轮询，第三方项目不随服务启动。设备登录取决于 Meta 当前提供的服务与授权资格。
+- [Chromium 代理配置](https://chromium.googlesource.com/chromium/src/net/+/HEAD/docs/proxy.md) 与 [WSLg 桌面说明](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps) 用于浏览器集成。图形镜像通过 Alpine 软件包安装 Chromium、Noto 字体及其依赖，各组件遵循其原有许可。
+- `deploy/chronium-seccomp.json` 改编自 [Moby profiles](https://github.com/moby/profiles/blob/a0fa70805f742f7da15b367770d802ea2a86c68b/seccomp/default.json)。原始文件 SHA-256 为 `3320527d4568265ac97a077609b1bfd4cfd0d789eeb9239b7e094b1526675406`。2026-12-14 修改，增加图形版浏览器的命名空间和 chroot 规则。保留 [Apache-2.0 许可](licenses/docker/LICENSE-moby-profiles.txt)。

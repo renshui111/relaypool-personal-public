@@ -1,0 +1,22 @@
+# Docker Desktop on Windows with WSLg. Only the Wayland socket is shared.
+services:
+  relaypool:
+    build:
+      args:
+        MUSE_BROWSER: "1"
+    environment:
+      RELAYPOOL_MUSE_BROWSER: /usr/bin/chromium
+      RELAYPOOL_MUSE_DEVICE_LOGIN: "1"
+      HOME: /tmp
+      XDG_RUNTIME_DIR: /run/relaypool
+      WAYLAND_DISPLAY: /run/wayland-0
+    shm_size: 256m
+    volumes:
+      - type: bind
+        source: /run/desktop/mnt/host/wslg/runtime-dir/wayland-0
+        target: /run/wayland-0
+        read_only: true
+        bind:
+          create_host_path: false
+    security_opt:
+      - seccomp=./deploy/chronium-seccomp.json
