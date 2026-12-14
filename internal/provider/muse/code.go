@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,13 +120,17 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 }
 
 func (c *Client) codeCatalog(ctx context.Context, cred provider.Credential) ([]provider.ModelInfo, error) {
-	models, err := c.direct.FetchCatalog(ctx, cred)
+	models, err := c.direct.FetchMuseCodeCatalog(ctx, cred)
 	if err != nil {
 		return nil, err
 	}
+	var selected []string
+	if cred.Field("muse_auto_models") != "true" {
+		_ = json.Unmarshal([]byte(cred.Field("models")), &selected)
+	}
 	chat := models[:0]
 	for _, m := range models {
-		if !strings.HasPrefix(m.NativeModel, "muse-image") && !strings.HasPrefix(m.NativeModel, "muse-video") {
+		if (len(selected) == 0 || slices.Contains(selected, m.NativeModel)) && !strings.HasPrefix(m.NativeModel, "muse-image") && !strings.HasPrefix(m.NativeModel, "muse-video") {
 			chat = append(chat, m)
 		}
 	}
@@ -224,5 +229,9 @@ func (c *Client) verifyCodeKey(ctx context.Context, o provider.BrowserLoginOptio
 	if len(names) == 0 {
 		return nil, errors.New("没有可用的 Muse Code 聊天型号")
 	}
-	return json.Marshal(map[string]any{"muse_mode": code, "api_key": key, "base_url": c.metaBase, "models": names})
+	payload := map[string]any{"muse_mode": code, "api_key": key, "base_url": c.metaBase, "models": names, "muse_auto_models": len(o.Models) == 0}
+	if a.usage != nil {
+		payload["muse_usage"] = a.usage
+	}
+	return json.Marshal(payload)
 }

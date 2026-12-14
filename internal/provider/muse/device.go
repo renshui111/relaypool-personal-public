@@ -124,9 +124,10 @@ func pollDevice(ctx context.Context, client *http.Client, a *attempt) (string, e
 			return "", errDeviceNetwork
 		}
 		var key struct {
-			APIKey  string `json:"api_key"`
-			Active  *bool  `json:"is_subs_active"`
-			Payment bool   `json:"require_payment"`
+			APIKey  string          `json:"api_key"`
+			Active  *bool           `json:"is_subs_active"`
+			Payment bool            `json:"require_payment"`
+			Usage   json.RawMessage `json:"subs_usage"`
 		}
 		status, err = devicePost(ctx, client, keyEndpoint, nil, reply.Access, &key)
 		if err != nil {
@@ -135,6 +136,7 @@ func pollDevice(ctx context.Context, client *http.Client, a *attempt) (string, e
 		if status != 200 || key.Payment || (key.Active != nil && !*key.Active) || strings.TrimSpace(key.APIKey) == "" {
 			return "", errors.New("本次授权未取得模型密钥，请检查 Muse Code 订阅状态")
 		}
+		a.usage = parseLoginUsage(key.Usage, time.Now())
 		return strings.TrimSpace(key.APIKey), nil
 	}
 }

@@ -111,6 +111,7 @@ type Scheduler struct {
 	lastRun       map[string]time.Time
 	catalogRetry  map[catalogRetryKey]time.Time
 	catalogDenied map[string]catalogDenial
+	sessionChecks map[string]sessionCheck
 
 	// Lifecycle operations are serialized through worker startup and shutdown.
 	// Workers must not take lifecycleMu: Stop holds it while waiting for them.
@@ -738,6 +739,22 @@ func (s *Scheduler) refreshDue(ctx context.Context, account AccountRef, short bo
 	} else if account.Provider == "codearts" || account.Provider == "officeace" {
 		policy, ok := adapter.(provider.QuotaRefreshPolicy)
 		if !ok || !policy.NeedsQuotaRefresh(cred) {
+			return
+		}
+	}
+	// Browser profiles can stay active without issuing a replacement
+	// credential. Never pass them through the token writer.
+	if !short {
+		if keeper, ok := adapter.(interface {
+			KeepSessionAlive(context.Context, provider.Credential) error
+		}); ok {
+			err := keeper.KeepSessionAlive(ctx, cred)
+			if !errors.Is(err, provider.ErrUnsupported) && ctx.Err() == nil {
+				s.recordSessionCheck(account, err)
+				if err != nil {
+					log.Printf("scheduler: session check failed for %s (%s)", account.ID, account.Provider)
+				}
+			}
 			return
 		}
 	}

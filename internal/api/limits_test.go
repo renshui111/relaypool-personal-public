@@ -95,3 +95,19 @@ func TestEveryProviderHasDiscoveryAndQuotaState(t *testing.T) {
 	}
 	t.Logf("channels=%d active_quota_adapters=%d", len(s.providerEntries()), active)
 }
+
+func TestMuseOpenCodeRouting(t *testing.T) {
+	s := newTestServerNoAdapter(t)
+	for _, tc := range []struct{ raw, want, family string }{
+		{"opencode/muse-spark-1.3-contributor", "muse-spark-1.3-contributor", "opencode-go"},
+		{"opencode/muse-ember-1.1-free", "muse-ember-1.1-free", "opencode-zen"},
+		{"opencode-go/muse-ember-1.1-free", "muse-ember-1.1-free", "opencode-go"},
+		{"muse-code/muse-wonder-1.0", "muse-wonder-1.0", "muse-code"},
+		{"opencode/other", "opencode/other", ""},
+	} {
+		m, f := s.modelRoute(tc.raw)
+		if m != tc.want || f != tc.family {
+			t.Errorf("%s => %s, %s", tc.raw, m, f)
+		}
+	}
+}

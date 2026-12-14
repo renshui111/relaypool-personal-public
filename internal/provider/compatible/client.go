@@ -90,6 +90,15 @@ func (c *Client) decodeCredential(raw []byte, catalogOnly bool) (provider.Creden
 	if strings.TrimSpace(input.BaseURL) == "" {
 		input.BaseURL = c.defaultBaseURL
 	}
+	if c.family == "opencode-go" || c.family == "opencode-zen" {
+		base := strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
+		if strings.HasSuffix(base, "/inference/openai/v1") || strings.HasSuffix(base, "/inference/go/openai/v1") {
+			input.BaseURL = strings.TrimSuffix(base, "/openai/v1") + "/v1"
+		}
+		if strings.HasSuffix(base, "/zen/go") || strings.HasSuffix(base, "/zen") || strings.HasSuffix(base, "/inference") || strings.HasSuffix(base, "/inference/go") {
+			input.BaseURL = base + "/v1"
+		}
+	}
 	endpoint, err := url.Parse(strings.TrimSpace(input.BaseURL))
 	if err != nil || endpoint == nil || endpoint.Hostname() == "" || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return provider.Credential{}, fmt.Errorf("API 地址必须是无用户名、查询参数和片段的 HTTP(S) 地址")

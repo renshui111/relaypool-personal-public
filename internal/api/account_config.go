@@ -205,6 +205,9 @@ func (s *Server) handlePutAccountModels(w http.ResponseWriter, r *http.Request) 
 					writeError(w, 400, "invalid_request", "内置 Muse App 使用固定的对话、图片和视频型号")
 					return
 				}
+				if account.Provider == "muse-code" && obj["muse_mode"] == "muse-code" {
+					obj["muse_auto_models"] = len(cleaned) == 0
+				}
 				if len(cleaned) > 0 {
 					obj["models"] = cleaned
 				} else {

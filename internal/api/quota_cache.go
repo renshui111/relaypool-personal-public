@@ -134,6 +134,9 @@ func (s *Server) fillQuota(ctx context.Context, a store.Account, e *quotaCacheEn
 			}
 			e.value = result
 			e.expires = time.Now().Add(ttl)
+			if !result.ValidUntil.IsZero() && result.ValidUntil.Before(e.expires) {
+				e.expires = result.ValidUntil
+			}
 		}
 		close(e.done)
 		e.done = nil
@@ -163,7 +166,9 @@ func (s *Server) fillQuota(ctx context.Context, a store.Account, e *quotaCacheEn
 	if err != nil {
 		value = provider.QuotaSnapshot{State: "error", Message: inspectionProblem(err, "额度")}
 	}
-	value.CheckedAt = time.Now().UTC()
+	if value.ValidUntil.IsZero() || value.CheckedAt.IsZero() {
+		value.CheckedAt = time.Now().UTC()
+	}
 	sum, stamp, err := s.store.QuotaIdentity(ctx, a)
 	if err != nil || sum != expected {
 		return quotaChanged()

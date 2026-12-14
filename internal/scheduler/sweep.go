@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"time"
 
 	"github.com/relaypool/relaypool/internal/provider"
 )
@@ -124,4 +126,52 @@ func (s *Scheduler) readCredential(ctx context.Context, id string) (provider.Cre
 		return src.ReadCredential(ctx, id)
 	}
 	return s.creds.CredentialFor(id)
+}
+
+// Session checks are independent of model availability and credential
+// revocation. Do not mark a browser account unusable on network failure.
+type sessionCheck struct {
+	binding uint64
+	at      time.Time
+	state   string
+}
+
+func (s *Scheduler) recordSessionCheck(a AccountRef, err error) {
+	if s.opts.Current != nil && !s.opts.Current(a) {
+		return
+	}
+	state := "ready"
+	if errors.Is(err, provider.ErrNotReady) {
+		state = "not_ready"
+	} else if err != nil {
+		state = "error"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionChecks == nil {
+		s.sessionChecks = make(map[string]sessionCheck)
+	}
+	now := s.now()
+	if _, exists := s.sessionChecks[a.ID]; !exists && len(s.sessionChecks) >= 2048 {
+		for id, v := range s.sessionChecks {
+			if now.Sub(v.at) >= 25*time.Hour {
+				delete(s.sessionChecks, id)
+			}
+		}
+		if len(s.sessionChecks) >= 2048 {
+			return
+		}
+	}
+	s.sessionChecks[a.ID] = sessionCheck{a.Binding, now, state}
+}
+
+func (s *Scheduler) LastSessionCheck(id string, binding uint64) (string, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	v, ok := s.sessionChecks[id]
+	if !ok || v.binding != binding || now.Sub(v.at) >= 25*time.Hour {
+		return "", time.Time{}
+	}
+	return v.state, v.at
 }

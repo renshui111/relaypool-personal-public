@@ -153,3 +153,28 @@ func TestQuotaRotationReusesVerifiedBalanceForPendingBatch(t *testing.T) {
 		t.Fatal("quota visible to a different binding")
 	}
 }
+
+func TestQuotaSourceDeadlineCapsCache(t *testing.T) {
+	_, s := newTestServer(t, newStubProvider())
+	a, err := s.store.GetAccount(t.Context(), "acc_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-time.Minute).UTC()
+	expires := time.Now().Add(3 * time.Second)
+	p := &inspectionProvider{stubProvider: newStubProvider()}
+	p.quota = func(context.Context, provider.Credential) (provider.QuotaSnapshot, error) {
+		return provider.QuotaSnapshot{State: "ok", CheckedAt: at, ValidUntil: expires}, nil
+	}
+	s.registry.Register(p)
+	result := s.inspectAccountQuota(t.Context(), a, false)
+	if !result.CheckedAt.Equal(at) {
+		t.Fatal("source time overwritten")
+	}
+	s.inspectionMu.Lock()
+	defer s.inspectionMu.Unlock()
+	e := s.quotaCache[a.ID]
+	if e == nil || !e.expires.Equal(expires) || e.validFor(a, expires) {
+		t.Fatal("cache outlived measurement")
+	}
+}

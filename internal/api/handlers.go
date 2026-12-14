@@ -147,6 +147,11 @@ func (s *Server) buildAccountViewFromPool(account store.Account, item pool.Item,
 	view["browser_login_supported"] = provider.BrowserLoginSupported(account.Provider)
 	if hasLive {
 		applyLiveRuntime(view, item)
+		if account.Provider == "muse-app" && item.Binding == account.Runtime.Binding && s.scheduler != nil {
+			if state, at := s.scheduler.LastSessionCheck(item.ID, item.Binding); state != "" {
+				view["session_check"] = map[string]any{"state": state, "checked_at": at}
+			}
+		}
 		if item.CredentialRevoked {
 			view["credential_revoked"] = true
 			view["refresh_rejection"] = "refresh_revoked"

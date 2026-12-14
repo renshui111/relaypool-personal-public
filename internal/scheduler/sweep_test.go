@@ -131,3 +131,40 @@ func TestSweepRechecksQueuedAccountAndPreservesOrder(t *testing.T) {
 		t.Fatalf("disabled or unordered: %v", order)
 	}
 }
+
+type sessionProbe struct {
+	*fakeProvider
+	probes int
+}
+
+func (p *sessionProbe) KeepSessionAlive(ctx context.Context, cred provider.Credential) error {
+	p.probes++
+	return provider.ErrNotReady
+}
+
+func TestSweepSessionProbeNeverRotatesOrClaims(t *testing.T) {
+	p := &sessionProbe{fakeProvider: newFakeProvider()}
+	p.family = "muse-app"
+	r := provider.NewRegistry()
+	r.Register(p)
+	a := newFakeAccounts(AccountRef{ID: "enabled", Provider: p.family, Enabled: true}, AccountRef{ID: "disabled", Provider: p.family})
+	creds := newFakeCreds("enabled", "disabled")
+	clock := newClock(time.Now())
+	s := New(r, a, creds, Options{KeepaliveEnabled: true, Now: clock.Now})
+	s.runKeepalive(t.Context())
+	if state, at := s.LastSessionCheck("enabled", 0); state != "not_ready" || at.IsZero() {
+		t.Fatal("missing probe result")
+	}
+	if state, _ := s.LastSessionCheck("enabled", 1); state != "" {
+		t.Fatal("session result survived replacement")
+	}
+	clock.set(clock.Now().Add(26 * time.Hour))
+	if state, _ := s.LastSessionCheck("enabled", 0); state != "" {
+		t.Fatal("session result survived expiry")
+	}
+	s.renewShortTokens(t.Context())
+	catalogs, checkins, refreshes := p.counts()
+	if p.probes != 1 || catalogs+checkins+refreshes != 0 {
+		t.Fatal("session probe changed credentials or ran for disabled account")
+	}
+}

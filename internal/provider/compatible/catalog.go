@@ -79,7 +79,43 @@ func decodeCatalog(reader io.Reader, family string) ([]provider.ModelInfo, error
 		if family == "muse-app" && m.AliasOf != "" {
 			continue
 		}
-		if family == "muse" || family == "muse-app" {
+		if family == "muse-code" {
+			var meta struct {
+				Code struct {
+					Name       string
+					Hidden     bool `json:"is_hidden"`
+					Tools      bool `json:"tool_call"`
+					Reasoning  bool
+					Modalities struct{ Input, Output []string }
+					Limit      struct{ Context, Output int }
+				} `json:"muse-code"`
+			}
+			if len(m.Metadata) > 0 && json.Unmarshal(m.Metadata, &meta) != nil {
+				continue
+			}
+			data := meta.Code
+			if data.Hidden {
+				continue
+			}
+			if data.Name != "" {
+				m.Name = data.Name
+			}
+			if len(data.Modalities.Input) > 0 {
+				m.Inputs = data.Modalities.Input
+			}
+			if len(data.Modalities.Output) > 0 {
+				m.Outputs = data.Modalities.Output
+			}
+			if data.Tools {
+				m.Parameters = append(m.Parameters, "tools")
+			}
+			if data.Reasoning {
+				m.Parameters = append(m.Parameters, "reasoning")
+			}
+			m.Context = max(m.Context, data.Limit.Context)
+			m.MaxOutput = max(m.MaxOutput, data.Limit.Output)
+		}
+		if family == "muse" || family == "muse-app" || family == "muse-code" {
 			if strings.HasPrefix(id, "muse-image") || strings.HasPrefix(id, "muse-video") {
 				m.Type = "image_output"
 				m.Outputs = nil

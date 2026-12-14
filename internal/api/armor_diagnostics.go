@@ -11,6 +11,14 @@ import (
 func (s *Server) modelRoute(model string) (string, string) {
 	native, channel := resolveModel(model)
 	if channel == "" {
+		// Only recognize OpenCode's Muse namespace. Keep unrelated slash IDs
+		// intact and retain explicit opencode-go/ or opencode-zen/ pins.
+		if prefix, id, ok := strings.Cut(native, "/"); ok && strings.EqualFold(prefix, "opencode") && strings.HasPrefix(id, "muse-") && !strings.Contains(id, "/") {
+			if strings.HasSuffix(id, "-contributor") || strings.HasSuffix(id, "-contributor-free") {
+				return id, "opencode-go"
+			}
+			return id, "opencode-zen"
+		}
 		if prefix, value, ok := strings.Cut(strings.TrimSpace(model), "/"); ok && s.registry.Has(strings.ToLower(prefix)) && strings.TrimSpace(value) != "" {
 			return strings.TrimSpace(value), strings.ToLower(prefix)
 		}

@@ -46,7 +46,7 @@ func TestNativeDeviceFlow(t *testing.T) {
 			if r.Header.Get("Authorization") != "Bearer grant-ephemeral" {
 				t.Fatal("incorrect key exchange")
 			}
-			return deviceResponse(200, `{"api_key":"inference-only","is_subs_active":true}`)
+			return deviceResponse(200, `{"api_key":"inference-only","is_subs_active":true,"subs_usage":{"window":{"used_percent":11.5},"weekly":{"used_percent":33},"email":"private-example"}}`)
 		}
 		t.Fatal("unexpected URL")
 		return nil, nil
@@ -63,7 +63,7 @@ func TestNativeDeviceFlow(t *testing.T) {
 		}
 		hits.Add(1)
 		switch r.URL.Path {
-		case "/v1/models":
+		case "/muse-code/models":
 			io.WriteString(w, `{"data":[{"id":"muse-spark-test"}]}`)
 		case "/v1/chat/completions":
 			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`)
@@ -82,6 +82,10 @@ func TestNativeDeviceFlow(t *testing.T) {
 	cred, err := route.DecodeCredential(payload)
 	if err != nil {
 		t.Fatal(err)
+	}
+	q, err := route.FetchQuota(t.Context(), cred)
+	if err != nil || q.State != "ok" || len(q.Amounts) != 2 || *q.Amounts[1].Remaining != 67 || strings.Contains(string(payload), "private-example") {
+		t.Fatal("device usage not isolated")
 	}
 	_, err = route.ChatNonStream(t.Context(), cred, &provider.ChatRequest{Model: "muse-spark-test", Messages: []provider.Message{{Role: "user", Content: []byte(`"hello"`)}}})
 	if err != nil || hits.Load() != 2 {

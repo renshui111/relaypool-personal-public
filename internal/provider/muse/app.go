@@ -21,16 +21,18 @@ import (
 // One private browser profile per account. No cookie import/export, system
 // browser attachment, or reuse of the operator's default browser profile.
 type profileLock struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	busy   chan struct{}
+	ctx        context.Context
+	cancel     context.CancelFunc
+	busy       chan struct{}
+	foreground int
+	probe      context.CancelFunc // guarded by clientState.mu
 }
 
 func (c *Client) profileLockLocked(id string) *profileLock {
 	ch := c.locks[id]
 	if ch == nil {
 		ctx, stop := context.WithCancel(c.ctx)
-		ch = &profileLock{ctx, stop, make(chan struct{}, 1)}
+		ch = &profileLock{ctx: ctx, cancel: stop, busy: make(chan struct{}, 1)}
 		c.locks[id] = ch
 	}
 	return ch
@@ -56,22 +58,69 @@ func browserPath() string {
 	return ""
 }
 func (c *Client) page(ctx context.Context, id string, login bool, run func(context.Context) error) error {
+	return c.visitPage(ctx, id, login, false, run)
+}
+
+// KeepSessionAlive opens only a previously authorized profile. No form,
+// generation, quota claim or credential write is performed by this probe.
+func (c *Client) KeepSessionAlive(ctx context.Context, cred provider.Credential) error {
+	if cred.Field("muse_mode") != app {
+		return provider.ErrUnsupported
+	}
+	id := cred.Field("muse_profile")
+	if c.ProfileBusy(id) {
+		return provider.ErrUnsupported
+	}
+	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
+	defer stop()
+	return c.visitPage(ctx, id, false, true, func(tab context.Context) error { return c.ready(tab, false) })
+}
+
+func (c *Client) visitPage(ctx context.Context, id string, login, idleOnly bool, run func(context.Context) error) error {
 	if !profileID.MatchString(id) {
 		return provider.ErrNotReady
 	}
-	c.mu.Lock()
-	guard := c.profileLockLocked(id)
-	c.mu.Unlock()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	c.mu.Lock()
+	guard := c.profileLockLocked(id)
+	if idleOnly {
+		if guard.foreground > 0 {
+			c.mu.Unlock()
+			return provider.ErrUnsupported
+		}
+		// Reserve and publish the cancellation hook together. Foreground
+		// work can preempt a background visit, never another user request.
+		select {
+		case guard.busy <- struct{}{}:
+			guard.probe = stop
+		default:
+			c.mu.Unlock()
+			return provider.ErrUnsupported
+		}
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			guard.probe = nil
+			<-guard.busy
+			c.mu.Unlock()
+		}()
+	} else {
+		guard.foreground++
+		defer func() { c.mu.Lock(); guard.foreground--; c.mu.Unlock() }()
+		if guard.probe != nil {
+			guard.probe()
+		}
+		c.mu.Unlock()
+		select {
+		case guard.busy <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		defer func() { <-guard.busy }()
+	}
 	unregister := context.AfterFunc(guard.ctx, stop)
 	defer unregister()
-	select {
-	case guard.busy <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() { <-guard.busy }()
 	if guard.ctx.Err() != nil {
 		return provider.ErrNotReady
 	}
@@ -96,7 +145,11 @@ func (c *Client) page(ctx context.Context, id string, login bool, run func(conte
 	if login {
 		target = c.site + "/"
 	}
-	return c.browser(ctx, path, !login || c.headlessLogin, target, run)
+	err = c.browser(ctx, path, !login || c.headlessLogin, target, run)
+	if idleOnly && errors.Is(ctx.Err(), context.Canceled) {
+		return provider.ErrUnsupported
+	}
+	return err
 }
 
 func (c *Client) browser(ctx context.Context, path string, headless bool, target string, run func(context.Context) error) error {
@@ -146,10 +199,25 @@ func (c *Client) ready(ctx context.Context, login bool) error {
  return document.readyState==="complete" && !document.body.innerText.includes("Connecting...") && !!field && field.offsetWidth>0 && !field.disabled && (!shell || shell.dataset.hatchShellHydrationState==="hydrated") &&
  !!document.querySelector('[data-testid="hatch-dock-more"],button[aria-label="Settings"],button[aria-label="设置"],button[aria-label="設定"]') &&
  !document.querySelector('input[type=password]') && !/^(log in|sign in|登录)$/im.test(document.body.innerText)})()`
-	var ok bool
+	// Two consecutive complete login pages distinguish an expired profile
+	// from a login button briefly rendered while the app is hydrating.
+	stateJS := `(()=>{if(` + js + `)return 1;
+     if(document.readyState==="complete" && (document.querySelector('input[type=password]') ||
+      [...document.querySelectorAll("button,a")].some(b=>b.offsetWidth>0 && /^(log in|sign in|登录|登入|登陆)$/i.test(b.innerText.trim()))))return -1;
+     return 0})()`
+	signedOut := false
 	for {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &ok)); err == nil && ok {
-			return nil
+		var state int
+		if err := chromedp.Run(ctx, chromedp.Evaluate(stateJS, &state)); err == nil {
+			if state == 1 {
+				return nil
+			}
+			if !login && state == -1 && signedOut {
+				return provider.ErrNotReady
+			}
+			signedOut = state == -1
+		} else {
+			signedOut = false
 		}
 		select {
 		case <-ctx.Done():

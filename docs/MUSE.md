@@ -1,5 +1,26 @@
 # Muse 客户端反代与媒体
 
+## 三种接入方式
+
+| 你已有的授权 | 账号池入口 | 模型示例 | 额度来源 |
+| --- | --- | --- | --- |
+| OpenCode Zen 或 GO 密钥 | 对应的 OpenCode 渠道 | `opencode-zen/muse-wonder-1.0`、`opencode-go/muse-spark-1.3-contributor` | GO 套餐窗口。Zen 依赖实际响应头 |
+| Muse Code 订阅 | Muse Code 客户端 | 以该账号返回的模型目录为准 | 设备授权如有用量数据，最多展示 15 分钟 |
+| Muse App 网页账号 | Muse App 客户端 | `muse-chat`、`muse-image`、`muse-video` | 浏览器设置页可见的用量 |
+
+### OpenCode 转发
+
+默认使用 [OpenCode 现行接口](https://opencode.ai/docs/console/models/)。兼容 [Sub2API 的模型协议选择](https://github.com/Wei-Shaw/sub2api/blob/b0d97176144fddc6e860a011bb43e10397650165/backend/internal/service/opencode_go.go#L122-L142)和 [旧版地址](https://github.com/Wei-Shaw/sub2api/blob/b0d97176144fddc6e860a011bb43e10397650165/backend/internal/service/domain_constants.go#L93-L95)。目录中的 Muse 文本模型使用 Responses。账号密钥只发到配置的上游，目录中返回的地址不会替换配置。
+
+| 渠道 | 默认 Responses 路径 | 兼容路径 |
+| --- | --- | --- |
+| Zen | `/inference/openai/v1/responses` | `/zen/v1/responses` |
+| GO | `/inference/go/openai/v1/responses` | `/zen/go/v1/responses` |
+
+推荐显式写出 `opencode-zen/` 或 `opencode-go/` 以指定计费渠道。本项目对 `opencode/muse-*` 简写按以下规则选路。以 `-contributor` 或 `-contributor-free` 结尾时选择 GO，其余选择 Zen。两个渠道都列出的 `muse-ember-1.1-free` 默认选 Zen，需要 GO 时请写 `opencode-go/muse-ember-1.1-free`。同名模型不会在两个指定渠道间自动改用另一个密钥。
+
+2026-12-14 在新旧两组公开目录中都读到 Zen 5 个 Muse 型号和 GO 3 个 Muse 型号。此检查不带密钥，无法证明具体账号的生成权限。复测可运行 `go test -tags publiccatalog -count=1 -v -run '^TestPublicMuseOpenCode$' ./internal/provider/compatible`。
+
 ## 在账号池直接登录
 
 在「账号池 → 接入账号 → 浏览器一键授权」选择 **Muse Code 客户端** 或 **Muse App 客户端**，点击「开始浏览器授权」。保持控制台打开，在网关主机完成本人授权，最长等待 15 分钟。两个适配器都随网关启动，无需另开端口、部署 Python 服务或填写桥接密钥。授权过期后在账号详情页重新授权。原有桥接账号重新授权成功后会切换为内置模式，取消会保留原凭证。
@@ -46,13 +67,18 @@ docker build -f deploy/Dockerfile --build-arg MUSE_BROWSER=1 -t relaypool:wslg-c
 
 桌面版未指定代理时，首次使用会根据系统和架构下载官方 Muse Code 1.4.28-R10562.1 登录程序（Windows x64 约 400 MiB），按内置清单校验大小和 SHA-256 后缓存在数据目录的 `muse/bin`。已有官方程序时，可将 `RELAYPOOL_MUSE_CLI` 设为可信可执行文件的绝对路径。网关仅在授权期间执行 [muse login](https://dev.meta.ai/docs/muse-code/auth)，使用专用临时目录，不使用开发机原有登录文件。请在官方页面核对并批准登录。
 
-只保存本次授权取得的模型密钥和型号清单。账号必须能读取 Meta 模型目录才会入池。建议将型号留空，让网关自动选择目录中的聊天型号。指定型号必须在目录内。目录不保证推理权限，仍可在详情页按型号测试。限额来自上游响应头，缺失时显示未知。
+授权时先读取 `/muse-code/models`。仅在 404 或 405 时回退到 `/v1/models`，遇到 401、403、429 或服务端错误不会切换地址重试。目录排除隐藏和非聊天型号，保留上下文长度、最大输出、图片输入、工具与推理能力。后台刷新重新读取上游。留空可自动发现新型号，手填仅保留匹配项。旧版保存的清单按手填处理，清空型号清单可切换到自动发现。
+
+模型密钥和已选型号会随凭证保存。若设备授权返回 `subs_usage`，额外保存滚动和每周窗口的数值、重置时间与采集时间。到达重置时间或满 15 分钟即停止展示对应数值。点击刷新不会重新签发密钥。未提供快照时显示未知，仍可查看响应头限额。参照 [opencode-muse 的订阅字段和目录](https://github.com/danzilberdan/opencode-muse/blob/83531a3d3762e5a84c677fabfa570de39a264f5f/src/oauth.ts)及 [Muse Code SDK 用量缺失报告](https://github.com/meta-models/muse-code-sdk/issues/9)。网关不持久化设备授权令牌，密钥失效后请重新授权。
 
 ### Muse App
 
 网关主机须有可交互桌面及 Edge、Chrome 或 Chromium，可通过 `RELAYPOOL_MUSE_BROWSER` 指定浏览器绝对路径。在网关打开的独立窗口登录 [Muse App](https://muse.ai/)，进入对话页后等待窗口自动关闭。网关会重启浏览器验证登录能恢复，再将账号加入池中。远程控制台不会把主机上的登录窗口转发到另一台电脑。
 
 - 每个账号独占数据目录下的 `muse/profiles` 子目录。浏览器管理站点数据，网关凭证库仅保存目录标识和型号。限制目录、备份及网关访问权限，勿提交到 Git。账号删除或替换会清理旧目录。退出远端设备会话请使用平台账号设置。
+- 内置模式遵循 `schedule.keepalive_enabled` 和 `schedule.keepalive_hours`，默认每天 22 点按网关本地时间运行。保活用已有配置打开空白对话页，最多检查 20 秒，不发送提示词。已有浏览器任务或待完成视频时跳过，前台请求可以中断保活。站点能否延长会话由上游决定，已失效的会话仍需本人重新授权。
+- 账号列表中的 `session_check` 提供最近一次检查的 `checked_at` 和 `state`。取值为 `ready`、`not_ready` 或 `error`。检查记录保留在进程内，25 小时后不再展示，换绑后失效。检查失败不会自动停用账号。参考 [muse2api 保活调度](https://github.com/www222fff/muse2api/blob/fb9f414de3d3723347034803c57e3944e5fc485e/src/muse2api/accounts/keepalive.py) 和 [会话状态复核](https://github.com/czg86389-hub/muse2api/tree/b02b5ebbc20f0fe91d070bd68693edebd80cc3ed)，本项目由浏览器维护站点会话。
+- 设置页可分别读取套餐、5 小时、每周及额外令牌使用率，以及明确标出的剩余令牌数。支持英文和简繁中文。未识别的用量不会推算为零。
 - 同一账号的浏览器操作串行执行。每次打开新对话，`muse-chat` 接收纯文本。流式请求在回复完成后一次发送 SSE。网关不自动批准网页上的操作确认。设置页可读时展示套餐已用和剩余百分比。
 - `muse-image` 和 `muse-video` 接收文字描述，实际可用性取决于账号权限、页面结构和可读取的附件。附件上限 24 MiB。视频在本机内存中最多保留 30 分钟，重启即失效，完成后用同一密钥下载。网关最多保留 16 个任务，每账号同时最多生成一个视频。未提供时长、尺寸或文件上传选项。
 

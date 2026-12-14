@@ -16,11 +16,13 @@ type QuotaAmount struct {
 }
 
 type QuotaSnapshot struct {
-	Limits    []LimitReport `json:"limits,omitempty"`
-	State     string        `json:"state"`
-	Amounts   []QuotaAmount `json:"amounts,omitempty"`
-	CheckedAt time.Time     `json:"checked_at,omitzero"`
-	Message   string        `json:"message,omitempty"`
+	// An upstream observation may expire before the normal cache TTL.
+	ValidUntil time.Time     `json:"-"`
+	Limits     []LimitReport `json:"limits,omitempty"`
+	State      string        `json:"state"`
+	Amounts    []QuotaAmount `json:"amounts,omitempty"`
+	CheckedAt  time.Time     `json:"checked_at,omitzero"`
+	Message    string        `json:"message,omitempty"`
 }
 
 // QuotaProvider 为可选能力，余额查询失败不得改变聊天可用性或人工启停。

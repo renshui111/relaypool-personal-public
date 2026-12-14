@@ -126,6 +126,9 @@ func (c *Client) GenerateMedia(ctx context.Context, cred provider.Credential, in
 var pct = regexp.MustCompile(`(?i)([0-9]+(?:\.[0-9]+)?)\s*%\s*(?:used|已用|已使用)|已(?:使)?用\s*([0-9]+(?:\.[0-9]+)?)\s*%`)
 
 func (c *Client) FetchQuota(ctx context.Context, cred provider.Credential) (provider.QuotaSnapshot, error) {
+	if cred.Field("muse_mode") == code {
+		return codeQuota(cred, time.Now()), nil
+	}
 	if cred.Field("muse_mode") != app {
 		return c.Client.FetchQuota(ctx, cred)
 	}
@@ -137,7 +140,8 @@ func (c *Client) FetchQuota(ctx context.Context, cred provider.Credential) (prov
 		}
 		script := `(()=>{if(location.origin!==` + literal(c.site) + `)return "";
  const dialog=document.querySelector('[role=dialog],[aria-modal=true]');
- if(dialog)return dialog.innerText||"";
+ if(dialog){const text=dialog.innerText||"";
+ return /(?:^|\n)\s*(?:usage|用量|使用量)\s*(?:\n|$)/i.test(text)&&text.includes("%")?text:"";}
  const labels=["Settings","设置","設定"];
  const btn=[...document.querySelectorAll('[role=menuitem]')].find(b=>labels.some(x=>b.innerText.trim().startsWith(x)))||document.querySelector('[data-testid=hatch-dock-more]')||[...document.querySelectorAll('button')].find(b=>labels.includes(b.ariaLabel));
  if(btn)btn.click();return ""})()`
@@ -146,31 +150,60 @@ func (c *Client) FetchQuota(ctx context.Context, cred provider.Credential) (prov
 	if err != nil {
 		return out, nil
 	}
-	usage := false
-	for _, line := range strings.Split(text, "\n") {
-		switch strings.ToLower(strings.TrimSpace(line)) {
+	return parseAppUsage(text), nil
+}
+
+var extraTokens = regexp.MustCompile(`(?i)([0-9]+(?:\.[0-9]+)?)\s*([KMB万萬亿億]?)\s*(?:tokens?\s+left|个?令牌|個?憑證|個?符元)`)
+
+func parseAppUsage(text string) provider.QuotaSnapshot {
+	out := provider.QuotaSnapshot{State: "unknown", Message: "未读到 Muse App 用量窗口"}
+	// Do not store the dialog text: it also contains personal information.
+	active := false
+	label := "Muse App 套餐"
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\u00a0", " "), "\n") {
+		line := strings.ToLower(strings.TrimSpace(raw))
+		switch line {
 		case "usage", "用量", "使用量":
-			usage = true
+			active = true
 			continue
-		case "language", "语言", "語言":
-			usage = false
+		case "language", "语言", "語言", "appearance", "外观", "外觀":
+			active = false
 		}
-		if !usage {
-			continue
-		}
-		m := pct.FindStringSubmatch(line)
-		if len(m) != 3 {
+		if !active {
 			continue
 		}
-		used, err := strconv.ParseFloat(m[1]+m[2], 64)
-		if err != nil || used > 100 {
-			continue
+		switch {
+		case strings.Contains(line, "weekly"), strings.Contains(line, "每周"), strings.Contains(line, "每週"), strings.Contains(line, "每星期"):
+			label = "Muse App 每周额度"
+		case strings.Contains(line, "5-hour"), strings.Contains(line, "5 hour"), strings.Contains(line, "5 小时"), strings.Contains(line, "5 小時"):
+			label = "Muse App 5 小时额度"
+		case strings.Contains(line, "additional tokens"), strings.Contains(line, "extra tokens"), strings.Contains(line, "额外"), strings.Contains(line, "額外"):
+			label = "Muse App 额外令牌"
 		}
-		total, left := 100.0, 100-used
+		if m := pct.FindStringSubmatch(line); len(m) == 3 && !seen[label] {
+			used, err := strconv.ParseFloat(m[1]+m[2], 64)
+			if err == nil && used <= 100 {
+				out.Amounts = append(out.Amounts, percentAmount(label, used))
+				seen[label] = true
+			}
+		}
+		if label == "Muse App 额外令牌" && !seen["tokens"] {
+			m := extraTokens.FindStringSubmatch(line)
+			if len(m) != 3 {
+				continue
+			}
+			n, err := strconv.ParseFloat(m[1], 64)
+			n *= map[string]float64{"": 1, "k": 1e3, "m": 1e6, "b": 1e9, "万": 1e4, "萬": 1e4, "亿": 1e8, "億": 1e8}[m[2]]
+			if err == nil && n >= 0 && n <= 1e15 {
+				out.Amounts = append(out.Amounts, provider.QuotaAmount{Label: "Muse App 剩余额外令牌", Unit: "tokens", Remaining: &n})
+				seen["tokens"] = true
+			}
+		}
+	}
+	if len(out.Amounts) > 0 {
 		out.State = "ok"
 		out.Message = "来自 Muse App 设置页的用量窗口"
-		out.Amounts = []provider.QuotaAmount{{Label: "Muse App 套餐", Unit: "%", Remaining: &left, Total: &total, Used: &used}}
-		break
 	}
-	return out, nil
+	return out
 }

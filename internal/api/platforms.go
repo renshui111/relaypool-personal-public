@@ -53,10 +53,13 @@ func (s *Server) providerEntries() []map[string]any {
 		case "officeace":
 			entry["renewal_mode"] = "billing_session"
 		}
-		entry["keepalive_supported"] = entry["renewal_mode"] != "none"
+		entry["keepalive_supported"] = entry["renewal_mode"] != "none" || id == "muse-app"
 		entry["keepalive_enabled"] = s.cfg.Schedule.KeepaliveEnabled && entry["keepalive_supported"] == true
-		if id == "muse-app" || id == "muse-code" {
-			entry["browser_login_note"] = "在网关主机使用浏览器授权直接登录。API 密钥入口仅供已有外部桥接服务使用。"
+		switch id {
+		case "muse-app":
+			entry["browser_login_note"] = "内置模式用独立浏览器，定时保活只检查空闲会话。过期后请重新授权。密钥入口仅供已有桥接服务使用。"
+		case "muse-code":
+			entry["browser_login_note"] = "支持官方客户端或设备授权，按账号权限刷新目录。授权时若有用量可短时展示。密钥入口仅供已有桥接服务使用。"
 		}
 		entry["quota_supported"] = s.quotaSupported(id)
 		entry["limits_from_headers"] = true

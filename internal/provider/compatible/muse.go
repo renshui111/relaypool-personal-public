@@ -92,3 +92,25 @@ func (c *Client) museQuota(ctx context.Context, cred provider.Credential) (provi
 	}
 	return out, nil
 }
+
+// FetchMuseCodeCatalog uses the same transport and origin as inference. The
+// subscription inventory has richer metadata than the generic model list.
+// Only a missing endpoint may fall back. Never retry auth or quota failures.
+func (c *Client) FetchMuseCodeCatalog(ctx context.Context, cred provider.Credential) ([]provider.ModelInfo, error) {
+	if c.family != "muse" || cred.Field("base_url") != c.defaultBaseURL || !strings.HasSuffix(c.defaultBaseURL, "/v1") {
+		return nil, provider.ErrNotReady
+	}
+	cred.Fields = maps.Clone(cred.Fields)
+	delete(cred.Fields, "models")
+	cred.Fields["base_url"] = strings.TrimSuffix(c.defaultBaseURL, "/v1")
+	resp, err := c.request(ctx, cred, http.MethodGet, "/muse-code/models", nil, false)
+	if err != nil {
+		if f, ok := provider.AsFailure(err); ok && (f.Status == 404 || f.Status == 405) {
+			cred.Fields["base_url"] = c.defaultBaseURL
+			return c.FetchCatalog(ctx, cred)
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return decodeCatalog(resp.Body, "muse-code")
+}

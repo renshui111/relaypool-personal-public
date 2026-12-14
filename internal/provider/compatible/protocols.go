@@ -68,6 +68,11 @@ func (c *Client) route(cred provider.Credential, model string) (*native.Client, 
 	cred.Fields = maps.Clone(cred.Fields)
 	switch c.family {
 	case "opencode-go", "opencode-zen":
+		// Sub2API's /zen[/go]/v1 already exposes Responses directly.
+		// Current /inference[/go]/v1 uses an extra /openai segment.
+		if (protocol == "responses" || protocol == "chat-completions") && (strings.HasSuffix(base, "/zen/v1") || strings.HasSuffix(base, "/zen/go/v1") || strings.HasSuffix(base, "/openai/v1")) {
+			break
+		}
 		suffix := map[string]string{"messages": "/anthropic/v1", "responses": "/openai/v1", "chat-completions": "/openai/v1", "generate-content": "/google/v1beta"}
 		cred.Fields["base_url"] = strings.TrimSuffix(base, "/v1") + suffix[protocol]
 	case "antigravity":

@@ -16,6 +16,14 @@ import (
 func (c *Client) quotaTarget(cred provider.Credential, path string) (provider.Credential, string, bool) {
 	base := cred.Field("base_url")
 	switch c.family {
+	case "opencode-go":
+		if strings.HasSuffix(base, "/zen/go") || strings.HasSuffix(base, "/inference/go") {
+			path = "/v1/usage"
+		}
+		if strings.HasSuffix(base, "/openai/v1") {
+			cred.Fields = maps.Clone(cred.Fields)
+			cred.Fields["base_url"] = strings.TrimSuffix(base, "/openai/v1") + "/v1"
+		}
 	case "glm":
 		if base != "https://open.bigmodel.cn/api/coding/paas/v4" && base != "https://api.z.ai/api/coding/paas/v4" {
 			return cred, "", false

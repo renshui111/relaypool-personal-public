@@ -105,6 +105,8 @@ func TestCodeLogin(t *testing.T) {
 			t.Error("wrong credential")
 		}
 		switch r.URL.Path {
+		case "/muse-code/models":
+			http.NotFound(w, r)
 		case "/v1/models":
 			io.WriteString(w, `{"data":[{"id":"muse-spark-test"},{"id":"muse-image-1.0"},{"id":"muse-video"}]}`)
 		case "/v1/responses":
@@ -126,6 +128,7 @@ func TestCodeLogin(t *testing.T) {
 	}))
 	defer up.Close()
 	c.metaBase = up.URL + "/v1"
+	c.direct = compatible.NewFor("muse", c.metaBase, compatible.Config{Timeout: 10 * time.Second})
 	cred := authorize(t, c)
 	if cred.Field("models") != `["muse-spark-test"]` {
 		t.Fatal("catalog missing")
@@ -170,7 +173,8 @@ func testAppBrowser(t *testing.T, proxied bool) {
 	}
 	c := testClient(t, app)
 	c.headlessLogin = os.Getenv("RELAYPOOL_TEST_MUSE_WINDOW") != "1"
-	var first atomic.Bool
+	var first, expired atomic.Bool
+	var visits atomic.Int32
 	var authenticated, challenge, direct atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if proxied {
@@ -212,6 +216,14 @@ func testAppBrowser(t *testing.T, proxied bool) {
 		}
 
 		w.Header().Set("Content-Type", "text/html")
+		if r.Method != "GET" {
+			t.Error("browser probe submitted data")
+		}
+		visits.Add(1)
+		if expired.Load() {
+			io.WriteString(w, "<html><body><button>Sign in</button></body></html>")
+			return
+		}
 		io.WriteString(w, `<html><head><title>Relaypool Muse test</title></head><body><p>Relaypool Muse test - no sign-in needed</p>
  <script>
  document.write('<textarea></textarea><button aria-label="Send" onclick="reply()">Send</button><button aria-label="Settings" onclick="settings()">Settings</button>')
@@ -238,8 +250,19 @@ func testAppBrowser(t *testing.T, proxied bool) {
 		c.proxyURL = strings.Replace(up.URL, "://", "://user:pass@", 1)
 	}
 	cred := authorize(t, c)
-	ctx, stop := context.WithTimeout(t.Context(), 65*time.Second)
+	ctx, stop := context.WithTimeout(t.Context(), 75*time.Second)
 	defer stop()
+	count := visits.Load()
+	before := authenticated.Load()
+	if err := c.KeepSessionAlive(ctx, cred); err != nil {
+		t.Fatal("session check", err)
+	}
+	if visits.Load() != count+1 {
+		t.Fatal("probe opened unexpected pages")
+	}
+	if proxied && authenticated.Load() <= before {
+		t.Fatal("probe missed fixed proxy")
+	}
 	req := &provider.ChatRequest{Model: "muse-chat", Messages: []provider.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}}}
 	reply, err := c.ChatNonStream(ctx, cred, req)
 	if err != nil || reply.Message.ContentText() != "hello OK" {
@@ -287,6 +310,12 @@ func testAppBrowser(t *testing.T, proxied bool) {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
+	}
+	expired.Store(true)
+	probe, stopProbe := context.WithTimeout(ctx, 8*time.Second)
+	defer stopProbe()
+	if err := c.KeepSessionAlive(probe, cred); err != provider.ErrNotReady || probe.Err() != nil {
+		t.Fatal("login screen not detected before timeout", err)
 	}
 	if proxied {
 		if authenticated.Load() < 7 || challenge.Load() == 0 || direct.Load() != 0 {

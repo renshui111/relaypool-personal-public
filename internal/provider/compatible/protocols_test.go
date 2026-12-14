@@ -14,6 +14,11 @@ import (
 
 func TestGatewayNativeRoutes(t *testing.T) {
 	for _, tc := range []struct{ family, base, model, path, header string }{
+		{"opencode-zen", "/inference/v1", "muse-ember-1.1-free", "/inference/openai/v1/responses", "Authorization"},
+		{"opencode-go", "/inference/go/v1", "muse-spark-1.3-contributor", "/inference/go/openai/v1/responses", "Authorization"},
+		{"opencode-zen", "/zen/v1", "muse-wonder-1.0", "/zen/v1/responses", "Authorization"},
+		{"opencode-go", "/zen/go/v1", "muse-spark-1.2-contributor", "/zen/go/v1/responses", "Authorization"},
+		{"opencode-go", "/inference/go/openai/v1", "muse-ember-1.1-free", "/inference/go/openai/v1/responses", "Authorization"},
 		{"opencode-zen", "/inference/v1", "claude-test", "/inference/anthropic/v1/messages", "x-api-key"},
 		{"opencode-zen", "/inference/v1", "gpt-test", "/inference/openai/v1/responses", "Authorization"},
 		{"opencode-zen", "/inference/v1", "gemini-test", "/inference/google/v1beta/models/gemini-test:generateContent", "x-goog-api-key"},
@@ -29,6 +34,9 @@ func TestGatewayNativeRoutes(t *testing.T) {
 				var body map[string]any
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Error(err)
+				}
+				if strings.HasPrefix(tc.model, "muse-") && body["model"] != tc.model {
+					t.Error("Muse model lost during conversion")
 				}
 				path := tc.path
 				stream := body["stream"] == true || r.URL.Query().Get("alt") == "sse"
@@ -69,6 +77,7 @@ func TestGatewayNativeRoutes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			initialBase := cred.Field("base_url")
 			req := &provider.ChatRequest{Model: tc.model, Messages: []provider.Message{{Role: "user", Content: json.RawMessage(`"test"`)}}}
 			r, err := c.ChatNonStream(t.Context(), cred, req)
 			if err != nil || r.Message.ContentText() != "ack" {
@@ -83,7 +92,7 @@ func TestGatewayNativeRoutes(t *testing.T) {
 			if err != nil || !strings.Contains(string(raw), "ack") || !strings.Contains(string(raw), "[DONE]") {
 				t.Fatal(err, string(raw))
 			}
-			if cred.Field("base_url") != up.URL+tc.base {
+			if cred.Field("base_url") != initialBase {
 				t.Fatal("base URL mutated")
 			}
 		})

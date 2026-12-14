@@ -53,6 +53,7 @@ type attempt struct {
 	raw            []byte
 	err            error
 	progress, link string
+	usage          *loginUsage
 	mu             sync.Mutex
 }
 
@@ -239,9 +240,10 @@ func removeClosedProfile(path string, wait func(time.Duration)) error {
 
 func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 	var stored struct {
-		Profile string `json:"muse_profile"`
-		Mode    string `json:"muse_mode"`
-		Models  []string
+		Profile    string `json:"muse_profile"`
+		Mode       string `json:"muse_mode"`
+		AutoModels bool   `json:"muse_auto_models"`
+		Models     []string
 	}
 	if json.Unmarshal(raw, &stored) != nil {
 		return provider.Credential{}, errors.New("Muse 凭证格式无效")
@@ -259,6 +261,9 @@ func (c *Client) DecodeCredential(raw []byte) (provider.Credential, error) {
 		}
 		cred.Provider = code
 		cred.Fields["muse_mode"] = code
+		if stored.AutoModels {
+			cred.Fields["muse_auto_models"] = "true"
+		}
 		return cred, nil
 	case app:
 		if c.Family() != app || !profileID.MatchString(stored.Profile) {

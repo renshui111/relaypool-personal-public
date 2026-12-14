@@ -91,8 +91,8 @@ TypeSafe 接收的用户消息文本示例为 `{"state":"OK","questions":{"check
 
 | 渠道 | 地址 | 接入和返回 |
 | --- | --- | --- |
-| [Muse Code](https://github.com/Wraient/muse-cc) `muse-code` | 内置官方登录 | 直接登录，兼容已有 muse-cc 客户端密钥。目录、聊天、Responses、按响应头显示限额 |
-| [Muse App](https://github.com/www222fff/muse2api) `muse-app` | 内置浏览器 | 直接登录，提供聊天、图片、视频及页面可见用量。兼容已有 muse2api 密钥，外部模式查询额度另需桥接账号 ID 与查询权限 |
+| [Muse Code](https://github.com/Wraient/muse-cc) `muse-code` | 内置官方登录 | 直接登录，兼容已有 muse-cc 客户端密钥。订阅目录、聊天、Responses、响应头限额及可选的设备授权用量快照 |
+| [Muse App](https://github.com/www222fff/muse2api) `muse-app` | 内置浏览器 | 直接登录，提供聊天、图片、视频、空闲会话保活及页面可见用量。兼容已有 muse2api 密钥，外部模式查询额度另需桥接账号 ID 与查询权限 |
 | [Meta Model API](https://dev.meta.ai/docs/overview) `muse` | `https://api.meta.ai/v1` | 官方 MODEL_API_KEY。无密钥目录返回 401，支持聊天、图片和响应头限额 |
 
 详见 [Muse 接入、测试和限制](MUSE.md)。图片输入能力与生成能力分别判断。媒体生成只在明确请求后执行。

@@ -17,6 +17,8 @@ func TestQuotaWindows(t *testing.T) {
 		family, base, path, body string
 		size                     int
 	}{
+		{"opencode-go", "https://opencode.ai/zen/go", "/zen/go/v1/usage", `{"usage":{"rolling":{"percent":35,"resetsAt":"2026-12-14T10:00:00Z"}}}`, 1},
+		{"opencode-go", "https://opencode.ai/inference/go/openai/v1", "/inference/go/v1/usage", `{"usage":{"rolling":{"percent":35,"resetsAt":"2026-12-14T10:00:00Z"}}}`, 1},
 		{"opencode-go", "https://opencode.ai/inference/go/v1", "/inference/go/v1/usage", `{"usage":{"rolling":{"percent":35,"resetsAt":"2026-12-14T10:00:00Z"},"weekly":{"percent":0},"monthly":{"percent":11}}}`, 3},
 		{"glm", "https://api.z.ai/api/coding/paas/v4", "/api/monitor/usage/quota/limit", `{"success":true,"data":{"limits":[{"unit":3,"type":"TOKENS_LIMIT","percentage":35,"nextResetTime":1797242400000},{"type":"CREDIT_LIMIT","unit":6,"percentage":0}]}}`, 2},
 		{"minimax", "https://api.minimaxi.com/v1", "/v1/api/openplatform/coding_plan/remains", `{"model_remains":[{"model_name":"general","current_interval_remaining_percent":65,"end_time":1797242400,"current_weekly_status":1,"current_weekly_remaining_percent":100}]}`, 2},

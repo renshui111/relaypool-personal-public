@@ -83,3 +83,38 @@ func TestCatalogInventory(t *testing.T) {
 		})
 	}
 }
+
+// Read-only discovery without gateway or account credentials. Both public
+// catalog generations should be usable with their own path conventions.
+func TestPublicMuseOpenCode(t *testing.T) {
+	for _, tc := range []struct{ family, path string }{
+		{"opencode-zen", "/inference/v1"}, {"opencode-go", "/inference/go/v1"},
+		{"opencode-zen", "/zen/v1"}, {"opencode-go", "/zen/go/v1"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			base := "https://opencode.ai" + tc.path
+			c := NewFor(tc.family, base, Config{Timeout: 20 * time.Second})
+			c.http.Transport = publicCatalogTransport{c.http.Transport}
+			cred := provider.Credential{Provider: tc.family, Fields: map[string]string{"base_url": base}}
+			models, err := c.FetchCatalog(t.Context(), cred)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, m := range models {
+				if !strings.HasPrefix(m.NativeModel, "muse-") {
+					continue
+				}
+				client, _, err := c.route(cred, m.NativeModel)
+				if err != nil || client != c.routes.openai {
+					t.Fatal("wrong Muse protocol")
+				}
+				names = append(names, m.NativeModel)
+			}
+			if len(names) == 0 {
+				t.Fatal("no public Muse models")
+			}
+			t.Logf("public Muse IDs: %v", names)
+		})
+	}
+}
