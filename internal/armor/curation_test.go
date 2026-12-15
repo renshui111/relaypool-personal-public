@@ -16,7 +16,7 @@ func TestCuratedDefaultsSinglePerFamilyAndOfflineParity(t *testing.T) {
 	if _, err := embedded.LoadBundledPresets(); err != nil {
 		t.Fatal(err)
 	}
-	if len(disk.List()) != 11 || len(embedded.List()) != 11 {
+	if len(disk.List()) != 13 || len(embedded.List()) != 13 {
 		t.Fatal("默认预设数量不符")
 	}
 	seen := map[string]bool{}
@@ -46,9 +46,14 @@ func TestCuratedDefaultsSinglePerFamilyAndOfflineParity(t *testing.T) {
 			t.Fatalf("系列 %s 未自动选中", p.Family)
 		}
 	}
-	for _, model := range []string{"unknown-model", "auto", "hy4-preview", "mimo-v2.6", "minimax-m3", "doubao-pro", "gemma-3-27b", "palm-2"} {
+	for _, model := range []string{"unknown-model", "auto", "hy4-preview", "mimo-v2.6", "gemma-3-27b", "palm-2"} {
 		if _, ok := embedded.ForModel(model); ok {
 			t.Fatalf("无专属资源的 %s 被错误套用", model)
+		}
+	}
+	for model, expected := range map[string]string{"minimax-m3": "minimax-curated", "MiniMax-M4": "minimax-curated", "MiniMax-M4-Highspeed": "minimax-curated", "doubao-pro": "doubao-curated", "seed-2.1": "doubao-curated"} {
+		if p, ok := embedded.ForModel(model); !ok || p.Name != expected {
+			t.Fatalf("%s 分配 %v，期望 %s", model, p.Name, expected)
 		}
 	}
 }

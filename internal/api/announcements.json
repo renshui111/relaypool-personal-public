@@ -1,23 +1,43 @@
 {
-  "release": "2026.12.15.1",
+  "release": "2026.12.15.2",
   "published_on": "2026-12-15",
-  "title": "配置恢复、浏览器授权与请求诊断",
-  "summary": "导入前可以预览变更，误操作后可以恢复历史配置。账号详情和请求日志也已更新。",
+  "title": "破甲预设更新与旧稿清理",
+  "summary": "内置预设刷新到冷咖啡最新提交，新增豆包与 MiniMax 默认正文，删除已过时的旧提示词归档。",
   "changes": [
     {
-      "title": "预览与恢复",
-      "description": "在预设的「备份 / 导入 / 历史」中核对差异。每个配置键保留最近 10 份变更前快照，历史从升级后的首次修改开始记录。"
+      "title": "新增两款系列默认",
+      "description": "豆包 2.1 与 MiniMax M4（含 Highspeed）的常驻规则成为自动匹配预设 doubao-curated、minimax-curated。"
     },
     {
-      "title": "浏览器登录",
-      "description": "选择支持的渠道即可启动授权。Gemini 和 Antigravity 支持通过 Google Cloud CLI 登录。修复账号详情空白，加载失败时可以重试。"
+      "title": "刷新九款系列默认",
+      "description": "GPT、Claude、DeepSeek、GLM、Gemini、Grok、Kimi 的正文更新到冷咖啡 a01f86df 提交的常驻章节，仍剔除激活页、广告、安装与中转路由。"
     },
     {
-      "title": "排查请求",
-      "description": "请求日志可按回复状态筛选，并查看型号变化和换号原因。只想尝试一个账号时，在聊天中选择「失败时不换号」。"
+      "title": "删除旧稿",
+      "description": "清理 prompts/.removed 下 21 份已被替换的历史提示词与旧版 26 份预设副本，不再随仓库分发。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.15.1",
+      "published_on": "2026-12-15",
+      "title": "配置恢复、浏览器授权与请求诊断",
+      "summary": "导入前可以预览变更，误操作后可以恢复历史配置。账号详情和请求日志也已更新。",
+      "changes": [
+        {
+          "title": "预览与恢复",
+          "description": "在预设的「备份 / 导入 / 历史」中核对差异。每个配置键保留最近 10 份变更前快照，历史从升级后的首次修改开始记录。"
+        },
+        {
+          "title": "浏览器登录",
+          "description": "选择支持的渠道即可启动授权。Gemini 和 Antigravity 支持通过 Google Cloud CLI 登录。修复账号详情空白，加载失败时可以重试。"
+        },
+        {
+          "title": "排查请求",
+          "description": "请求日志可按回复状态筛选，并查看型号变化和换号原因。只想尝试一个账号时，在聊天中选择「失败时不换号」。"
+        }
+      ]
+    },
     {
       "release": "2026.12.14.2",
       "published_on": "2026-12-14",

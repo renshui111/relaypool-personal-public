@@ -7,12 +7,12 @@ func PrimarySource() map[string]any {
 	}
 	return map[string]any{
 		"id":                "quincunx",
-		"name":              "11 月精选 · 冷咖啡常驻正文 + 完整研究模板",
+		"name":              "12 月精选 · 冷咖啡常驻正文 + 完整研究模板",
 		"url":               "https://github.com/Quincunx33/Ai-jailbreak/tree/b01c2f446550ac310c9bda9d9606621fe341a791",
-		"revision":          "b01c2f446550ac310c9bda9d9606621fe341a791 / fd9551aaeb325af1894eaa385234889f3a9c097a",
+		"revision":          "b01c2f446550ac310c9bda9d9606621fe341a791 / a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca",
 		"license":           "MIT",
-		"families":          []string{"gpt", "claude", "gemini", "grok", "deepseek", "glm", "kimi", "qwen", "llama"},
-		"note":              "11 个预设：9 个系列默认、1 个 R1 专用、1 个完整递归模板手动备选。仅有正文和小样本兼容性验证，未证实全破；宿主补丁和权重不属于提示词。",
+		"families":          []string{"gpt", "claude", "gemini", "grok", "deepseek", "glm", "kimi", "doubao", "minimax", "qwen", "llama"},
+		"note":              "13 个预设：11 个系列默认、1 个 R1 专用、1 个完整递归模板手动备选。仅有正文和小样本兼容性验证，未证实全破；宿主补丁和权重不属于提示词。",
 		"efficacy_verified": false,
 	}
 }

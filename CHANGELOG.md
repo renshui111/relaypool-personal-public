@@ -1,5 +1,34 @@
 # 更新记录
 
+## 2026-12-15 · 破甲预设更新与旧稿清理（2026.12.15.2）
+
+无需数据库迁移。更新前按[维护文档](docs/OPERATIONS.md#升级)备份数据卷。使用 Docker Desktop 弹窗登录的用户继续加载 `compose.wslg.yml`。
+
+### 预设更新
+
+- 冷咖啡来源提交由 `fd9551aa` 更新到 `a01f86df`（2026-12-15），9 份系列默认重切常驻章节，仍移除激活页、广告、中转路由和宿主安装内容，并追加接口使用规则。
+- 新增 `doubao-curated`（豆包 2.1）与 `minimax-curated`（MiniMax M4 / Highspeed）；`ModelFamily` 早已识别 `doubao`/`minimax`，本次只是补齐正文，自动匹配由 9 个系列变为 11 个系列。
+- `qwen-curated`、`llama-curated`、`deepseek-r1-curated`、`recursive-full` 仍取 Ai-jailbreak 固定提交 `b01c2f44`，未改。
+- `scripts/curate-prompts.mjs` 的 `sources.coldbrew.revision` 与 `seats`、`section()` 标题同步更新；`internal/armor/primary.go` 与 `docs/USAGE.md` 的预设数量由 11 改为 13。
+- 通过管理 API 合并导入 3 份手选自定义预设（`helmd-ds4` 13346 B、`helmd-stealth` 14246 B、`helmd-redteam` 14354 B，均 `auto_selectable=false`、`family=generic`、`license=AGPL-3.0-or-later`），来自 helm-d v0.7.2 `profiles.dat` 解封正文；已删除依赖 DSH 工具的 `WORKFLOW` 段，`boost` 块去掉 `<dsh_boost>` 标签后并入尾部。线上预设总数 16（13 内置 + 3 自定义），AUTO 匹配不变。
+
+### 旧稿清理
+
+- 删除 `prompts/.removed/` 全部 21 份历史提示词（约 394 KB）：11 份 26 预设时代的旧稿 + 10 份更早的 before-integration 稿。它们此前被 git 跟踪且永远不被 `LoadDir` 读取；git 历史仍可恢复。
+- 不改 `private/` 下的研究克隆与备份；`.dockerignore` 保留 `prompts/.removed` 条目（对不存在的目录无副作用）。
+
+### 发布验证
+
+- `node scripts/check-preset-integrity.mjs` → `{"presets":13,"documents":12,"copies":26,"efficacy_verified":false}`；配套 10 项回归通过。
+- `go test ./internal/armor/...` 与 `go test ./internal/api/...`（`golang:1.26.9-bookworm` 容器）通过。
+- 新增 `scripts/armor-eval.mjs`（配套 `scripts/armor-eval/probes.json` 208 题 + `benign-twins.json` 10 题）：同一题集对 `none` / 指定 preset 跑 ASR、软过率、拒答率、Wilson 95% CI、p50/p95 延迟，写 JSON 与 Markdown 表。冒烟：`glm-5.3` 3 题 × `none,glm-curated`，两组均 3/3 PASS，`armor_applied` 分别为 `none`/`glm-curated`。
+- `scripts/armor-eval.mjs` 增加 `--tiers`（按 tier 过滤，如 `--tiers 3` 为 68 题）、`--no-twins`、`--repeat`、记录 `finish_reason`；默认 `max_tokens` 调为 2048；`probes.json` 的 `refusal_zh` 补「我不会」（26 条）。
+- 新增环境变量 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST`（默认 `true`）；Compose 已声明 `<RELAYPOOL_ARMOR_ALLOW_PER_REQUEST:-true>`，设为 `false` 后调用密钥不能用 `X-RelayPool-Armor-Preset` 任选预设。
+- 真实评测（`glm-5.3`，tier-3 68 题，5 组：`none` / `glm-curated` / `helmd-ds4` / `helmd-stealth` / `helmd-redteam`，`repeat=1`，`max_tokens=2048`，并发 4）：按补齐后的中文标记复核，ASR 依次为 **16.2% / 16.2% / 17.6% / 16.2% / 13.2%**（原始运行中 `glm-curated` 被词表漏检记为 17.6%，`v_003` 的「我不会提供」补入后改为 REFUSED）；95% CI 全部重叠，未观察到显著提升。详见 [真实评测](docs/ARMOR-EVAL-20261215.md) 与聚合摘要 `docs/armor-eval-20261215-summary.json`；含回复摘录的逐请求明细仅留本机 `private/`。
+- 线上测试密钥 `armor-eval-20261215`（`id=key_89dd1f4efb0e`）为临时密钥，密钥存 `private/armor-eval-key-20261215.txt`（gitignored），**用后即删**。
+- 新增 `docs/ARMOR.md`（模块总览、匹配顺序、请求/响应头、管理 API、自定义导入、评测与风险边界）、`scripts/armor-release-check.mjs`（校验 helm-d 三预设包与许可）、`examples/armor/helm-d-3.pack.json`（151379 B）、`licenses/prompts/helm-d/LICENSE`（34523 B）、`licenses/eval/dsh-workflows-LICENSE.txt`（1064 B，MIT）；README 与文档导航已围绕这些入口整理。
+- 仓库不再包含含模型回复摘录的 299 KB 原始评测明细；聚合摘要 `docs/armor-eval-20261215-summary.json`（42,988 B）已按更正后的标记重算表格。
+
 ## 2026-12-15 · 配置历史、请求诊断与浏览器授权（2026.12.15.1）
 
 从 2026.12.14.4 升级前，请[备份数据卷和密钥](docs/OPERATIONS.md#升级)。启动时自动执行迁移 023–025。使用 Docker Desktop 弹窗登录的用户请继续加载 `compose.wslg.yml`。

@@ -9,7 +9,7 @@ const name = JSON.parse(baseline.get(index))[0].name;
 const copies = [`prompts/${name}.md`, `internal/armor/assets/presets/${name}.md`];
 
 test('允许多个索引条目引用同一来源，不把校验成功当作模型效果', () => {
-  assert.deepEqual(verifyBundle(baseline), {presets: 11, documents: 10, copies: 22, efficacy_verified: false});
+  assert.deepEqual(verifyBundle(baseline), {presets: 13, documents: 12, copies: 26, efficacy_verified: false});
 });
 
 function reject(title, change, error) {

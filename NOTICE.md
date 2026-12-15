@@ -14,6 +14,7 @@
 - Go 运行时与 Go 模块的许可由发行构建工具从实际使用的工具链和模块缓存收集到发行包的 `licenses/go/`；模块版本与文件指纹同时保存。没有这些文件的二进制包不能作为完整发行包。
 - `prompts/`、`internal/armor/assets/library.json` 及相关研究资料包含第三方来源内容，其来源声明不等于每段文本均已获得独立的再分发授权。根目录 MIT 不覆盖独立第三方内容；使用、修改或再分发这些资料时应核对对应来源及许可。
 - 2026-11-07 运行提示库使用固定提交的冷咖啡与 Ai-jailbreak 文本改编，按各自 MIT 许可保留版权、许可全文及 Ai-jailbreak 的 ATTRIBUTION，见 `licenses/prompts/`。提取、删除广告及接口适配的具体范围见 `docs/PROMPT-CURATION.md`。
+- 2026-12-15 运行提示库刷新冷咖啡 9 份正文到 `a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca`，新增豆包与 MiniMax 两份（`licenses/prompts/coldbrew/LICENSE`）；`examples/armor/helm-d-3.pack.json` 的 3 份手选预设改编自 helm-d v0.7.2（AGPL-3.0-or-later，`licenses/prompts/helm-d/LICENSE`），需要显式导入才写入本机数据库，不作为内置预设随镜像启用。评测题集取自 `Minglink/dsh-workflows`（MIT，固定提交 `93f13db3c9ba868b83078169249d0954e5ec2727`，`licenses/eval/dsh-workflows-LICENSE.txt`），本项目另加 10 条良性对照与评测脚本；详细范围见 `docs/ARMOR.md`。
 - DSH 宿主补丁、冷咖啡桌面安装器、闭源功能和独立 Python 评测框架未作为本项目的内置运行时代码发行。
 
 本机自用版从原项目独立拆分；公开仓库不包含运行数据库、账号凭证或私有配置。版本范围和使用入口见 [README.md](README.md)，这不改变第三方内容的原有许可要求。

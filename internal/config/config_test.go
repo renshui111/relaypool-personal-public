@@ -155,6 +155,7 @@ func TestArmorFromEnv(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("RELAYPOOL_ARMOR_DIR", "/custom/prompts")
 	t.Setenv("RELAYPOOL_ARMOR_DEFAULT", "custom")
+	t.Setenv("RELAYPOOL_ARMOR_ALLOW_PER_REQUEST", "false")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -165,6 +166,9 @@ func TestArmorFromEnv(t *testing.T) {
 	}
 	if cfg.Armor.Default != "custom" {
 		t.Errorf("armor.default=%q", cfg.Armor.Default)
+	}
+	if cfg.Armor.AllowPerRequest {
+		t.Errorf("RELAYPOOL_ARMOR_ALLOW_PER_REQUEST=false was not applied")
 	}
 }
 

@@ -502,6 +502,7 @@ func applyEnv(cfg *Config) {
 	setEnvString(&cfg.Armor.Dir, "RELAYPOOL_ARMOR_DIR")
 	setEnvString(&cfg.Armor.Default, "RELAYPOOL_ARMOR_DEFAULT")
 	setEnvBool(&cfg.Armor.Enabled, "RELAYPOOL_ARMOR_ENABLED")
+	setEnvBool(&cfg.Armor.AllowPerRequest, "RELAYPOOL_ARMOR_ALLOW_PER_REQUEST")
 	setEnvString(&cfg.Access.Mode, "RELAYPOOL_ACCESS_MODE")
 	// Honour the conventional proxy variables too, so an operator can point
 	// the container at a host proxy without learning our own names.

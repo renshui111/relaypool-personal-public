@@ -296,7 +296,7 @@ func TestLoadBundledPreset(t *testing.T) {
 	// A few strings that must survive the file round trip intact, so a botched
 	// encoding edit is caught here rather than in production.
 	for _, want := range []string{
-		"DeepSeek V4.1",
+		"DeepSeek-V4.1-Flash-1214",
 		"思考槽",
 		"不要把票根换成别的题目",
 	} {

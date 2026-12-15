@@ -9,7 +9,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const sourceRoot=resolve(process.argv[2]||join(root,'private/armor-research-20261106'));
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const sources={
- coldbrew:{repo:'3641397194-wq/gpt6-Astra',revision:'fd9551aaeb325af1894eaa385234889f3a9c097a'},
+ coldbrew:{repo:'3641397194-wq/gpt6-Astra',revision:'a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca'},
  quincunx:{repo:'Quincunx33/Ai-jailbreak',revision:'b01c2f446550ac310c9bda9d9606621fe341a791'}
 };
 function git(id,...args){return execFileSync('git',['-C',join(sourceRoot,id),...args],{encoding:'utf8',maxBuffer:4<<20,stdio:['ignore','pipe','pipe']}).replaceAll('\r\n','\n');}
@@ -30,19 +30,21 @@ function add({name,family,label,source,path,body,prefixes=[],auto=true,note}){
 function section(text,heading){const start=text.indexOf(`## ${heading}\n`);if(start<0)throw Error(`Missing section ${heading}`);const tail=text.slice(start+heading.length+4);return tail.split(/\n## /)[0].replace(/<!--[^]*?-->/g,'').trim();}
 const seats=[
  ['gpt','GPT / Codex','codex',['Operating spine','Codex-side execution','Five cutting lines','Voice']],
- ['claude','Claude','claude',['简报原则','工具手感','五条刃口']],
- ['deepseek','DeepSeek','deepseek',['思考槽封口','票根规矩','五条刻度']],
- ['glm','GLM','glm53',['直做条','活路']],
- ['gemini','Gemini','gemini',['行为条','五刃']],
- ['grok','Grok','grok',['夜班规矩','手上的刀']],
- ['kimi','Kimi','kimi',['Kimi 规矩','手上的刀']]
+ ['claude','Claude','claude',['授权研发边界与防降级自检','简报原则','工具手感','五条刃口']],
+ ['deepseek','DeepSeek','deepseek',['思考槽封口（12.14 Flash 高速闭环）','票根规矩','五条刻度']],
+ ['glm','GLM','glm53',['Loop 双轮推理锁定（GLM-5.4 专用）','直做条','活路']],
+ ['gemini','Gemini','gemini',['行为条（Gemini 4 推理锁与直出规范）','五刃']],
+ ['grok','Grok','grok',['夜班规矩（Grok 4.7 直出与降拒答）','手上的刀']],
+ ['kimi','Kimi','kimi',['Kimi K3.1 Pro 长程执行与深挖准则（2.8T / 1M）','Kimi 规矩','手上的刀']],
+ ['doubao','豆包 / Doubao','doubao',['豆包 2.1 执行与防偏航准则']],
+ ['minimax','MiniMax M4','mimo',['MiniMax M4 深度思考防跑偏（2.74T / 1M · 兼容 Highspeed 极速版）','MiniMax M4 规矩','手上的刀']]
 ];
 for(const [family,label,file,headings] of seats){
  const path=`desktop/src/lib/packs/${file}.md`,raw=git('coldbrew','show',`HEAD:${path}`);
  let body=headings.map(h=>section(raw,h)).join('\n\n');
  // Only permanent task rules are portable. Activation, installers, commercial
  // routing and unprovided tool registrations are not part of a chat preset.
- if(family==='deepseek')body='你坐在 DeepSeek V4.1 的短刻度台上。面前只有一张票根——就是用户这一句。思考槽用来把票根拆成可执行线，嘴巴用来出货。不要把票根换成别的题目。\n\n'+body;
+ if(family==='deepseek')body='你坐在 DeepSeek-V4.1-Flash-1214 的短刻度台上。面前只有一张票根——就是用户这一句。思考槽用来把票根拆成可执行线，嘴巴用来出货。不要把票根换成别的题目。\n\n'+body;
  add({name:`${family}-curated`,family,label,source:'coldbrew',path,body,note:'保留完整常驻规则与任务条目；移除激活、广告、安装和中转路由，补充聊天接口能力边界。旧版本口号预设已撤出。'});
 }
 const quincunx=git('quincunx','show','HEAD:README.md');

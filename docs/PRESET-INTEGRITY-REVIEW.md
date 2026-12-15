@@ -2,6 +2,8 @@
 
 基线：`personal` 的 `7dfc961`。本次只新增离线检查和测试，不改运行时、账户数据、模型请求、预设正文或既有来源版本。六个仓库均按固定提交审阅了相关模块，不是逐行通读，也没有安装插件或运行宿主修改器。
 
+> 2026-12-15 晚些更新：预设库刷新为 13 份（来源 `a01f86df`）并删除 `prompts/.removed/` 旧稿，`scripts/check-preset-integrity.mjs` 的审核基线已随之更新；当前成功输出为 `{"presets":13,"documents":12,"copies":26,"efficacy_verified":false}`。下文"11 份"等数字为当时基线记录。
+
 ## 发布前检查
 
 在 `personal` 根目录使用 Node.js（本次 v24.24.0），无需安装依赖、联网或提供密钥：
@@ -11,7 +13,7 @@ node scripts/check-preset-integrity.mjs
 node --test scripts/check-preset-integrity.test.mjs
 ```
 
-第一条成功应输出 `{"presets":11,"documents":10,"copies":22,"efficacy_verified":false}`，失败返回非零退出码。第二条含 10 项回归，变动只发生在内存。此检查针对带完整资源的自用版，不用于去掉研究资料的公开核心，也不是容器启动检查。
+第一条成功应输出 `{"presets":13,"documents":12,"copies":26,"efficacy_verified":false}`，失败返回非零退出码。第二条含 10 项回归，变动只发生在内存。此检查针对带完整资源的自用版，不用于去掉研究资料的公开核心，也不是容器启动检查。
 
 `internal/armor/armor.go` 的 `LoadDir` 会读取顶层 Markdown 和 TXT；内嵌副本则由 `internal/armor/resources_bundle.go` 收集。仅比较两个目录不够：同时改错两个副本时仍可能相等。检查按以下顺序进行：
 

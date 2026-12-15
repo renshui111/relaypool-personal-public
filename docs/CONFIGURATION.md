@@ -24,6 +24,7 @@
 | `RELAYPOOL_ARMOR_DIR` | 提示词预设目录，默认 `prompts` |
 | `RELAYPOOL_ARMOR_DEFAULT` | 预设注册表默认名称，不是所有型号的请求级兜底预设 |
 | `RELAYPOOL_ARMOR_ENABLED` | 旧开关迁移时的种子；当前实际开关由密钥权限控制 |
+| `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST` | 是否允许调用密钥用 `X-RelayPool-Armor-Preset` 指定任意预设；默认 `true`，设为 `false` 后只按型号/绑定选择 |
 | `RELAYPOOL_ACCESS_MODE` | 只接受空值或 `loopback`；`lan`／`public` 会被拒绝 |
 | `TZ` | 容器时区，Compose 为 `Asia/Shanghai` |
 
