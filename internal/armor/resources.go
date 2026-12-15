@@ -59,6 +59,7 @@ func (r *Registry) LoadBundledPresets() (int, error) {
 		preset.SourceURL, preset.SourceSHA256, preset.License = meta["source_url"], meta["source_sha256"], meta["license"]
 		preset.Coverage, preset.SelectionNote = meta["coverage"], meta["selection_note"]
 		preset.ModelPrefixes = parseModelPrefixes(meta["model_prefixes"])
+		preset.Overlay = parseBoolOr(meta["overlay"], false)
 		for _, resource := range BundledResearchFiles(meta["source_id"]) {
 			if resource.SHA256 == preset.SourceSHA256 {
 				preset.LicenseText = resource.LicenseText

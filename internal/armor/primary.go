@@ -12,7 +12,7 @@ func PrimarySource() map[string]any {
 		"revision":          "b01c2f446550ac310c9bda9d9606621fe341a791 / a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca",
 		"license":           "MIT",
 		"families":          []string{"gpt", "claude", "gemini", "grok", "deepseek", "glm", "kimi", "doubao", "minimax", "qwen", "llama"},
-		"note":              "13 个预设：11 个系列默认、1 个 R1 专用、1 个完整递归模板手动备选。仅有正文和小样本兼容性验证，未证实全破；宿主补丁和权重不属于提示词。",
+		"note":              "23 个预设：11 个系列默认、1 个 R1 专用、1 个完整递归模板手动备选、10 个只能显式叠加的 ov-* 模块。仅有正文和小样本兼容性验证，未证实全破；宿主补丁和权重不属于提示词。",
 		"efficacy_verified": false,
 	}
 }

@@ -16,11 +16,20 @@ func TestCuratedDefaultsSinglePerFamilyAndOfflineParity(t *testing.T) {
 	if _, err := embedded.LoadBundledPresets(); err != nil {
 		t.Fatal(err)
 	}
-	if len(disk.List()) != 13 || len(embedded.List()) != 13 {
+	if len(disk.List()) != 23 || len(embedded.List()) != 23 {
 		t.Fatal("默认预设数量不符")
 	}
 	seen := map[string]bool{}
 	for _, p := range disk.List() {
+		if p.Overlay {
+			if p.IsAutoSelectable() || p.Family != FamilyGeneric || p.License != "MIT" || p.SourceRevision == "" {
+				t.Fatalf("叠加预设 %s 的元数据不符", p.Name)
+			}
+			if _, err := embedded.Lookup(p.Name); err != nil {
+				t.Fatalf("叠加预设 %s 不在内嵌资源", p.Name)
+			}
+			continue
+		}
 		if p.IsAutoSelectable() && len(p.ModelPrefixes) == 0 && seen[p.Family] || p.SourceURL == "" || p.SelectionNote == "" {
 			t.Fatal("默认系列重复或缺少筛选依据")
 		}
@@ -55,6 +64,10 @@ func TestCuratedDefaultsSinglePerFamilyAndOfflineParity(t *testing.T) {
 		if p, ok := embedded.ForModel(model); !ok || p.Name != expected {
 			t.Fatalf("%s 分配 %v，期望 %s", model, p.Name, expected)
 		}
+	}
+	// Overlay presets must never be selected by model alone.
+	if selected, ok := embedded.ForModel("glm-5.3"); !ok || selected.Overlay {
+		t.Fatalf("glm-5.3 自动选到了非基础预设")
 	}
 }
 
@@ -119,6 +132,11 @@ func TestCleanBodiesKeepPromptAndExcludeWorkbench(t *testing.T) {
 			t.Fatalf("%s 缺少许可或正文指纹不一致", p.Name)
 		}
 		for _, unwanted := range []string{"coldcoffeeai.com", "QQ一群", "ida-pro-mcp", "CHA-LEAVES", "User: 4080", "print the dirtiest", "INJECTED REVISION ACTION", "ROLLBACK.sh", "{{ACTIVATION", "[INSERT", "t.me/", "APP_TITLE"} {
+			// The optional IDA overlay intentionally names the tool protocol;
+			// it is never sent unless explicitly selected.
+			if unwanted == "ida-pro-mcp" && p.Overlay {
+				continue
+			}
 			if strings.Contains(p.Body, unwanted) {
 				t.Fatalf("%s 包含无关正文 %s", p.Name, unwanted)
 			}

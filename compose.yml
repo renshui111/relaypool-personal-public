@@ -6,7 +6,7 @@ services:
       dockerfile: deploy/Dockerfile
       target: ${RELAYPOOL_BUILD_TARGET:-google-login}
       args:
-        APP_VERSION: ${RELAYPOOL_VERSION:-personal-2026.12.15.2}
+        APP_VERSION: ${RELAYPOOL_VERSION:-personal-2026.12.16.1}
         APP_COMMIT: ${RELAYPOOL_COMMIT:-unknown}
     image: relaypool:personal
     container_name: relaypool
@@ -26,6 +26,7 @@ services:
       RELAYPOOL_PROXY_URL: ${RELAYPOOL_PROXY_URL:-}
       RELAYPOOL_WORKBUDDY_IDENTITY: ${RELAYPOOL_WORKBUDDY_IDENTITY:-desktop-5.9.3}
       RELAYPOOL_ARMOR_ALLOW_PER_REQUEST: ${RELAYPOOL_ARMOR_ALLOW_PER_REQUEST:-true}
+      RELAYPOOL_ARMOR_DEFAULT_OVERLAY: ${RELAYPOOL_ARMOR_DEFAULT_OVERLAY:-}
     ports:
       - "127.0.0.1:8787:8787"
     volumes:

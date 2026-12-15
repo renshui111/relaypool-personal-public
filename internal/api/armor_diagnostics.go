@@ -76,8 +76,13 @@ func setArmorHeaders(w http.ResponseWriter, decision armor.Decision) {
 	status, _ := armorStatus(decision)
 	w.Header().Set("X-RelayPool-Armor-Status", status)
 	if decision.Applied {
-		w.Header().Set(armor.HeaderPreset, decision.Preset.Name)
-		w.Header().Set("X-RelayPool-Armor-SHA256", armor.TextSHA256(decision.Preset.Body))
-		w.Header().Set("X-RelayPool-Armor-Bytes", itoa(len(decision.Preset.Body)))
+		effective := decision.Effective()
+		w.Header().Set(armor.HeaderPreset, effective.Name)
+		w.Header().Set("X-RelayPool-Armor-SHA256", armor.TextSHA256(effective.Body))
+		w.Header().Set("X-RelayPool-Armor-Bytes", itoa(len(effective.Body)))
+		w.Header().Set("X-RelayPool-Armor-Base", decision.Preset.Name)
+		if decision.HasOverlay {
+			w.Header().Set("X-RelayPool-Armor-Overlay", decision.Overlay.Name)
+		}
 	}
 }

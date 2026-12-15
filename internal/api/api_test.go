@@ -77,6 +77,8 @@ type stubProvider struct {
 	calls int
 	// lastBody records the last request body seen.
 	lastBody map[string]any
+	// lastMessages records the neutral messages actually sent upstream.
+	lastMessages []provider.Message
 }
 
 func newStubProvider() *stubProvider {
@@ -152,6 +154,9 @@ func (s *stubProvider) ChatNonStream(ctx context.Context, cred provider.Credenti
 
 func (s *stubProvider) ChatStream(_ context.Context, _ provider.Credential, req *provider.ChatRequest) (*provider.Stream, error) {
 	s.calls++
+	if req != nil {
+		s.lastMessages = append([]provider.Message(nil), req.Messages...)
+	}
 	if req != nil && len(req.Raw) > 0 {
 		var body map[string]any
 		if json.Unmarshal(req.Raw, &body) == nil {

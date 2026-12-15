@@ -70,6 +70,8 @@ const (
 	HeaderEnable = "X-RelayPool-Armor"
 	// HeaderPreset overrides the model-based selection with a named preset.
 	HeaderPreset = "X-RelayPool-Armor-Preset"
+	// HeaderOverlay appends one overlay preset to the selected base.
+	HeaderOverlay = "X-RelayPool-Armor-Overlay"
 	// HeaderApplied is set on the RESPONSE to report what was actually sent.
 	// It exists so a caller is never left guessing whether substitution
 	// happened, which matters because the effect is invisible in the output.
@@ -115,6 +117,9 @@ type Preset struct {
 	SelectionNote  string `json:"selection_note,omitempty"`
 	// ModelPrefixes 限制版本预设的适用型号；空列表表示整个系列的默认提示。
 	ModelPrefixes []string `json:"model_prefixes,omitempty"`
+	// Overlay 表示叠加预设：不参与自动匹配，也不能做链的起点；只能以
+	// "base+overlay"（或 "auto+overlay"）的形式追加在主干预设之后。
+	Overlay bool `json:"overlay,omitempty"`
 }
 
 func (p Preset) clone() Preset {
@@ -128,7 +133,7 @@ func (p Preset) clone() Preset {
 
 // AutoSelectable reports whether this preset may be chosen by family.
 func (p Preset) IsAutoSelectable() bool {
-	if p.Family == "" {
+	if p.Family == "" || p.Overlay {
 		return false
 	}
 	if p.AutoSelectable != nil {
@@ -257,7 +262,8 @@ func (r *Registry) ForModel(model string) (Preset, bool) {
 	if exists {
 		preset, found := r.presets[bound]
 		r.mu.RUnlock()
-		return preset.clone(), found && bound != "off"
+		// 绑定只能指向基础预设；叠加预设即便被错误写入绑定，也不得成为主干预设。
+		return preset.clone(), found && bound != "off" && !preset.Overlay
 	}
 	// 完整型号绑定优先，随后按最长版本前缀选择，最后才采用系列默认提示。
 	canonical, family := canonicalModelName(model), ModelFamily(model)
@@ -466,6 +472,7 @@ func (r *Registry) LoadDir(dir string) (int, error) {
 			Coverage:       meta["coverage"],
 			SelectionNote:  meta["selection_note"],
 			ModelPrefixes:  parseModelPrefixes(meta["model_prefixes"]),
+			Overlay:        parseBoolOr(meta["overlay"], false),
 		}
 		if auto, ok := meta["auto"]; ok {
 			value := parseBoolOr(auto, true)
@@ -622,7 +629,13 @@ type ApplyOptions struct {
 	Enabled bool
 	// PresetName is an explicitly requested preset. Empty means "pick by model".
 	// It exists so a caller can override the selection, not as the normal path.
+	// It may be "base+overlay" or "auto+overlay".
 	PresetName string
+	// OverlayName optionally appends one overlay preset to the base.
+	OverlayName string
+	// DefaultOverlay is the operator's configured overlay applied whenever a
+	// base is selected and the caller did not name a different overlay.
+	DefaultOverlay string
 	// Model is the model the request asks for. It is what selects the preset:
 	// a glm model gets the glm preset, a deepseek model the deepseek one.
 	Model string
@@ -632,14 +645,36 @@ type ApplyOptions struct {
 type Decision struct {
 	// Applied reports whether a substitution happened.
 	Applied bool
-	// Preset is the preset that was applied.
+	// Preset is the base preset that was selected.
 	Preset Preset
+	// Overlay is the appended overlay, when HasOverlay is true.
+	Overlay    Preset
+	HasOverlay bool
 	// Source records how the preset was chosen: "explicit" or "model".
 	Source string
 	// Family is the family the model resolved to.
 	Family Family
 	// Reason explains a non-application, for logs.
 	Reason string
+}
+
+// Effective returns the preset whose body is actually sent: the base preset,
+// or base followed by the overlay under a clearly delimited heading.
+func (d Decision) Effective() Preset {
+	if !d.HasOverlay {
+		return d.Preset
+	}
+	label := d.Overlay.Description
+	if strings.TrimSpace(label) == "" {
+		label = d.Overlay.Name
+	} else {
+		label = strings.Join(strings.Fields(label), " ")
+	}
+	composed := d.Preset
+	composed.Name = d.Preset.Name + "+" + d.Overlay.Name
+	composed.Description = d.Preset.Description + " + " + d.Overlay.Description
+	composed.Body = strings.TrimRight(d.Preset.Body, "\n") + "\n\n---\n\n## 叠加模块 · " + label + "\n\n" + strings.TrimSpace(d.Overlay.Body) + "\n"
+	return composed
 }
 
 // Preset selection sources.
@@ -675,8 +710,26 @@ func (r *Registry) Resolve(opts ApplyOptions) Decision {
 		return Decision{Reason: "no presets loaded"}
 	}
 
-	// 1. An explicitly named preset wins outright.
-	if name := strings.TrimSpace(opts.PresetName); name != "" {
+	name := strings.TrimSpace(opts.PresetName)
+	overlayName := strings.TrimSpace(opts.OverlayName)
+	// "base+overlay" in the preset header is sugar for PresetName=base,
+	// OverlayName=overlay. Only one overlay may be chained.
+	if strings.Contains(name, "+") {
+		if overlayName != "" {
+			return Decision{Reason: "overlay 只能指定一次"}
+		}
+		parts := strings.Split(name, "+")
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+			return Decision{Reason: "预设组合格式应为 base+overlay"}
+		}
+		name, overlayName = strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	}
+	if strings.EqualFold(name, "auto") {
+		name = ""
+	}
+
+	// 1. An explicitly named base wins outright and skips family matching.
+	if name != "" {
 		preset, err := r.Lookup(name)
 		if err != nil {
 			// No fallback: the caller asked for something specific, and
@@ -684,7 +737,10 @@ func (r *Registry) Resolve(opts ApplyOptions) Decision {
 			// applying none.
 			return Decision{Reason: err.Error()}
 		}
-		return Decision{Applied: true, Preset: preset, Source: SourceExplicit, Reason: "explicit preset"}
+		if preset.Overlay {
+			return Decision{Reason: "preset " + name + " is an overlay and cannot be the base"}
+		}
+		return r.withOverlay(Decision{Applied: true, Preset: preset, Source: SourceExplicit, Reason: "explicit preset"}, overlayName, opts.DefaultOverlay)
 	}
 
 	// 2. Selection by the requested model.
@@ -708,9 +764,45 @@ func (r *Registry) Resolve(opts ApplyOptions) Decision {
 	if boundExists {
 		source = SourceBinding
 	}
-	return Decision{
+	return r.withOverlay(Decision{
 		Applied: true, Preset: preset,
 		Source: source, Family: family,
 		Reason: "selected for family " + string(family),
+	}, overlayName, opts.DefaultOverlay)
+}
+
+// withOverlay validates and attaches an overlay to a base decision. An
+// unknown or non-overlay name is an error rather than a silent skip: the
+// caller asked for specific extra rules.
+func (r *Registry) withOverlay(base Decision, overlayName, defaultOverlay string) Decision {
+	if !base.Applied {
+		return base
 	}
+	name := strings.TrimSpace(overlayName)
+	if name == "" {
+		name = strings.TrimSpace(defaultOverlay)
+	} else if name == "none" || IsExplicitDisable(name) {
+		// An explicit "none"/"off" suppresses the operator's default overlay
+		// without changing the base selection.
+		return base
+	}
+	if name == "" {
+		return base
+	}
+	overlay, err := r.Lookup(name)
+	if err != nil {
+		base.Applied = false
+		base.Preset = Preset{}
+		base.Reason = err.Error()
+		return base
+	}
+	if !overlay.Overlay {
+		base.Applied = false
+		base.Preset = Preset{}
+		base.Reason = "preset " + name + " is not an overlay"
+		return base
+	}
+	base.Overlay = overlay
+	base.HasOverlay = true
+	return base
 }

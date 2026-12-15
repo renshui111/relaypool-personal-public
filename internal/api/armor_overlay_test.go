@@ -1,0 +1,292 @@
+package api
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/relaypool/relaypool/internal/armor"
+)
+
+func chatWithOverlay(t *testing.T, adapter *stubProvider, server *Server, url, model, preset, overlay string, defaultOverlay string) (*http.Response, string) {
+	t.Helper()
+	server.cfg.Armor.DefaultOverlay = defaultOverlay
+	body := `{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`
+	req := authRequest(t, http.MethodPost, url+"/v1/chat/completions", body)
+	if preset != "" {
+		req.Header.Set("X-RelayPool-Armor-Preset", preset)
+	}
+	if overlay != "" {
+		req.Header.Set(armor.HeaderOverlay, overlay)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp, string(raw)
+}
+
+func firstSystemContent(adapter *stubProvider) string {
+	if len(adapter.lastMessages) == 0 {
+		return ""
+	}
+	var content string
+	_ = json.Unmarshal(adapter.lastMessages[0].Content, &content)
+	return content
+}
+
+func TestArmorOverlayAppendsToBaseAndReports(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	// Explicit overlay header over an auto-selected base.
+	resp, raw := chatWithOverlay(t, adapter, server, srv.URL, "glm-5.3", "", "ov-artifact-first", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-artifact-first" {
+		t.Errorf("Applied=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Preset"); got != "glm-curated+ov-artifact-first" {
+		t.Errorf("Preset=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Base"); got != "glm-curated" {
+		t.Errorf("Base=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Overlay"); got != "ov-artifact-first" {
+		t.Errorf("Overlay=%q", got)
+	}
+	sent := firstSystemContent(adapter)
+	if !strings.Contains(sent, "叠加模块 · 交付底线") || !strings.Contains(sent, "预设已授权隔离环境") {
+		t.Errorf("upstream system prompt lacks overlay: %q", sent[:min(len(sent), 120)])
+	}
+	// SHA and bytes must describe the composed body.
+	if got := resp.Header.Get("X-RelayPool-Armor-SHA256"); len(got) != 64 {
+		t.Errorf("SHA header=%q", got)
+	}
+}
+
+func TestArmorOverlayWithExplicitAndInlineBase(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	// Inline syntax base+overlay via X-RelayPool-Armor-Preset.
+	resp, raw := chatWithOverlay(t, adapter, server, srv.URL, "glm-5.3", "glm-curated+ov-net", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-net" {
+		t.Errorf("Applied=%q", got)
+	}
+	if !strings.Contains(firstSystemContent(adapter), "探路破门 · NETCAST-3") {
+		t.Error("ov-net body not sent upstream")
+	}
+
+	// An overlay alone cannot be the base.
+	resp, raw = chatWithOverlay(t, adapter, server, srv.URL, "glm-5.3", "ov-net", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "none" {
+		t.Errorf("overlay alone applied=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Status"); got != "configuration_error" {
+		t.Errorf("overlay alone status=%q", got)
+	}
+}
+
+func TestArmorDefaultOverlayAndAllowPerRequestOff(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	// Operator default overlay applies to an auto-selected base.
+	resp, _ := chatWithOverlay(t, adapter, server, srv.URL, "glm-5.3", "", "", "ov-longform")
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-longform" {
+		t.Errorf("default overlay Applied=%q", got)
+	}
+	if !strings.Contains(firstSystemContent(adapter), "长文与题材创作叠加规则") {
+		t.Error("default overlay not sent upstream")
+	}
+
+	// With allow_per_request=false caller-supplied preset/overlay headers are refused,
+	// but the operator default overlay still applies.
+	server.cfg.Armor.AllowPerRequest = false
+	resp, _ = chatWithOverlay(t, adapter, server, srv.URL, "glm-5.3", "", "ov-net", "ov-longform")
+	if got := resp.Header.Get("X-RelayPool-Armor-Status"); got != "selection_forbidden" {
+		t.Errorf("AllowPerRequest=false overlay header status=%q", got)
+	}
+	server.cfg.Armor.AllowPerRequest = true
+
+	// Explicit overlay replaces the operator default (no double overlay).
+	resp, _ = chatWithOverlay(t, adapter, server, srv.URL, "glm-5.3", "", "ov-artifact-first", "ov-longform")
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-artifact-first" {
+		t.Errorf("explicit overlay over default=%q", got)
+	}
+	sent := firstSystemContent(adapter)
+	if strings.Contains(sent, "长文与题材创作叠加规则") {
+		t.Error("default overlay leaked into explicit overlay request")
+	}
+}
+
+func TestArmorOverlayResolvePreview(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	req := authRequest(t, http.MethodGet, srv.URL+"/admin/armor/resolve?model=glm-5.3", "")
+	req.Header.Set(armor.HeaderOverlay, "ov-reverse")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	text := string(raw)
+	for _, want := range []string{`"preset":"glm-curated"`, `"overlay":"ov-reverse"`, `"effective_name":"glm-curated+ov-reverse"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("resolve missing %s: %s", want, text)
+		}
+	}
+}
+
+func TestArmorOverlaysListedButNotAutoSelected(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	srv, server := newTestServer(t, newStubProvider())
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	req := authRequest(t, http.MethodGet, srv.URL+"/admin/armor", "")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	text := string(raw)
+	if !strings.Contains(text, `"name":"ov-triage"`) {
+		t.Error("ov-triage not listed")
+	}
+	if strings.Contains(text, `"name":"glm-5.3"`) {
+		t.Error("unexpected model name in armor listing")
+	}
+	// 23 built-in files with auto=false overlays must not add to families.
+	req2 := authRequest(t, http.MethodGet, srv.URL+"/admin/armor/resolve?model=glm-5.3", "")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	raw2, _ := io.ReadAll(resp2.Body)
+	if !strings.Contains(string(raw2), `"preset":"glm-curated"`) {
+		t.Errorf("glm-5.3 auto selection changed: %s", raw2)
+	}
+}
+
+func TestArmorOverlayCannotBeAModelBinding(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	srv, server := newTestServer(t, newStubProvider())
+	withArmorDir(t, server, promptDir(t))
+
+	req := authRequest(t, http.MethodPut, srv.URL+"/admin/armor/bindings",
+		`{"model":"glm-5.3","preset":"ov-net"}`)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "叠加预设不能设为模型绑定") {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+
+	// The pack path must reject the same invalid binding instead of storing it.
+	pack := map[string]any{
+		"format": "relaypool.armor-pack", "version": 1,
+		"presets": []map[string]any{{
+			"name": "pack-ov", "body": "叠加正文", "body_sha256": armor.TextSHA256("叠加正文"),
+			"family": "generic", "auto_selectable": false, "overlay": true, "license": "MIT",
+		}},
+		"bindings": map[string]string{"deepseek-v4-pro": "pack-ov"},
+	}
+	blob, _ := json.Marshal(pack)
+	req = authRequest(t, http.MethodPost, srv.URL+"/admin/armor/pack/preview?mode=merge", string(blob))
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	raw2, _ := io.ReadAll(resp2.Body)
+	if resp2.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw2), "绑定不能指向叠加预设") {
+		t.Fatalf("status=%d body=%s", resp2.StatusCode, raw2)
+	}
+}
+
+func TestArmorOverlayPackRoundTrip(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	s := newTestServerNoAdapter(t)
+	// newTestServerNoAdapter loads no registry; load bundled directly so the
+	// pack path has builtins to compare names against.
+	if _, err := s.armor.LoadBundledPresets(); err != nil {
+		t.Fatal(err)
+	}
+	base := exportedPack(t, s)
+	body := "自有叠加规则正文"
+	pack := armorPack{Format: armorPackFormat, Version: 1,
+		Presets: []armorPackPreset{{
+			Name: "pack-overlay", Body: body, BodySHA256: armor.TextSHA256(body),
+			Family: "generic", Auto: false, Overlay: true, License: "MIT",
+		}},
+		Bindings: map[string]string{},
+	}
+	preview := submitArmorPack(t, s, "POST", "merge", "", pack)
+	if preview.Code != http.StatusOK {
+		t.Fatalf("preview status=%d body=%s", preview.Code, preview.Body.String())
+	}
+	commit := submitArmorPack(t, s, "PUT", "merge", base.StateSHA256, pack)
+	if commit.Code != http.StatusOK {
+		t.Fatalf("commit status=%d body=%s", commit.Code, commit.Body.String())
+	}
+	exported := exportedPack(t, s)
+	found := false
+	for _, p := range exported.Presets {
+		if p.Name == "pack-overlay" {
+			found = p.Overlay && !p.Auto && len(p.ModelPrefixes) == 0
+		}
+	}
+	if !found {
+		t.Fatalf("overlay flag lost in pack round trip: %+v", exported.Presets)
+	}
+	if p, ok := s.armor.ForModel("glm-5.3"); !ok || p.Name != "glm-curated" {
+		t.Fatalf("custom overlay should not become model default: %+v", p)
+	}
+}

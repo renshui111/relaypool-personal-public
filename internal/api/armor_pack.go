@@ -32,6 +32,7 @@ type armorPackPreset struct {
 	SelectionNote  string   `json:"selection_note,omitempty"`
 	SourceID       string   `json:"source_id,omitempty"`
 	SourceRevision string   `json:"source_revision,omitempty"`
+	Overlay        bool     `json:"overlay,omitempty"`
 }
 
 type armorPack struct {
@@ -47,7 +48,7 @@ func exportArmorEntry(v armor.Preset) armorPackPreset {
 	return armorPackPreset{Name: v.Name, Body: v.Body, BodySHA256: armor.TextSHA256(v.Body), Family: v.Family,
 		Description: v.Description, Auto: v.IsAutoSelectable(), Priority: v.Priority, ModelPrefixes: v.ModelPrefixes,
 		SourceURL: v.SourceURL, SourceSHA256: v.SourceSHA256, License: v.License, LicenseText: v.LicenseText,
-		Coverage: v.Coverage, SelectionNote: v.SelectionNote, SourceID: v.SourceID, SourceRevision: v.SourceRevision}
+		Coverage: v.Coverage, SelectionNote: v.SelectionNote, SourceID: v.SourceID, SourceRevision: v.SourceRevision, Overlay: v.Overlay}
 }
 
 func exportArmorPack(state armorCustomization) armorPack {
@@ -135,7 +136,7 @@ func decodeArmorPack(w http.ResponseWriter, r *http.Request) (armorPack, error) 
 }
 
 func packPreset(v armorPackPreset) (armor.Preset, error) {
-	p := armor.Preset{Name: v.Name, Body: v.Body, Family: v.Family, Description: v.Description, AutoSelectable: &v.Auto, Priority: v.Priority, ModelPrefixes: v.ModelPrefixes, SourceID: v.SourceID, SourceRevision: v.SourceRevision, SourceURL: v.SourceURL, SourceSHA256: v.SourceSHA256, License: v.License, LicenseText: v.LicenseText, Coverage: v.Coverage, SelectionNote: v.SelectionNote, File: "用户预设包"}
+	p := armor.Preset{Name: v.Name, Body: v.Body, Family: v.Family, Description: v.Description, AutoSelectable: &v.Auto, Priority: v.Priority, ModelPrefixes: v.ModelPrefixes, SourceID: v.SourceID, SourceRevision: v.SourceRevision, SourceURL: v.SourceURL, SourceSHA256: v.SourceSHA256, License: v.License, LicenseText: v.LicenseText, Coverage: v.Coverage, SelectionNote: v.SelectionNote, Overlay: v.Overlay, File: "用户预设包"}
 	if err := armor.ValidateImport(p); err != nil {
 		return p, err
 	}
@@ -144,6 +145,12 @@ func packPreset(v armorPackPreset) (armor.Preset, error) {
 	}
 	if p.Priority < -10000 || p.Priority > 10000 || len(p.ModelPrefixes) > 16 || len(p.SourceURL) > 2048 || len(p.License) > 512 || len(p.LicenseText) > 64<<10 || len(p.Coverage) > 1024 || len(p.SelectionNote) > 2048 {
 		return p, fmt.Errorf("预设 %s 的规则或说明超过限制", p.Name)
+	}
+	if p.Overlay {
+		if v.Auto || len(p.ModelPrefixes) > 0 {
+			return p, fmt.Errorf("叠加预设 %s 不能自动匹配或携带型号前缀", p.Name)
+		}
+		return p, nil
 	}
 	if len(p.SourceID) > 128 || (p.SourceRevision != "" && !validRevision(p.SourceRevision)) {
 		return p, fmt.Errorf("预设来源或提交号无效")
@@ -217,14 +224,22 @@ func (s *Server) prepareArmorPack(p armorPack, mode string) (armorCustomization,
 		if name == "off" {
 			continue
 		}
-		if _, exists := state.Presets[name]; exists {
+		bound, isCustom := state.Presets[name]
+		if isCustom {
+			if bound.Overlay {
+				return state, fmt.Errorf("模型绑定不能指向叠加预设 %s", name)
+			}
 			continue
 		}
 		if _, removed := s.armorCustom.Presets[name]; removed {
 			return state, fmt.Errorf("绑定引用了替换后不存在的预设 %s", name)
 		}
-		if _, err := s.armor.Lookup(name); err != nil {
+		builtin, err := s.armor.Lookup(name)
+		if err != nil {
 			return state, fmt.Errorf("绑定引用了不存在的预设 %s", name)
+		}
+		if builtin.Overlay {
+			return state, fmt.Errorf("模型绑定不能指向叠加预设 %s", name)
 		}
 	}
 	if len(state.Presets) > 64 || len(state.Bindings) > 256 {

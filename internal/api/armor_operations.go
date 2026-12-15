@@ -178,7 +178,7 @@ func armorFieldChanges(a, b armorPack, bindings armorChangeSet) []armorFieldChan
 			}
 			format := func(v reflect.Value) string {
 				switch field {
-				case "BodySHA256", "SourceSHA256", "SourceRevision", "Family", "Priority", "Auto", "ModelPrefixes":
+				case "BodySHA256", "SourceSHA256", "SourceRevision", "Family", "Priority", "Auto", "ModelPrefixes", "Overlay":
 					if v.Kind() == reflect.String {
 						return v.String()
 					}

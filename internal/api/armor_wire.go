@@ -28,6 +28,7 @@ func (s *Server) armorDecision(r *http.Request, model string) armor.Decision {
 
 	enableHeader := r.Header.Get(armor.HeaderEnable)
 	presetName := strings.TrimSpace(r.Header.Get(armor.HeaderPreset))
+	overlayName := strings.TrimSpace(r.Header.Get(armor.HeaderOverlay))
 
 	// A caller may turn armor OFF for one request with an explicit disable, but
 	// never on: the header is a narrowing control, not an enabling one.
@@ -40,12 +41,24 @@ func (s *Server) armorDecision(r *http.Request, model string) armor.Decision {
 	if presetName != "" && !s.cfg.Armor.AllowPerRequest {
 		return armor.Decision{Reason: "per-request preset selection is not allowed"}
 	}
+	if overlayName != "" && !s.cfg.Armor.AllowPerRequest {
+		return armor.Decision{Reason: "per-request preset selection is not allowed"}
+	}
 
 	return s.armor.Resolve(armor.ApplyOptions{
-		Enabled:    true,
-		PresetName: presetName,
-		Model:      model,
+		Enabled:        true,
+		PresetName:     presetName,
+		OverlayName:    overlayName,
+		DefaultOverlay: s.defaultOverlayName(),
+		Model:          model,
 	})
+}
+
+// defaultOverlayName reads the operator's configured overlay. It is applied
+// regardless of AllowPerRequest because it comes from server config, never
+// from a caller header.
+func (s *Server) defaultOverlayName() string {
+	return strings.TrimSpace(s.cfg.Armor.DefaultOverlay)
 }
 
 // applyArmor substitutes the system prompt when the decision says to.
@@ -73,7 +86,8 @@ func applyArmor(req *provider.ChatRequest, decision armor.Decision) bool {
 		kept = append(kept, msg)
 	}
 
-	content, err := json.Marshal(decision.Preset.Body)
+	effective := decision.Effective()
+	content, err := json.Marshal(effective.Body)
 	if err != nil {
 		return false
 	}
@@ -106,7 +120,7 @@ func applyArmor(req *provider.ChatRequest, decision armor.Decision) bool {
 // able to tell "not applied" from "the header was dropped by a proxy".
 func armorHeaderValue(decision armor.Decision) string {
 	if decision.Applied {
-		return decision.Preset.Name
+		return decision.Effective().Name
 	}
 	return "none"
 }

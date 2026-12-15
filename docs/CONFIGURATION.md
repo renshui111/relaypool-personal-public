@@ -25,6 +25,7 @@
 | `RELAYPOOL_ARMOR_DEFAULT` | 预设注册表默认名称，不是所有型号的请求级兜底预设 |
 | `RELAYPOOL_ARMOR_ENABLED` | 旧开关迁移时的种子；当前实际开关由密钥权限控制 |
 | `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST` | 是否允许调用密钥用 `X-RelayPool-Armor-Preset` 指定任意预设；默认 `true`，设为 `false` 后只按型号/绑定选择 |
+| `RELAYPOOL_ARMOR_DEFAULT_OVERLAY` | 可选：全局默认叠加的 `ov-*` 模块名（如 `ov-artifact-first`）；默认空。每次基础预设注入后追加，请求可用 `X-RelayPool-Armor-Overlay: none\|off` 只关闭叠加、不关闭基础预设 |
 | `RELAYPOOL_ACCESS_MODE` | 只接受空值或 `loopback`；`lan`／`public` 会被拒绝 |
 | `TZ` | 容器时区，Compose 为 `Asia/Shanghai` |
 

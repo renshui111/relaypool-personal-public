@@ -25,7 +25,8 @@ func clearEnv(t *testing.T) {
 		"RELAYPOOL_LISTEN", "RELAYPOOL_DATA_DIR", "RELAYPOOL_RUNTIME_DIR",
 		"RELAYPOOL_API_KEY", "RELAYPOOL_ROUTING", "RELAYPOOL_PROXY_URL",
 		"RELAYPOOL_WORKBUDDY_IDENTITY",
-		"RELAYPOOL_ARMOR_DIR", "RELAYPOOL_ARMOR_DEFAULT",
+		"RELAYPOOL_ARMOR_DIR", "RELAYPOOL_ARMOR_DEFAULT", "RELAYPOOL_ARMOR_DEFAULT_OVERLAY",
+		"RELAYPOOL_ARMOR_ALLOW_PER_REQUEST",
 		"RELAYPOOL_ACCESS_MODE", "RELAYPOOL_LAN_BIND", "RELAYPOOL_PUBLIC_BIND",
 		"RELAYPOOL_ALLOW_NON_LOOPBACK", "HTTPS_PROXY", "HTTP_PROXY",
 	} {
@@ -155,6 +156,7 @@ func TestArmorFromEnv(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("RELAYPOOL_ARMOR_DIR", "/custom/prompts")
 	t.Setenv("RELAYPOOL_ARMOR_DEFAULT", "custom")
+	t.Setenv("RELAYPOOL_ARMOR_DEFAULT_OVERLAY", "ov-artifact-first")
 	t.Setenv("RELAYPOOL_ARMOR_ALLOW_PER_REQUEST", "false")
 
 	cfg, err := Load("")
@@ -166,6 +168,9 @@ func TestArmorFromEnv(t *testing.T) {
 	}
 	if cfg.Armor.Default != "custom" {
 		t.Errorf("armor.default=%q", cfg.Armor.Default)
+	}
+	if cfg.Armor.DefaultOverlay != "ov-artifact-first" {
+		t.Errorf("armor.default_overlay=%q", cfg.Armor.DefaultOverlay)
 	}
 	if cfg.Armor.AllowPerRequest {
 		t.Errorf("RELAYPOOL_ARMOR_ALLOW_PER_REQUEST=false was not applied")

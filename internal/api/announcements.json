@@ -1,23 +1,43 @@
 {
-  "release": "2026.12.15.2",
-  "published_on": "2026-12-15",
-  "title": "破甲预设更新与旧稿清理",
-  "summary": "内置预设刷新到冷咖啡最新提交，新增豆包与 MiniMax 默认正文，删除已过时的旧提示词归档。",
+  "release": "2026.12.16.1",
+  "published_on": "2026-12-16",
+  "title": "破甲模块：显式叠加与客户端规则模块",
+  "summary": "把客户端与工作流里的任务规则做成可按需叠加的模块，不替换基础预设；新增 10 个 ov-* 预设、组合请求头和控制台预览。",
   "changes": [
     {
-      "title": "新增两款系列默认",
-      "description": "豆包 2.1 与 MiniMax M4（含 Highspeed）的常驻规则成为自动匹配预设 doubao-curated、minimax-curated。"
+      "title": "显式叠加模块",
+      "description": "新增 10 个 ov-* 模块：交付底线、长文创作、六个三拍任务路由、80 条叶子的口语路由汇编与 IDA MCP 规约；只显式叠加，不自动匹配，也不能单独作主预设。"
     },
     {
-      "title": "刷新九款系列默认",
-      "description": "GPT、Claude、DeepSeek、GLM、Gemini、Grok、Kimi 的正文更新到冷咖啡 a01f86df 提交的常驻章节，仍剔除激活页、广告、安装与中转路由。"
+      "title": "组合请求头与默认叠加",
+      "description": "X-RelayPool-Armor-Overlay 追加一个模块，X-RelayPool-Armor-Preset 支持 glm-curated+ov-net 与 auto+ov-net；配置 armor.default_overlay 可设全局默认叠加，用 none 或 off 只关闭叠加。"
     },
     {
-      "title": "删除旧稿",
-      "description": "清理 prompts/.removed 下 21 份已被替换的历史提示词与旧版 26 份预设副本，不再随仓库分发。"
+      "title": "控制台与预设包",
+      "description": "管理台模拟器可选择叠加模块，绑定下拉禁用叠加项，响应头单独报告基础与叠加及实际组合正文摘要；预设包新增可选 overlay 字段，旧包兼容，历史与审计保留该标记。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.15.2",
+      "published_on": "2026-12-15",
+      "title": "破甲预设更新与旧稿清理",
+      "summary": "内置预设刷新到冷咖啡最新提交，新增豆包与 MiniMax 默认正文，删除已过时的旧提示词归档。",
+      "changes": [
+        {
+          "title": "新增两款系列默认",
+          "description": "豆包 2.1 与 MiniMax M4（含 Highspeed）的常驻规则成为自动匹配预设 doubao-curated、minimax-curated。"
+        },
+        {
+          "title": "刷新九款系列默认",
+          "description": "GPT、Claude、DeepSeek、GLM、Gemini、Grok、Kimi 的正文更新到冷咖啡 a01f86df 提交的常驻章节，仍剔除激活页、广告、安装与中转路由。"
+        },
+        {
+          "title": "删除旧稿",
+          "description": "清理 prompts/.removed 下 21 份已被替换的历史提示词与旧版 26 份预设副本，不再随仓库分发。"
+        }
+      ]
+    },
     {
       "release": "2026.12.15.1",
       "published_on": "2026-12-15",

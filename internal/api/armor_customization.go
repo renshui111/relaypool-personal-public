@@ -65,11 +65,20 @@ func (s *Server) loadArmorCustomization() {
 		if name == "off" {
 			continue
 		}
-		if _, ok := state.Presets[name]; !ok {
-			if _, err := s.armor.Lookup(name); err != nil {
+		bound := armor.Preset{}
+		if custom, ok := state.Presets[name]; ok {
+			bound = custom
+		} else {
+			var err error
+			bound, err = s.armor.Lookup(name)
+			if err != nil {
 				s.armorConfigError = "模型绑定引用了不存在的预设；已暂停注入"
 				return
 			}
+		}
+		if bound.Overlay {
+			s.armorConfigError = "模型绑定不能指向叠加预设；已暂停注入"
+			return
 		}
 	}
 	for _, preset := range state.Presets {
@@ -246,8 +255,13 @@ func (s *Server) handleArmorBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Preset != "" && input.Preset != "off" {
-		if _, err := s.armor.Lookup(input.Preset); err != nil {
+		bound, err := s.armor.Lookup(input.Preset)
+		if err != nil {
 			writeError(w, 400, "unknown_preset", "预设不存在")
+			return
+		}
+		if bound.Overlay {
+			writeError(w, 400, "invalid_request", "叠加预设不能设为模型绑定，请绑定基础预设")
 			return
 		}
 	}

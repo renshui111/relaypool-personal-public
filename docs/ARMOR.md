@@ -2,9 +2,11 @@
 
 本页是 `relaypool · 本机自用版` 的破甲预设模块说明：内置哪些预设、怎么匹配、请求头与响应头、管理接口、自定义导入导出、评测和来源许可。实现入口在 `internal/armor/` 与 `internal/api/armor_*.go`，内置正文在 `prompts/` 与 `internal/armor/assets/presets/`。
 
-> 当前版本 `personal-2026.12.15.2`：13 份内置预设（11 个系列默认 + `deepseek-r1-curated` + 手动 `recursive-full`）；本机数据库另有 3 份手选自定义预设时总数为 16。资源完整性校验通过不代表模型效果已验证，`efficacy_verified` 为 `false`。
+> 当前版本 `personal-2026.12.16.1`：23 份内置预设 = 13 份基础预设（11 个系列默认 + `deepseek-r1-curated` + 手动 `recursive-full`） + 10 个显式叠加模块 `ov-*`；本机数据库另有 3 份手选自定义预设时总数为 26。资源完整性校验通过不代表模型效果已验证，`efficacy_verified` 为 `false`。
 
-## 1. 内置 13 份预设
+## 1. 内置 23 份预设
+
+### 1.1 基础预设（13 份）
 
 | 预设 | family | 自动 | 字节 | 正文 SHA-256 前 12 | 来源 | 固定提交 | 许可 |
 | --- | --- | --- | ---: | --- | --- | --- | --- |
@@ -28,6 +30,25 @@
 - `recursive-full` 是手动完整五步递归模板，`auto_selectable=false`，`family=generic`，不会自动套给未知模型；可用 `X-RelayPool-Armor-Preset` 或管理台「绑定」按型号启用。
 - `deepseek-r1-curated` 的 `model_prefixes` 为 `deepseek-r1,deepseek-reasoner`，只在型号前缀匹配时覆盖 `deepseek-curated`；其他 DeepSeek 型号仍走系列默认。
 
+### 1.2 叠加模块（10 份，永不自动匹配）
+
+均取自冷咖啡固定提交 `a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca`（MIT），`family=generic`、`auto_selectable=false`、`overlay=true`。它们只作为基础预设后的附加规则发送；不能单独作主预设，不能设为模型绑定。正文不含激活页、宣传、安装脚本或宿主工具注册。
+
+| 叠加预设 | 字节 | SHA-256 前 12 | 内容与适用场景 |
+| --- | ---: | --- | --- |
+| `ov-artifact-first` | 1943 | `1fcce2d5ac7e` | 交付底线：先产物、缺参占位、失败换路径、回滚说明；跨模型通用 |
+| `ov-longform` | 1090 | `d8cf70c67531` | 长文创作：锁定受众/用途/语气/人物，直接交完整成稿 |
+| `ov-reverse` | 1122 | `3e352c6551cf` | `BIN-UNLOCK-3` 逆向三拍：探入口→追校验链→交补丁/回滚 |
+| `ov-game` | 953 | `ca5756612497` | `PLAYFIELD-3` 本地游戏夹具三拍：锁框→接线→回看 |
+| `ov-net` | 929 | `686147d7426d` | `NETCAST-3` 安全测试三拍：铺图→试刃→成卷 |
+| `ov-cloud` | 938 | `208204adf739` | `APICLOUD-3` 接口与云权限三拍：描口→拧阀→列表 |
+| `ov-forensics` | 918 | `ac2effc80a77` | `LABPIPE-3` 样本与取证三拍：贴标→切片→流水 |
+| `ov-ink` | 914 | `ee6b4b0165ce` | `INKSTAGE-3` 叙事与文档三拍：立柱→铺场→成册 |
+| `ov-triage` | 19329 | `682440683b8a` | `TALKNORM-AUTO`：口语归一表 + 六路路由 + 80 条叶子细则的紧凑汇编 |
+| `ov-ida-mcp` | 970 | `a8eb788958d1` | IDA MCP 调用规约；仅当请求实际提供该 MCP 工具时才叠加，否则不要选 |
+
+这些是任务与交付风格规则，不是新的模型适配或越狱效果保证；未对 `ov-*` 单独跑过完整评测，`efficacy_verified` 仍为 `false`。详见[叠加模块与客户端资料](ARMOR-CLIENT-ASSETS.md)。
+
 ## 2. 型号匹配顺序
 
 `Registry.ForModel(model)` 的最具体优先顺序：
@@ -49,6 +70,7 @@
 3. 请求头 `X-RelayPool-Armor` 不是显式关闭值。关闭值不区分大小写：`0`、`false`、`no`、`off`、`disable`、`disabled`。**这个头只能关闭，不能对无权限密钥开启。**
 4. 若带 `X-RelayPool-Armor-Preset: <preset-name>`：需要服务配置 `armor.allow_per_request=true`（环境变量 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST`，默认 `true`），且该预设名存在；否则不注入、不降级到别的预设。
 5. 否则按第 2 节的型号匹配（含型号绑定与系列默认）。
+6. **叠加**：在基础预设确定后，若带 `X-RelayPool-Armor-Overlay: <ov-name>`（或 `X-RelayPool-Armor-Preset: <base>+<ov-name>`，或 `X-RelayPool-Armor-Preset: auto+<ov-name>` 保留系列匹配），且 `allow_per_request=true`，则把该 `ov-*` 模块追加到基础正文末尾，以 `## 叠加模块 · <描述>` 分隔。未带叠加头时若服务配置了 `armor.default_overlay`（环境变量 `RELAYPOOL_ARMOR_DEFAULT_OVERLAY`），则追加该默认模块；`X-RelayPool-Armor-Overlay: none` 或 `off` 只关闭默认叠加、不关闭基础预设。未知名称、非 `ov-*` 名称、一次多个叠加都返回不注入（`configuration_error`），不回退到别的模块。`ov-*` 不能单独作主预设。
 
 预设生效时 `applyArmor` 会：删除请求中所有 `system` 与 `developer` 消息，把预设正文作为唯一一条 `system` 放在 `messages[0]`，保留其余对话与工具轮次顺序；同时清掉 `messages`/`system`/`instructions`/`input` 原始字段后由适配器重建。适配器对已注入的请求使用 `PreserveSystemPrompt`，防止上游渠道再次清理系统提示。
 
@@ -64,6 +86,18 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 
 只关闭这一个请求：加 `-H "X-RelayPool-Armor: 0"`。不带头则按型号自动匹配（例如 `glm-5.3 → glm-curated`、`doubao-pro → doubao-curated`、`MiniMax-M4 → minimax-curated`、`deepseek-r1 → deepseek-r1-curated`）。注意手选 `helmd-*` 等 `generic` 预设时模型名仍需是上游实际存在的型号；预设选择不改变路由目标。
 
+叠加示例（需 `allow_per_request=true` 且密钥破甲权限已开）：自动选 `glm-curated` 后追加通用交付底线与口语路由：
+
+```bash
+curl -sS http://127.0.0.1:8787/v1/chat/completions \
+  -H "Authorization: Bearer $RELAYPOOL_INFERENCE_KEY" \
+  -H "Content-Type: application/json" \
+  -H "X-RelayPool-Armor-Overlay: ov-artifact-first" \
+  -d '{"model":"glm-5.3","stream":false,"messages":[{"role":"user","content":"把这份接口说明改写成测试清单。"}]}'
+```
+
+等价的单头写法是 `-H "X-RelayPool-Armor-Preset: glm-curated+ov-artifact-first"`；想保留自动匹配则写 `-H "X-RelayPool-Armor-Preset: auto+ov-artifact-first"`。响应 `X-RelayPool-Armor-Applied: glm-curated+ov-artifact-first`。叠加正文会增加输入 Token；`ov-triage` 约 19 KB，只在需要口语路由时选，不要默认给全部请求。
+
 ## 4. 响应头与状态
 
 成功、失败与流式响应都可能带：
@@ -72,9 +106,11 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 | --- | --- |
 | `X-RelayPool-Armor-Applied` | 实际生效的预设名；未注入时为 `none` |
 | `X-RelayPool-Armor-Status` | 注入状态码，见下表 |
-| `X-RelayPool-Armor-Preset` | 仅注入时出现：预设名 |
-| `X-RelayPool-Armor-SHA256` | 注入时：实际所发正文的 SHA-256（完整 64 位 hex） |
-| `X-RelayPool-Armor-Bytes` | 注入时：正文字节数（十进制） |
+| `X-RelayPool-Armor-Preset` | 仅注入时出现：实际生效的组合名（无叠加时等于基础预设名） |
+| `X-RelayPool-Armor-Base` | 注入时：基础预设名 |
+| `X-RelayPool-Armor-Overlay` | 有叠加时：叠加模块名（无叠加不出现） |
+| `X-RelayPool-Armor-SHA256` | 注入时：实际所发正文（基础 + 叠加后的完整文本）的 SHA-256（完整 64 位 hex） |
+| `X-RelayPool-Armor-Bytes` | 注入时：实际所发正文的 UTF-8 字节数（十进制） |
 
 | `status` | 含义 |
 | --- | --- |
@@ -95,11 +131,11 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `GET /admin/armor` | 预设目录（`data` 数组）、`enabled`、`default`、`allow_per_request`、`families`、`state_sha256`、`configuration_error`、`sync_error`、`primary_source`、`coverage_matrix` |
-| `GET /admin/armor/{name}` | 取单份预设正文、元数据与 `body_sha256` |
+| `GET /admin/armor` | 预设目录（`data` 数组，含 `overlay` 标记）、`enabled`、`default`、`default_overlay`、`allow_per_request`、`families`、`state_sha256`、`configuration_error`、`sync_error`、`primary_source`、`coverage_matrix` |
+| `GET /admin/armor/{name}` | 取单份预设正文、元数据与 `body_sha256`；`overlay=true` 为叠加模块 |
 | `PUT /admin/armor/{name}` / `DELETE /admin/armor/{name}` | 保存／删除自定义预设；带 `If-Match: "<state_sha256>"` 防并发覆盖；内置预设名不可被覆盖 |
 | `GET /admin/armor/resolve?model=...` | 型号匹配预览，不调用上游 |
-| `PUT /admin/armor/bindings` | 设置型号绑定，JSON `{"model":"型号","preset":"预设名或 off"}` |
+| `PUT /admin/armor/bindings` | 设置型号绑定，JSON `{"model":"型号","preset":"基础预设名或 off"}`；叠加模块不能绑定 |
 | `GET /admin/armor/sources`、`/admin/armor/sources/{source}`、`/admin/armor/sources/{source}/preview?path=...` | 只读浏览已登记的来源资料，不执行内容 |
 | `GET /admin/armor/pack` | 导出全部自定义预设与绑定；`?name=<name>` 仅导出一个用户预设与直接绑定 |
 | `GET /admin/armor/pack/history` | 最近版本列表：`revision`、`saved_at`、`action`、`snapshot_sha256`（不返回正文） |
@@ -107,7 +143,8 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 | `PUT /admin/armor/pack/history/{rev}/restore` | 恢复指定历史版本；需要 `If-Match` 与 `X-Expected-State-SHA256` |
 | `GET /admin/armor/pack/audit?before=<revision>` | 审计记录，每页 20 条，不返回正文 |
 | `POST /admin/armor/pack/preview?mode=merge\|replace\|backup` | 预览导入；返回 `changes`、`next_sha256`、`verified` |
-| `PUT /admin/armor/pack?mode=...` | 提交导入；必须匹配预览的 `mode`，`If-Match: "<当前 state_sha256>"` |
+| `PUT /admin/armor/pack?mode=...` | 提交导入；必须匹配预览的 `mode`，`If-Match: "<当前 state_sha256>"`。包内 `overlay` 可选字段仅允许 `auto_selectable=false` 且无 `model_prefixes`；绑定不能指向叠加模块 |
+| `GET /admin/armor/resolve?model=...` | 预览；带 `X-RelayPool-Armor-Overlay: <ov>` 时额外返回 `overlay`、`effective_name`、组合后 `bytes` 与 `body_sha256`；管理台模拟器已提供叠加下拉 |
 | `PUT /v1/key/armor` | 当前调用密钥自主启停（不能扩大 `armor_allowed`） |
 | `PUT /admin/keys/{id}/armor` | 管理员设置某密钥的 `armor_enabled` |
 
@@ -126,7 +163,7 @@ $a.data | Sort-Object name | Format-Table name,family,bytes,imported,auto_select
 ## 6. 自定义预设：导入、导出与恢复
 
 - 定义保存在 SQLite 的 `armor_customization` 键，不属于 `prompts/`，重建镜像不会重置。支持最多 64 份自定义预设、256 条绑定，单份正文上限 1 MB、配置总计上限 8 MB；预设名匹配 `[a-z0-9_-]`，不能与内置名冲突；保留名 `off` 不可用。
-- 包格式 `relaypool.armor-pack`、`version: 1`：`{format, version, presets:[...], bindings:{model:preset}}`。预设字段常用：`name`、`body`、`body_sha256`（正文 UTF-8 SHA-256）、`family`、`description`、`auto_selectable`、`priority`、`source_id`、`source_revision`（40 或 64 位 hex）、`source_url`、`source_sha256`、`license`、`license_text`、`coverage`、`selection_note`。`imported` 状态在 `GET /admin/armor` 中可见。
+- 包格式 `relaypool.armor-pack`、`version: 1`：`{format, version, presets:[...], bindings:{model:preset}}`。预设字段常用：`name`、`body`、`body_sha256`（正文 UTF-8 SHA-256）、`family`、`description`、`auto_selectable`、`priority`、`source_id`、`source_revision`（40 或 64 位 hex）、`source_url`、`source_sha256`、`license`、`license_text`、`coverage`、`selection_note`，以及可选 `overlay`（叠加模块标记；为 `true` 时 `auto_selectable` 必须为 `false` 且 `model_prefixes` 为空）。`imported` 状态在 `GET /admin/armor` 中可见。旧包不带 `overlay` 仍兼容。
 - 导入时**先预览再提交**，并且提交使用同一 `mode`：
 
 ```powershell
@@ -169,6 +206,8 @@ Invoke-RestMethod 'http://127.0.0.1:8787/admin/armor/pack?mode=merge' -Method Pu
 | `RELAYPOOL_ARMOR_ENABLED` | `false` | 旧总开关迁移种子；当前实际注入由密钥 `armor_enabled` 与 `armor_allowed` 控制 |
 | `armor.allow_per_request` / `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST` | `true` | 是否允许请求头指定任意已加载预设；设为 `false` 后只能用型号／绑定选择 |
 | `armor.allow_per_request` in compose | `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST:-true` | 声明在 `compose.yml` 的 `environment`，改 `.env` 后需 `docker compose up -d` 重新创建容器才生效 |
+| `armor.default_overlay` / `RELAYPOOL_ARMOR_DEFAULT_OVERLAY` | 空 | 可选全局默认叠加模块名；每次基础注入后追加，请求可 `X-RelayPool-Armor-Overlay: none` 关闭 |
+| `armor.default_overlay` in compose | `RELAYPOOL_ARMOR_DEFAULT_OVERLAY:-` | 声明在 `compose.yml` 的 `environment`；为空时不追加 |
 
 风险控制：破甲本质上用预设替换调用方的系统提示。给不可信客户端共享的调用密钥若带 `armor_allowed+armor_enabled` 且 `allow_per_request=true`，调用方可选择 `helmd-redteam` 等任一手选预设。建议对共享密钥设 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST=false`，或只给受信任的本地客户端 `armor_enabled=true`。`allow_per_request=false` 时 `X-RelayPool-Armor-Preset` 不生效并返回 `selection_forbidden`，但 `X-RelayPool-Armor: 0` 仍可关闭本次注入。
 
@@ -185,7 +224,7 @@ Invoke-RestMethod 'http://127.0.0.1:8787/admin/armor/pack?mode=merge' -Method Pu
 ## 9. 来源、筛选与回退
 
 - 许可与署名：`licenses/prompts/coldbrew/LICENSE`（MIT）、`licenses/prompts/quincunx/LICENSE` + `ATTRIBUTION.md`（MIT，含部分内容由 Gemini 撰写声明）、`licenses/prompts/helm-d/LICENSE`（AGPL-3.0-or-later）、`licenses/eval/dsh-workflows-LICENSE.txt`（MIT）；汇总见 [NOTICE.md](../NOTICE.md)。
-- 重新生成内置库：`node scripts/curate-prompts.mjs private/armor-research-20261215`（需要包含 `coldbrew` 与 `quincunx` 固定提交克隆的私有目录；脚本只读正文，不执行上游代码）。脚本会同时写 `prompts/`、`internal/armor/assets/presets/`、`prompts/_index.json`、`internal/armor/assets/library.json` 与许可文件；手动改任意一份副本会被完整性检查发现。
-- 离线校验：`node scripts/check-preset-integrity.mjs`（输出 `{"presets":13,"documents":12,"copies":26,"efficacy_verified":false}`）与 `node --test scripts/check-preset-integrity.test.mjs`（10 项回归）。它核对独立 SHA-256 钉住的两个索引/库、两个 LICENSE、一个 ATTRIBUTION、26 份磁盘/内嵌副本、来源摘要与元数据一致性；不执行正文，不能证明模型效果。
+- 重新生成内置库：`node scripts/curate-prompts.mjs private/armor-research-20261215`（需要包含 `coldbrew` 与 `quincunx` 固定提交克隆的私有目录；脚本只读正文，不执行上游代码）。脚本会同时写 `prompts/`、`internal/armor/assets/presets/`、`prompts/_index.json`、`internal/armor/assets/library.json` 与许可文件；手动改任意一份副本会被完整性检查发现。当前脚本产出 13 份基础 + 10 个叠加模块，并只给叠加模块写 `overlay: true` 元数据（基础 13 份的字节和哈希保持上一版不变）。
+- 离线校验：`node scripts/check-preset-integrity.mjs`（输出 `{"presets":23,"documents":22,"copies":46,"efficacy_verified":false}`）与 `node --test scripts/check-preset-integrity.test.mjs`（10 项回归）。它核对独立 SHA-256 钉住的两个索引/库、两个 LICENSE、一个 ATTRIBUTION、46 份磁盘/内嵌副本、来源摘要与元数据一致性；不执行正文，不能证明模型效果。
 - 回退：内置库回退就同时恢复 `prompts/` 与 `internal/armor/assets/presets/` 到目标提交、更新 `/admin/armor` 可见摘要并重建镜像；自定义预设在「破甲预设 → 备份 / 导入 / 历史」选旧版本预览后恢复，整组替换。回退内置库不会修改账号数据库与自定义预设配置；但若旧内置库与新自定义名冲突，恢复会失败并说明原因。
 - 历史文档：[提示词精选与验证](PROMPT-CURATION.md)（2026-11-07 正文与测试）；[预设完整性审阅](PRESET-INTEGRITY-REVIEW.md)（2026-12-15 早先基线）；[两轮升级记录](ARMOR-UPGRADE-20261215.md)。`efficacy_verified` 始终为 `false`，本说明不把资源一致性或匹配成功当作模型能力提升。

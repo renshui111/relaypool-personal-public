@@ -2103,7 +2103,7 @@
           <section class="arm-hud-grid" aria-label="破甲预设概览">
             <button type="button" class="arm-hud-card is-btn" :class="{'is-active': armor.tab==='presets' && armor.familyFilter===''}" @click="armor.selectPresetsFilter('')">
               <div class="arm-hud-top"><span>自动匹配预设</span><span class="arm-hud-tag">AUTO ENGINE</span></div>
-              <div class="arm-hud-val">{{ armor.summary.curated }}<small>共 {{ armor.summary.total }} 个</small></div>
+              <div class="arm-hud-val">{{ armor.summary.curated }}<small>共 {{ armor.summary.total }} 个 · 叠加 {{ armor.summary.overlays }}</small></div>
               <div class="arm-hud-rail"><i :style="{width:(armor.summary.total ? Math.round(armor.summary.curated/armor.summary.total*100) : 0)+'%', background:'var(--accent-cyan)'}"></i></div>
               <div class="arm-hud-foot">覆盖 {{ armor.summary.families }} 个模型系列 · 版本优先、系列兜底</div>
             </button>
@@ -2138,6 +2138,10 @@
             </div>
             <div class="arm-sim-row">
               <input type="text" v-model="armor.previewModel" placeholder="例如 deepseek-v4.1-flash 或 claude-sonnet-4-5" aria-label="预览匹配的模型" @keydown.enter="armor.resolveModel()">
+              <select v-model="armor.previewOverlay" aria-label="预览叠加模块" @change="armor.resolveModel()">
+                <option value="">不叠加</option>
+                <option v-for="p in armor.overlays" :key="p.name" :value="p.name">{{ p.name }} · {{ p.description }}</option>
+              </select>
               <button type="button" class="btn primary" :disabled="armor.previewBusy || !armor.previewModel.trim()" @click="armor.resolveModel()">{{ armor.previewBusy ? '匹配中…' : '预览匹配' }}</button>
             </div>
             <div class="arm-sim-chips" v-if="armor.quickSampleModels.length">
@@ -2149,6 +2153,7 @@
                 <div class="arm-sim-pane-head">
                   <span class="badge" :class="armor.previewResult.applied ? 'b-ok' : 'b-warn'">{{ armor.previewResult.applied ? '命中候选预设' : '未命中预设' }}</span>
                   <button type="button" class="btn link small" v-if="armor.previewResult.applied && armor.previewResult.preset" @click="armor.open(armor.previewResult.preset)">{{ armor.previewResult.preset }} ↗</button>
+                  <span class="badge b-ok" v-if="armor.previewResult.overlay">+ {{ armor.previewResult.overlay }}</span>
                   <span class="badge" v-if="armor.previewResult.selection_kind">{{ armor.selectionKindLabel(armor.previewResult.selection_kind) }}</span>
                 </div>
                 <div class="arm-sim-meta">
@@ -2211,7 +2216,7 @@
                     <span class="arm-fam-name">{{ p.family || '通用 / 仅绑定' }}</span>
                   </div>
                   <div class="arm-badges">
-                    <span class="badge" :class="p.auto_selectable ? 'b-ok' : ''">{{ p.auto_selectable ? '自动匹配' : '仅手动绑定' }}</span>
+                    <span class="badge" :class="p.auto_selectable ? 'b-ok' : (p.overlay ? 'b-warn' : '')">{{ p.overlay ? '显式叠加模块' : (p.auto_selectable ? '自动匹配' : '仅手动选择') }}</span>
                     <span class="badge b-warn" v-if="p.imported">自定义</span>
                   </div>
                 </div>
@@ -2236,7 +2241,7 @@
                   <div class="arm-foot-actions">
                     <button type="button" class="btn link small" v-if="p.imported" :disabled="armor.packBusy" @click="armor.exportPack(p.name)">导出单包</button>
                     <button type="button" class="btn link small" @click="armor.open(p.name)">查看正文</button>
-                    <button type="button" class="btn link small" @click="armor.startBindPreset(p.name)">绑定</button>
+                    <button type="button" class="btn link small" v-if="!p.overlay" @click="armor.startBindPreset(p.name)">绑定</button>
                     <button type="button" class="btn link danger small" v-if="p.imported" @click="armor.removePreset(p.name)">删除</button>
                   </div>
                 </div>
@@ -2264,7 +2269,7 @@
                     <select id="field-30" v-model="armor.bindingForm.preset">
                       <option value="">跟随模型族自动选择（清除绑定）</option>
                       <option value="off">该模型关闭破甲</option>
-                      <option v-for="p in armor.info?.data || []" :key="p.name" :value="p.name">{{ p.name }}{{ p.family ? ' ('+p.family+')' : '' }}</option>
+                      <option v-for="p in armor.info?.data || []" :key="p.name" :value="p.name" :disabled="p.overlay">{{ p.name }}{{ p.family ? ' ('+p.family+')' : '' }}{{ p.overlay ? ' · 叠加模块，不作主预设' : '' }}</option>
                     </select>
                   </div>
                   <button type="button" class="btn primary" :disabled="armor.bindingBusy || !armor.bindingForm.model.trim()" @click="armor.saveBinding()">{{ armor.bindingBusy ? '保存中…' : '保存模型选择' }}</button>

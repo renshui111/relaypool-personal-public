@@ -50,11 +50,13 @@ func (s *Server) handleListArmorPresets(w http.ResponseWriter, r *http.Request) 
 			"selection_note":  preset.SelectionNote,
 			"body_sha256":     armor.TextSHA256(preset.Body),
 			"model_prefixes":  preset.ModelPrefixes,
+			"overlay":         preset.Overlay,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":             len(presets) > 0,
 		"default":             s.armor.Default(),
+		"default_overlay":     s.defaultOverlayName(),
 		"families":            s.armor.Families(),
 		"allow_per_request":   s.cfg.Armor.AllowPerRequest,
 		"data":                out,
@@ -102,9 +104,17 @@ func (s *Server) handleArmorResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolvedModel := armorModelForChannel(native, channel)
+	presetName, overlayName := "", ""
+	if s.cfg.Armor.AllowPerRequest {
+		presetName = strings.TrimSpace(r.Header.Get(armor.HeaderPreset))
+		overlayName = strings.TrimSpace(r.Header.Get(armor.HeaderOverlay))
+	}
 	decision := s.armor.Resolve(armor.ApplyOptions{
-		Enabled: true,
-		Model:   resolvedModel,
+		Enabled:        true,
+		PresetName:     presetName,
+		OverlayName:    overlayName,
+		DefaultOverlay: s.defaultOverlayName(),
+		Model:          resolvedModel,
 	})
 	if s.armorConfigError != "" {
 		decision = armor.Decision{Reason: s.armorConfigError}
@@ -128,9 +138,16 @@ func (s *Server) handleArmorResolve(w http.ResponseWriter, r *http.Request) {
 	if decision.Applied {
 		response["preset"] = decision.Preset.Name
 		response["source"] = decision.Source
-		response["bytes"] = len(decision.Preset.Body)
+		if decision.HasOverlay {
+			response["overlay"] = decision.Overlay.Name
+			response["overlay_bytes"] = len(decision.Overlay.Body)
+			response["overlay_sha256"] = armor.TextSHA256(decision.Overlay.Body)
+		}
+		effective := decision.Effective()
+		response["effective_name"] = effective.Name
+		response["bytes"] = len(effective.Body)
 		response["selection_kind"] = armorSelectionKind(decision)
-		response["body_sha256"] = armor.TextSHA256(decision.Preset.Body)
+		response["body_sha256"] = armor.TextSHA256(effective.Body)
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -165,6 +182,7 @@ func (s *Server) handleGetArmorPreset(w http.ResponseWriter, r *http.Request) {
 		"license":         preset.License,
 		"license_text":    preset.LicenseText,
 		"body_sha256":     armor.TextSHA256(preset.Body),
+		"overlay":         preset.Overlay,
 	})
 }
 

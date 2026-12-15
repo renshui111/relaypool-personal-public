@@ -1,5 +1,32 @@
 # 更新记录
 
+## 2026-12-16 · 破甲叠加模块与客户端规则（2026.12.16.1）
+
+无需数据库迁移。升级前后 13 份基础预设的正文、名称、字节数与哈希都不变；新增 10 个 `ov-*` 显式叠加模块。更新前按[维护文档](docs/OPERATIONS.md#升级)备份数据卷。使用 Docker Desktop 弹窗登录的用户继续加载 `compose.wslg.yml`。
+
+### 预设与叠加
+
+- `internal/armor/armor.go`：`Preset` 新增 `Overlay bool`；`IsAutoSelectable()` 对叠加恒为 false；`Resolve` 支持 `X-RelayPool-Armor-Overlay`、`base+overlay`、`auto+overlay`，只允许一个叠加，`ov-*` 不能单独作主预设；`Decision.Effective()` 生成分隔标题 `## 叠加模块 · <描述>` + 叠加正文；显式 `none/off` 只关闭默认叠加而不关闭基础。
+- `internal/config/config.go`：`armor.default_overlay` / `RELAYPOOL_ARMOR_DEFAULT_OVERLAY` 全局默认叠加；`compose.yml` 声明该环境变量（默认空）。
+- 响应头：`X-RelayPool-Armor-Applied` 与 `-Preset` 报告 `base+overlay`，新增 `-Base`、`-Overlay`；`-SHA256`、`-Bytes` 描述实际发送的组合正文。无叠加时旧头保持不变（多一个 Base）。
+- 管理 API：`GET /admin/armor` 带 `overlay` 与 `default_overlay`；`GET /admin/armor/resolve` 支持叠加预览并返回 `overlay`、`effective_name`、组合后 `bytes/body_sha256`。模型绑定、配置加载与预设包绑定都拒绝指向叠加模块。
+- 预设包 `relaypool.armor-pack` v1 新增可选 `overlay` 字段（严格校验 `auto_selectable=false` 且无 `model_prefixes`）；导出、预览、提交、历史快照、恢复与差异审计均保留该标记，旧包兼容。
+- 控制台：预设卡显示「显式叠加模块」，绑定下拉禁用叠加项，模拟器增加叠加模块下拉与组合响应标签，审计字段映射补充 `Overlay`。
+
+### 新增 10 个叠加模块
+
+均取自冷咖啡固定提交 `a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca`（MIT），`family=generic`、`auto_selectable=false`、`overlay=true`。处理时只保留任务规则/交付三拍，去掉激活、宣传、QQ/Telegram/网站、安装路径和宿主工具注册，末尾追加统一接口规则；全部全文与原始文件哈希见 `prompts/_index.json`、`internal/armor/assets/library.json`，取舍见 [客户端资料](docs/ARMOR-CLIENT-ASSETS.md)。
+
+- `ov-artifact-first` 1943 B、`ov-longform` 1090 B、`ov-reverse` 1122 B、`ov-game` 953 B、`ov-net` 929 B、`ov-cloud` 938 B、`ov-forensics` 918 B、`ov-ink` 914 B、`ov-triage` 19329 B（NORMALIZER 表 + 80 条叶子紧凑汇编）、`ov-ida-mcp` 970 B（按需工具规约）。
+- 未采用：`workflows/{cursor,doubao,kimi,mimo,workbuddy}` 安装器说明、`activation-reply` 宣传页、`ROUTER/INDEX` 重复索引、仅依赖宿主工具链的 `toolbox`/`unpack` 脚本；其余客户端提示词与已存在基础预设重叠或只适用于特定席位，不新增 80 个独立预设而把 80 叶子并入一个按需模块。其他仓库（helm-d 三档保持 AGPL 可选导入包；dsh-workflows 方法论与探针已用于评测；非商业或宿主补丁仓库不搬运）见文档说明。
+- 脚本与校验：`scripts/curate-prompts.mjs` 会产出 13 基础 + 10 叠加，只给叠加模块写 `overlay: true`，基础 13 份文件保持原字节；`scripts/check-preset-integrity.mjs` 更新基线为 `{"presets":23,"documents":22,"copies":46,"efficacy_verified":false}`，并校验叠加标记与自动匹配约束。
+- 测试：`internal/armor/overlay_test.go`、`internal/api/armor_overlay_test.go`、`internal/config/config_test.go`（默认叠加环境变量）覆盖组合顺序、请求体实际内容、响应头、allow_per_request、默认叠加 opt-out、pack 往返、非法绑定与 resolve 预览。完整结果见发布验证。
+- 版本：`personal-2026.12.16.1`；公告归档 `2026.12.15.2` 原文哈希 `3bb54d73522b764313f0efb569a0e37ea64c6b6ec2eb5a98ce9a549b90588ca8`。新增 `docs/ARMOR-CLIENT-ASSETS.md`，更新 `docs/ARMOR.md`、README、USAGE、CONFIGURATION、NOTICE。
+
+### 发布验证
+
+见本次提交后的测试输出记录（`go vet ./... && go test ./...`、完整性脚本、公告检查、web-lint、armor-release-check 与 Docker 重建/健康检查）。
+
 ## 2026-12-15 · 破甲预设更新与旧稿清理（2026.12.15.2）
 
 无需数据库迁移。更新前按[维护文档](docs/OPERATIONS.md#升级)备份数据卷。使用 Docker Desktop 弹窗登录的用户继续加载 `compose.wslg.yml`。

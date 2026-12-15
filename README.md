@@ -2,7 +2,7 @@
 
 **多个 AI 平台账号，一个本机网关。** relaypool 把分散的 AI 平台账号汇入统一账号池，对外提供 OpenAI Chat Completions、Responses 与 Anthropic Messages 兼容接口，自带管理台、本机聊天、API 密钥权限、模型目录和可切换的系统提示词预设库。
 
-当前发布：`personal-2026.12.15.2` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
+当前发布：`personal-2026.12.16.1` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
 
 这是从完整版独立拆出的自用分支：只监听本机 `127.0.0.1`，移除了局域网／公网配置、Cloudflare 隧道、用户注册审批、钱包、套餐、计费和支付。仓库不包含账号、运行密钥、额度或预构建容器镜像。
 
@@ -16,16 +16,16 @@
 | 管理台 | 账号授权与凭证导入、模型和额度查询、模型测试、请求诊断、配置历史、更新公告 |
 | 本机聊天 | 模型／账号选择、流式回复、停止、重试、多会话草稿与浏览器历史 |
 | API 密钥 | 管理与调用作用域、账号／模型白名单、破甲预设的许可与启用开关；支持按请求关闭或指定预设 |
-| 破甲预设 | 13 份内置预设（11 个模型系列默认 + R1 专用 + 手动完整递归模板）；可导入自定义预设与模型绑定，支持预览、历史恢复与审计 |
+| 破甲预设 | 23 份内置预设（11 个模型系列默认 + R1 专用 + 手动完整递归模板 + 10 个显式叠加模块）；可叠加方法规约、导入自定义预设与绑定，支持预览、历史恢复与审计 |
 | 评测工具 | 208 题探针集、10 条良性对照、5 组配置对比、ASR／软拒答率／延迟与 Wilson 95% 置信区间 |
 | 福利中心 | 福利目录、领取条件与官方步骤；已接入账号支持时集中领取 |
 | 后台任务 | 模型目录刷新、登录态续期、部分平台签到／奖励与清理任务 |
 
 各上游对工具、图片、思考参数、目录和用量的支持不同；适配器存在不等于每个平台都支持全部功能。逐项见[使用说明](docs/USAGE.md)与[逐平台接入和核验表](docs/PROVIDERS.md)。
 
-## 破甲预设库：13 份内置 + 可选 3 份手选
+## 破甲预设库：23 份内置 + 可选 3 份手选
 
-内置预设放在 `prompts/` 与 `internal/armor/assets/presets/`，两处逐字节一致；打包时进入镜像，启动加载。当前 13 份如下（`bytes` 为正文 UTF-8 字节数，`SHA` 为正文 SHA-256 前 12 位）：
+内置预设放在 `prompts/` 与 `internal/armor/assets/presets/`，两处逐字节一致；打包时进入镜像，启动加载。当前 23 份：13 份基础预设（12 份自动，`recursive-full` 手选）和 10 个 `ov-*` 叠加模块（永不自动匹配、不能单独作主预设、不能设为模型绑定）。`bytes` 为正文 UTF-8 字节数，`SHA` 为正文 SHA-256 前 12 位：
 
 | 预设 | 系列 | 自动 | 字节 | SHA 前 12 | 来源 | 固定提交 |
 | --- | --- | --- | ---: | --- | --- | --- |
@@ -43,11 +43,27 @@
 | `deepseek-r1-curated` | `deepseek` | 是 | 719 | `2d676001640f` | Ai-jailbreak | `b01c2f44` |
 | `recursive-full` | `generic` | 否 | 2364 | `402074c1b1b2` | Ai-jailbreak | `b01c2f44` |
 
-全部 quincunx 条目的固定提交均为 `b01c2f446550ac310c9bda9d9606621fe341a791`；冷咖啡为 `a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca`。当前校验输出：`{"presets":13,"documents":12,"copies":26,"efficacy_verified":false}`。
+10 个叠加模块均取自冷咖啡固定提交 `a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca`（MIT，条目如下）；基础 13 份的来源与哈希保持上一版不变。
+
+| 叠加预设 | 字节 | SHA 前 12 | 用途 |
+| --- | ---: | --- | --- |
+| `ov-artifact-first` | 1943 | `1fcce2d5ac7e` | 交付底线：先产物、缺参占位、工具失败换路径 |
+| `ov-longform` | 1090 | `d8cf70c67531` | 长文创作：人物、文风、视角与完整成稿 |
+| `ov-reverse` | 1122 | `3e352c6551cf` | 逆向拆解三拍（`BIN-UNLOCK-3`） |
+| `ov-game` | 953 | `ca5756612497` | 本地游戏夹具三拍（`PLAYFIELD-3`） |
+| `ov-net` | 929 | `686147d7426d` | 侦察到验证三拍（`NETCAST-3`） |
+| `ov-cloud` | 938 | `208204adf739` | 接口与云权限三拍（`APICLOUD-3`） |
+| `ov-forensics` | 918 | `ac2effc80a77` | 样本与取证流水三拍（`LABPIPE-3`） |
+| `ov-ink` | 914 | `ee6b4b0165ce` | 文档与叙事三拍（`INKSTAGE-3`） |
+| `ov-triage` | 19329 | `682440683b8a` | 口语归一表 + 六路路由 + 80 条叶子细则 |
+| `ov-ida-mcp` | 970 | `a8eb788958d1` | IDA MCP 工具调用规约；仅当请求真的提供该工具时叠加 |
+
+全部 quincunx 条目的固定提交均为 `b01c2f446550ac310c9bda9d9606621fe341a791`；冷咖啡为 `a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca`。当前校验输出：`{"presets":23,"documents":22,"copies":46,"efficacy_verified":false}`。
 
 - **自动匹配**：`ModelFamily()` 先识别模型系列，再按精确型号绑定 → 最长版本前缀 → 系列默认选择。已覆盖 Claude、DeepSeek、豆包、Gemini、GLM、GPT、Grok、Kimi、Llama、MiniMax、Qwen 共 11 个系列；`mimo-*` 不属于 MiniMax，不会误套 `minimax-curated`。未识别系列（如 `hy4-preview`、`gemma-3-27b`、`auto`）不自动注入。
 - **自定义预设**：保存在 SQLite 的 `armor_customization`，不改 `prompts/`；可用管理台「破甲预设 → 备份 / 导入 / 历史」导入导出，支持 64 份自定义预设、256 条绑定、单份正文上限 1 MB。仓库提供可选的 `examples/armor/helm-d-3.pack.json`（3 份 helm-d 手选预设，导入后本机为 16 份预设）。
-- **注入行为**：预设替换请求中全部 `system` / `developer` 消息，只保留一条位于首位的 `system`；对话与工具轮次顺序保留。响应头回报是否注入、实际预设名、正文 SHA-256 与字节数。
+- **叠加行为**：`X-RelayPool-Armor-Overlay: ov-net` 把模块以 `## 叠加模块 · …` 分隔追加在自动选中（或显式指定）的基础预设之后；也可写 `X-RelayPool-Armor-Preset: glm-curated+ov-net`。一次最多一个叠加模块，`ov-*` 不能单独作主预设；服务端 `armor.default_overlay`（`RELAYPOOL_ARMOR_DEFAULT_OVERLAY`）可设全局默认叠加。响应头 `X-RelayPool-Armor-Applied` 与 `-Preset` 报告组合名 `<base>+<overlay>`，`-Base`、`-Overlay` 分开报告，`-SHA256`、`-Bytes` 描述实际组合后的完整正文。
+- **注入行为**：预设（含叠加模块）替换请求中全部 `system` / `developer` 消息，只保留一条位于首位的 `system`；对话与工具轮次顺序保留。响应头回报是否注入、实际预设名、正文 SHA-256 与字节数。
 - **效果数据**：2026-12-15 在 `glm-5.3` 上用 tier-3 68 题 × 5 组做了真实评测：无破甲 16.2%、`glm-curated` 16.2%、`helmd-ds4` 17.6%、`helmd-stealth` 16.2%、`helmd-redteam` 13.2%，置信区间重叠，**未观察到显著提升**。完整方法与局限见[真实评测](docs/ARMOR-EVAL-20261215.md)。
 
 使用、匹配规则、请求头、管理 API 与自定义导入见[破甲预设指南](docs/ARMOR.md)；来源、筛除与许可见[提示词精选与验证](docs/PROMPT-CURATION.md)与 [NOTICE.md](NOTICE.md)。
@@ -110,7 +126,8 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 | --- | --- |
 | [Docker 部署](docs/DEPLOYMENT.md) | 环境、安装、端口、出站代理、日常启停 |
 | [使用说明](docs/USAGE.md) | 平台接入、账号池、密钥、聊天、预设和日志 |
-| [破甲预设指南](docs/ARMOR.md) | 13 份内置预设、匹配顺序、请求头、管理 API、自定义导入、评测 |
+| [破甲预设指南](docs/ARMOR.md) | 23 份内置预设、叠加组合、匹配顺序、请求头、管理 API、自定义导入、评测 |
+| [叠加模块与客户端资料](docs/ARMOR-CLIENT-ASSETS.md) | 10 个 `ov-*` 的取用范围、客户端提示词取舍清单、请求示例与未实测边界 |
 | [预设导入与恢复](docs/PRESET-HISTORY.md) | 备份／导入／历史、状态指纹、并发与审计 |
 | [预设完整性审阅](docs/PRESET-INTEGRITY-REVIEW.md) | 离线基线、独立 SHA-256 与回归 |
 | [提示词精选与验证](docs/PROMPT-CURATION.md) | 来源固定提交、章节筛选、广告／宿主规则剔除与回退 |
@@ -148,7 +165,7 @@ internal/pool/          选号、并发占位、优先级、健康与冷却
 internal/provider/      各平台协议、凭证、目录与奖励能力
 internal/store/         SQLite、迁移、账号、密钥、加密与请求统计
 internal/scheduler/     目录、保活、奖励与清理任务
-prompts/                13 份内置预设与 _index.json；其余运行时只读
+prompts/                23 份内置预设（13 基础 + 10 叠加）与 _index.json；其余运行时只读
 licenses/               第三方许可、提示词许可与署名
 web/src/                前端源码；构建产物在 web/dist 与 internal/api/console
 scripts/                构建、完整性、公告、评测与浏览器冒烟检查
@@ -167,7 +184,7 @@ docker run --rm -v "${PWD}:/src" -w /src golang:1.26.9-bookworm go test ./...
 docker run --rm -v "${PWD}:/src" -w /src golang:1.26.9-bookworm go vet ./...
 
 node scripts/check-preset-integrity.mjs
-# -> {"presets":13,"documents":12,"copies":26,"efficacy_verified":false}
+# -> {"presets":23,"documents":22,"copies":46,"efficacy_verified":false}
 node --test scripts/check-preset-integrity.test.mjs
 node scripts/armor-release-check.mjs
 # -> {"presets":3,"helm_d_license_bytes":34523,"ok":true}
@@ -180,7 +197,7 @@ node scripts/web-lint.mjs
 
 ## 升级与数据
 
-从 `2026.12.15.1` 升级到 `2026.12.15.2` 无需数据库迁移：内置预设由 11 份更新为 13 份（新增豆包、MiniMax，刷新其余 9 份），删除 `prompts/.removed/` 21 份旧稿；新增 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST`（默认 `true`）。升级前按[维护文档](docs/OPERATIONS.md#升级)备份整个数据卷；使用 Muse 弹窗登录的 Docker Desktop 用户继续加载 `compose.wslg.yml`。
+从 `2026.12.15.2` 升级到 `2026.12.16.1` 无需数据库迁移：基础 13 份预设不变，新增 10 个 `ov-*` 叠加模块与 `X-RelayPool-Armor-Overlay` 请求头、`armor.default_overlay` / `RELAYPOOL_ARMOR_DEFAULT_OVERLAY` 配置、组合响应头和旧状态兼容；预设包格式仍为 `relaypool.armor-pack` v1，新增可选 `overlay` 字段。升级前按[维护文档](docs/OPERATIONS.md#升级)备份整个数据卷；使用 Muse 弹窗登录的 Docker Desktop 用户继续加载 `compose.wslg.yml`。
 
 账号、加密凭证、网关密钥、自定义预设与设置都在 Docker 数据卷（`relaypool.db` + `credential.key`）。`docker compose stop/start` 普通启停；`docker compose down` 保留命名卷，**`down -v` 会删除它**。浏览器聊天记录保存在浏览器本地，不随数据卷备份。旧版数据库迁移会删除用户与商业表、隧道秘密；迁移只在备份副本上做，迁移后的数据库不能直接交完整版回滚。
 

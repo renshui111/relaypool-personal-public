@@ -1653,7 +1653,7 @@
         return ({matched:'与内置来源一致',modified:'正文已修改',unverified:'未核实来源',unknown:'无来源摘要'})[status] || '待核对';
       },
       fieldLabel(field) {
-        return ({binding:'模型绑定',BodySHA256:'正文摘要',Family:'模型系列',Auto:'自动选择',Priority:'优先级',ModelPrefixes:'模型前缀',SourceRevision:'来源版本',SourceSHA256:'来源摘要',SourceID:'来源标识摘要',Description:'说明摘要',License:'许可摘要',LicenseText:'许可正文摘要',Coverage:'覆盖说明摘要',SelectionNote:'选择说明摘要',SourceURL:'来源链接摘要'})[field] || field;
+        return ({binding:'模型绑定',BodySHA256:'正文摘要',Family:'模型系列',Auto:'自动选择',Priority:'优先级',ModelPrefixes:'模型前缀',Overlay:'叠加模块',SourceRevision:'来源版本',SourceSHA256:'来源摘要',SourceID:'来源标识摘要',Description:'说明摘要',License:'许可摘要',LicenseText:'许可正文摘要',Coverage:'覆盖说明摘要',SelectionNote:'选择说明摘要',SourceURL:'来源链接摘要'})[field] || field;
       },
       audit: [], auditCursor: 0, auditBusy: false, auditError: '',
       async loadAudit(older=false) {
@@ -1782,8 +1782,10 @@
       previewModel: "",
       previewResult: null,
       previewBusy: false,
+      previewOverlay: "",
       get allPresets() { return this.info?.data || []; },
       get curated() { return this.allPresets.filter(p=>p.auto_selectable); },
+      get overlays() { return this.allPresets.filter(p=>p.overlay); },
       get customPresets() { return this.allPresets.filter(p=>p.imported); },
       get bindings() { return Object.entries(this.info?.model_bindings || {}).map(([model,preset])=>({model,preset})); },
       get summary() {
@@ -1792,6 +1794,7 @@
         return {
           total: this.allPresets.length,
           curated: this.curated.length,
+          overlays: this.overlays.length,
           custom: this.customPresets.length,
           families: (this.info?.families || []).length,
           bindings: bindings.length,
@@ -1935,7 +1938,10 @@
         if(!this.previewModel.trim() || this.previewBusy)return;
         this.previewResult=null;
         this.previewBusy=true;
-        try { this.previewResult=await RP.resolveArmor(this.previewModel.trim()); } catch(e){reportErr(e,'预览匹配失败');} finally{this.previewBusy=false;}
+        try {
+          const overlay=(this.previewOverlay || '').trim();
+          this.previewResult=await RP.resolveArmor(this.previewModel.trim(),'',overlay?{'X-RelayPool-Armor-Overlay':overlay}:{});
+        } catch(e){reportErr(e,'预览匹配失败');} finally{this.previewBusy=false;}
       },
       async readLocalFile(ev) {
         const vm=this;const file=ev.target.files?.[0];if(!file)return;
