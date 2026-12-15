@@ -1,23 +1,43 @@
 {
-  "release": "2026.12.14.2",
-  "published_on": "2026-12-14",
-  "title": "账号池性能与 Muse 登录",
-  "summary": "优化大账号池选取和状态写入。Muse App 与 Muse Code 现在可以绑定固定代理。",
+  "release": "2026.12.15.1",
+  "published_on": "2026-12-15",
+  "title": "配置恢复、浏览器授权与请求诊断",
+  "summary": "导入前可以预览变更，误操作后可以恢复历史配置。账号详情和请求日志也已更新。",
   "changes": [
     {
-      "title": "加快账号选取",
-      "description": "模型目录建立索引，白名单按请求匹配，按批保存健康状态。共享额度组在重新加载时统一恢复冷却期限。"
+      "title": "预览与恢复",
+      "description": "在预设的「备份 / 导入 / 历史」中核对差异。每个配置键保留最近 10 份变更前快照，历史从升级后的首次修改开始记录。"
     },
     {
-      "title": "Docker 弹窗登录",
-      "description": "Windows 上通过 Docker Desktop 的 WSLg 配置打开独立 Chromium 窗口。从 Muse 官网首页登录，网关重新打开对话页验证登录状态。"
+      "title": "浏览器登录",
+      "description": "选择支持的渠道即可启动授权。Gemini 和 Antigravity 支持通过 Google Cloud CLI 登录。修复账号详情空白，加载失败时可以重试。"
     },
     {
-      "title": "固定出口",
-      "description": "Muse App 的独立浏览器使用 HTTP(S) 或免密 SOCKS5 代理。Muse Code 绑定代理后使用 Meta 设备授权。请核对设备码并在官方页面完成授权。"
+      "title": "排查请求",
+      "description": "请求日志可按回复状态筛选，并查看型号变化和换号原因。只想尝试一个账号时，在聊天中选择「失败时不换号」。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.14.2",
+      "published_on": "2026-12-14",
+      "title": "账号池性能与 Muse 登录",
+      "summary": "优化大账号池选取和状态写入。Muse App 与 Muse Code 现在可以绑定固定代理。",
+      "changes": [
+        {
+          "title": "加快账号选取",
+          "description": "模型目录建立索引，白名单按请求匹配，按批保存健康状态。共享额度组在重新加载时统一恢复冷却期限。"
+        },
+        {
+          "title": "Docker 弹窗登录",
+          "description": "Windows 上通过 Docker Desktop 的 WSLg 配置打开独立 Chromium 窗口。从 Muse 官网首页登录，网关重新打开对话页验证登录状态。"
+        },
+        {
+          "title": "固定出口",
+          "description": "Muse App 的独立浏览器使用 HTTP(S) 或免密 SOCKS5 代理。Muse Code 绑定代理后使用 Meta 设备授权。请核对设备码并在官方页面完成授权。"
+        }
+      ]
+    },
     {
       "release": "2026.12.14.1",
       "published_on": "2026-12-14",

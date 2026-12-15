@@ -2592,9 +2592,9 @@
   app.$fmt = fmt;
   app.$esc = esc;
   app.$providerName = providerName;
-  app.$version = "7dfc961-local";
-  app.$buildVersion = "7dfc961-local";
-  app.$buildAt = "2026-12-15T07:11:26Z";
+  app.$version = "personal-2026.12.15.1";
+  app.$buildVersion = "personal-2026.12.15.1";
+  app.$buildAt = "2026-12-15T10:49:02Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

@@ -88,7 +88,38 @@ docker exec relaypool /app/relaypool -show-api-key
 
 ## 升级
 
-包含路由诊断的版本会在正常启动时自动执行迁移 023，向请求日志表添加 `reply_state` 和 `route_trace` 两列。旧记录保留，新增字段默认为空。首次升级前确认备份包含数据库和配套加密密钥。
+### 2026.12.15.1 从 2026.12.14.4 升级
+
+先确认备份包含数据库、配套加密密钥和单独保存的本机配置。正常启动会自动执行以下三项迁移，无需手工执行 SQL。
+
+| 迁移 | 变化 | 验收 |
+| --- | --- | --- |
+| 023 | 请求日志新增 `reply_state` 和 `route_trace` | 旧记录仍可查看，新增字段默认为空 |
+| 024 | 新增 `setting_history` | 每个配置键保留最近 10 份变更前快照 |
+| 025 | 新增 `setting_audit` | 审计随变更提交，独立保存，当前不会自动清理 |
+
+升级后检查 `/healthz` 和 `/readyz`，对照备份核实账号数。首次打开[配置历史和审计](PRESET-HISTORY.md)时可以为空。只读核验可在数据库的一致性副本上运行以下查询，预期最后三个迁移编号依次为 025、024、023。
+
+```sql
+SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 3;
+SELECT COUNT(*) FROM accounts;
+PRAGMA quick_check;
+```
+
+Windows Docker Desktop 已启用 Muse 弹窗登录时，构建和更新都要加载原覆盖文件。保留数据卷、Wayland 挂载及原有环境配置。以下命令适用于已完成备份、已更新源码的工作区。
+
+```powershell
+$env:RELAYPOOL_COMMIT = git rev-parse --short HEAD
+docker compose -f compose.yml -f compose.wslg.yml build relaypool
+if ($LASTEXITCODE -ne 0) { throw '构建失败' }
+docker run --rm --network none --read-only relaypool:personal -check
+if ($LASTEXITCODE -ne 0) { throw '镜像自检失败' }
+docker compose -f compose.yml -f compose.wslg.yml up -d --no-deps --no-build --wait relaypool
+```
+
+回退到 2026.12.14.4 时，先保存升级后的数据，再按上文用升级前备份恢复到新卷，配套使用旧镜像。启用 WSLg 时将 `-f compose.wslg.yml` 放在主文件与恢复覆盖文件之间。旧版不会写入配置审计，避免新旧实例共用同一数据库。恢复备份后，备份时间之后的变更只在升级后的卷里保留。
+
+### 通用更新步骤
 
 可先用 `docker run --rm --read-only --network none relaypool:personal -check` 检查新构建镜像的内嵌页面和默认配置。该命令不挂载生产卷，不检查 Compose 覆盖值或上游授权。本机程序可执行 `relaypool -check -config config.json` 检查指定配置。自检不启动服务，也不触发数据库迁移。
 

@@ -101,6 +101,10 @@ docker exec relaypool /app/relaypool -show-api-key
 
 ## 数据和升级
 
+从 2026.12.14.4 升级到 2026.12.15.1 时，首次启动会自动执行数据库迁移 023–025。更新前请按[维护文档](docs/OPERATIONS.md#升级)备份整个数据卷。使用 Muse 弹窗登录的 Docker Desktop 用户需继续加载 `compose.wslg.yml`。
+
+在「破甲预设 → 备份 / 导入 / 历史」中可以预览差异、恢复最近 10 份用户配置并查看变更记录。历史从升级后首次变更开始保存。详见[预设备份与恢复](docs/PRESET-HISTORY.md)。
+
 账号、加密凭证、网关密钥和设置保存在 Docker 数据卷。备份时同时保留 `relaypool.db` 与 `credential.key`；浏览器聊天历史需要另外保存。
 
 普通停止使用 `docker compose stop`，恢复使用 `docker compose start`。`docker compose down` 保留命名数据卷，**`docker compose down -v` 会删除它**。更新或迁移前按[维护文档](docs/OPERATIONS.md)备份。
