@@ -218,7 +218,7 @@
   font-family:var(--mono); font-size:11.5px; color:var(--text-dim);
 }
 .arm-token-warn { color:var(--warn); font-weight:600; }
-.arm-foot-actions { display:inline-flex; align-items:center; gap:6px; }
+.arm-foot-actions { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; }
 
 /* ---------- Tab 2: 专属模型绑定 & 覆盖矩阵 ---------- */
 .arm-bind-panel,
@@ -318,6 +318,17 @@
   padding:13px 20px; border-top:1px solid var(--border); background:var(--panel-elevated);
 }
 
+.arm-ops { margin:12px 0; padding:12px; border:1px solid var(--border); border-radius:10px; overflow-wrap:anywhere; }
+.arm-ops summary { cursor:pointer; font-weight:600; }
+.arm-ops[open] summary { margin-bottom:12px; }
+.arm-ops article { padding:10px 0; border-bottom:1px solid var(--border); font-size:13px; line-height:1.65; }
+.arm-ops-row { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:8px; }
+.arm-ops-row input { flex:1; min-width:150px; }
+.arm-diff { margin:10px 0; max-height:320px; overflow:auto; }
+.arm-diff-line { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:8px 0; border-bottom:1px solid var(--border); font-size:12px; }
+.arm-diff-line del,.arm-diff-line ins { text-decoration:none; padding:3px; border-radius:4px; }
+.arm-diff-line del { background:rgba(255,100,100,.14); }
+.arm-diff-line ins { background:rgba(23,200,140,.15); }
 /* ---------- Light 主题局部适配 ---------- */
 [data-theme="light"] .arm-hud-card,
 [data-theme="light"] .arm-sim-dock,

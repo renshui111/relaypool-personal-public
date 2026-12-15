@@ -2082,12 +2082,20 @@
             </div>
             <div class="arm-head-actions">
               <button type="button" class="btn primary" @click="armor.openCreate()">＋ 新建预设</button>
-              <button type="button" class="btn" @click="armor.openPack()">预设包备份 / 导入</button>
+              <button type="button" class="btn" @click="armor.openPack()">备份 / 导入 / 历史</button>
               <a class="btn" href="#/keys">密钥开关设置 ↗</a>
               <button type="button" class="btn" :disabled="armor.loading" @click="armor.reload()">{{ armor.loading ? '刷新中…' : '刷新' }}</button>
             </div>
           </div>
 
+          <div class="note error" v-if="armor.info?.sync_error" role="alert">{{ armor.info.sync_error }}</div>
+          <details class="arm-ops">
+            <summary>模型兼容性与任务质量评测</summary>
+            <p class="dim">按需运行算术、JSON 和排序任务；不附加预设，不保存回答。使用当前密钥和网关，最多 3 次调用，可能收费。</p>
+            <div class="arm-ops-row"><input v-model="armor.qualityModel" maxlength="256" placeholder="填写网关模型 ID" aria-label="评测模型 ID" :disabled="armor.qualityBusy">
+              <button class="btn small" type="button" :disabled="armor.qualityBusy || !armor.qualityModel.trim()" @click="armor.assess()">{{ armor.qualityBusy ? '评测中…' : '开始评测' }}</button></div>
+            <div aria-live="polite"><div class="arm-ops-row" v-for="q in armor.quality" :key="q.label"><b>{{ q.label }}</b><span>{{ q.model }} · {{ q.result }} · {{ q.ms }} ms</span></div></div>
+          </details>
           <div class="note error" v-if="armor.info?.configuration_error">{{ armor.info.configuration_error }}</div>
           <div class="note info" v-if="armor.info && !armor.info.enabled">尚未添加预设。可导入有权使用的预设包，或点击右上角「新建预设」导入本地提示正文。</div>
 
@@ -2219,12 +2227,14 @@
                   <span class="arm-prefix-chip" v-for="px in p.model_prefixes.slice(0,4)" :key="px">{{ px }}</span>
                   <span class="arm-prefix-more" v-if="p.model_prefixes.length > 4">+{{ p.model_prefixes.length - 4 }}</span>
                 </div>
+                <div class="dim" style="overflow-wrap:anywhere" :title="p.source_revision || ''">{{ armor.integrityText(p.integrity) }} · {{ p.source_id || '本地' }} · {{ armor.shortHash(p.source_revision) }}</div>
                 <div class="arm-preset-foot">
                   <div class="arm-foot-meta">
                     <span :class="{'arm-token-warn': p.bytes > 16384}">{{ $fmt.bytes(p.bytes) }}{{ p.bytes > 16384 ? ' · 较长' : '' }}</span>
                     <span v-if="p.body_sha256">· {{ armor.shortHash(p.body_sha256).slice(0,8) }}</span>
                   </div>
                   <div class="arm-foot-actions">
+                    <button type="button" class="btn link small" v-if="p.imported" :disabled="armor.packBusy" @click="armor.exportPack(p.name)">导出单包</button>
                     <button type="button" class="btn link small" @click="armor.open(p.name)">查看正文</button>
                     <button type="button" class="btn link small" @click="armor.startBindPreset(p.name)">绑定</button>
                     <button type="button" class="btn link danger small" v-if="p.imported" @click="armor.removePreset(p.name)">删除</button>
@@ -2337,6 +2347,7 @@
                   <div><span>正文字节</span><b>{{ $fmt.bytes(armor.openPreset.bytes || armor.byteLength(armor.openPreset.body)) }}</b></div>
                   <div><span>SHA-256 指纹</span><b><code>{{ armor.shortHash(armor.openPreset.body_sha256) }}</code></b></div>
                 </div>
+                <p class="dim" style="overflow-wrap:anywhere">{{ armor.integrityText(armor.openPreset.integrity) }} · {{ armor.openPreset.source_id || '本地' }} · {{ armor.openPreset.source_revision || '未登记版本' }}</p>
                 <pre class="arm-body-pre">{{ armor.openPreset.body }}</pre>
               </div>
               <div class="arm-drawer-foot">
@@ -2395,39 +2406,74 @@
             <aside class="arm-drawer" aria-label="预设包备份与导入向导">
               <div class="arm-drawer-head">
                 <div>
-                  <h2>预设包备份与导入</h2>
-                  <div class="arm-drawer-sub">包含自定义预设正文与模型绑定；提交前自动校验并下载当前配置备份</div>
+                  <h2>预设包备份、导入与恢复</h2>
+                  <div class="arm-drawer-sub">每次变更前保留一份快照，最多 10 份。恢复不会改变密钥权限。</div>
                 </div>
                 <button type="button" class="btn small" @click="armor.packOpen=false">关闭 ×</button>
               </div>
               <div class="arm-drawer-body">
                 <div class="arm-form-stack">
                   <div class="field">
-                    <label>导出当前配置</label>
+                    <label>完整备份 · 所有用户预设与绑定</label>
+                    <small>不包含账号、密钥或内置资源。单包可从用户预设卡片导出，仅含该预设和相关绑定。</small>
                     <button type="button" class="btn" :disabled="armor.packBusy" @click="armor.exportPack()">导出用户预设备份</button>
                   </div>
                   <div class="field">
-                    <label for="armor-pack-file">选择本地预设包（.json，≤ 10 MB）</label>
-                    <input id="armor-pack-file" type="file" accept=".json,application/json" :disabled="armor.packBusy" @change="armor.readPack($event)">
+                    <label for="armor-revision">恢复历史版本</label>
+                    <select id="armor-revision" :value="armor.revision" :disabled="armor.packBusy || armor.historyBusy || !armor.packHistory.length" @change="armor.chooseRevision($event.target.value)">
+                      <option value="">{{ armor.historyBusy ? '正在读取…' : armor.packHistory.length ? '选择变更前的快照，先预览再恢复' : '暂无可用快照' }}</option>
+                      <option v-for="row in armor.packHistory" :key="row.revision" :value="String(row.revision)">{{ armor.revisionLabel(row) }}</option>
+                    </select>
+                    <div class="note error" v-if="armor.historyError">{{ armor.historyError }}</div>
+                    <button type="button" class="btn small" :disabled="armor.packBusy || armor.historyBusy" @click="armor.refreshHistory()">刷新历史</button>
                   </div>
                   <div class="field">
+                    <label for="armor-pack-file">或选择本地预设包（.json，≤ 10 MB）</label>
+                    <input id="armor-pack-file" type="file" accept=".json,application/json" :disabled="armor.packBusy" @change="armor.readPack($event)">
+                  </div>
+                  <p class="dim" v-if="armor.pack?.scope==='single'">独立资源包 · 仅允许合并，不替换其他配置</p>
+                  <div class="field" v-if="!armor.revision && armor.pack?.scope!=='single'">
                     <label for="armor-pack-mode">导入方式</label>
-                    <select id="armor-pack-mode" v-model="armor.packMode" :disabled="armor.packBusy" @change="armor.previewPack()">
+                    <select id="armor-pack-mode" :value="armor.packMode" :disabled="armor.packBusy" @change="armor.packMode=$event.target.value; armor.previewPack()">
                       <option value="merge">合并：保留现有用户预设</option>
-                      <option value="replace">替换：用于还原备份</option>
+                      <option value="backup">完整恢复：核验备份和恢复结果指纹</option>
+                      <option value="replace">替换：允许无整包指纹的旧文件</option>
                     </select>
                   </div>
-                  <p class="note info" v-if="armor.packMode==='replace'">替换只影响用户导入的预设及绑定，内置预设保留。导出的备份不包含内置正文、账号或密钥。</p>
-                  <p class="note error" v-if="armor.packError">{{ armor.packError }}</p>
-                  <div class="note info" v-if="armor.packPreview">
-                    <b>校验通过</b>：导入后共 {{ armor.packPreview.presets }} 个用户预设、{{ armor.packPreview.bindings }} 个绑定。
-                    <div class="dim" style="margin-top:4px">{{ armor.packPreview.incoming_names.join('、') || '空备份：仅保留包中声明的绑定' }}</div>
+                  <p class="note info" v-if="armor.revision || armor.packMode!=='merge'">替换会移除目标中没有的用户预设和绑定，内置预设保留。</p>
+                  <p class="note error" role="alert" v-if="armor.packError">{{ armor.packError }}</p>
+                  <div class="note info" v-if="armor.packPreview" style="overflow-wrap:anywhere">
+                    <b>{{ armor.revision ? '恢复版本 #'+armor.revision : '导入预览' }}</b>：变更后共 {{ armor.packPreview.presets }} 个用户预设、{{ armor.packPreview.bindings }} 个绑定。
+                    <p>{{ armor.packPreview.verified ? '文件整体指纹一致（不代表来源可信）' : '文件缺少整体指纹，仅检查格式和正文摘要' }}</p>
+                    <div v-if="armor.packUnchanged">与当前配置一致，无需提交。</div>
+                    <div v-for="row in armor.packChanges" :key="row.label" style="margin-top:6px">
+                      <b>{{ row.label }}（{{ row.names.length }}）</b>：{{ row.names.join('、') }}
+                    </div>
+                    <div class="arm-diff" v-if="armor.packPreview.details?.length">
+                      <div class="arm-diff-line"><b>项目 / 字段</b><b>当前</b><b>目标</b></div>
+                      <div class="arm-diff-line" v-for="d in armor.packPreview.details" :key="d.field+':'+d.name">
+                        <span>{{ d.name }} · {{ armor.fieldLabel(d.field) }}</span><del>{{ d.before || '—' }}</del><ins>{{ d.after || '—' }}</ins>
+                      </div>
+                    </div>
+                    <div class="dim" style="margin-top:6px">当前 {{ armor.shortHash(armor.packPreview.base_sha256) }} → 目标 {{ armor.shortHash(armor.packPreview.next_sha256) }}</div>
                   </div>
+                  <details class="arm-ops">
+                    <summary>配置变更审计 · {{ armor.audit.length }} 条已加载</summary>
+                    <button type="button" class="btn small" :disabled="armor.auditBusy" @click="armor.loadAudit()">刷新审计</button>
+                    <p class="note error" v-if="armor.auditError">{{ armor.auditError }}</p>
+                    <p class="dim" v-if="!armor.audit.length && !armor.auditBusy && !armor.auditError">暂无变更记录</p>
+                    <article v-for="a in armor.audit" :key="a.revision">
+                      <b>#{{ a.revision }} · {{ armor.actionLabel(a.action) }} {{ a.restored_from ? '← #'+a.restored_from : '' }}</b>
+                      <div>{{ new Date(a.saved_at).toLocaleString() }} · 密钥 ID {{ a.actor_id || '系统' }}</div>
+                      <div class="dim">{{ a.request_id }} · 存储指纹 {{ armor.shortHash(a.before_sha256) }} → {{ armor.shortHash(a.after_sha256) }}</div>
+                    </article>
+                    <button type="button" v-if="armor.auditCursor" class="btn small" :disabled="armor.auditBusy" @click="armor.loadAudit(true)">加载更早的记录</button>
+                  </details>
                 </div>
               </div>
               <div class="arm-drawer-foot">
-                <button type="button" class="btn" :disabled="armor.packBusy || !armor.pack" @click="armor.previewPack()">重新预览</button>
-                <button type="button" class="btn primary" :disabled="armor.packBusy || !armor.packPreview" @click="armor.installPack()">备份并导入</button>
+                <button type="button" class="btn" :disabled="armor.packBusy || (!armor.pack && !armor.revision)" @click="armor.previewPack()">重新预览</button>
+                <button type="button" class="btn primary" :disabled="armor.packBusy || !armor.packPreview || armor.packUnchanged" @click="armor.installPack()">{{ armor.revision ? '备份并恢复' : '备份并导入' }}</button>
               </div>
             </aside>
           </div>

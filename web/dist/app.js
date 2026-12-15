@@ -1639,40 +1639,141 @@
       packBusy: false,
       packError: "",
       downloadPack(pack, label) {
-        const blob=new Blob([JSON.stringify(pack,null,2)+'\n'],{type:'application/json'});
+        const blob=new Blob([JSON.stringify(pack)+'\n'],{type:'application/json'});
         const url=URL.createObjectURL(blob), link=document.createElement('a');
         link.href=url;link.download=label+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
         document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
       },
-      async exportPack() {
+      async exportPack(name) {
         if(this.packBusy)return;this.packBusy=true;
-        try {this.downloadPack(await RP.exportArmorPack(),'relaypool-armor-backup');toast('用户预设和模型绑定已导出');}
+        try {this.downloadPack(await RP.exportArmorPack(name),name?'relaypool-single-'+name:'relaypool-armor-backup');toast(name?'独立预设包已导出':'用户预设和模型绑定已导出');}
         catch(e){reportErr(e,'导出失败');}finally{this.packBusy=false;}
       },
+      integrityText(status) {
+        return ({matched:'与内置来源一致',modified:'正文已修改',unverified:'未核实来源',unknown:'无来源摘要'})[status] || '待核对';
+      },
+      fieldLabel(field) {
+        return ({binding:'模型绑定',BodySHA256:'正文摘要',Family:'模型系列',Auto:'自动选择',Priority:'优先级',ModelPrefixes:'模型前缀',SourceRevision:'来源版本',SourceSHA256:'来源摘要',SourceID:'来源标识摘要',Description:'说明摘要',License:'许可摘要',LicenseText:'许可正文摘要',Coverage:'覆盖说明摘要',SelectionNote:'选择说明摘要',SourceURL:'来源链接摘要'})[field] || field;
+      },
+      audit: [], auditCursor: 0, auditBusy: false, auditError: '',
+      async loadAudit(older=false) {
+        if(this.auditBusy || (older && !this.auditCursor))return;
+        this.auditBusy=true;this.auditError='';
+        if(!older){this.audit=[];this.auditCursor=0;}
+        try {
+          const page=await RP.armorAudit(this.auditCursor);
+          this.audit=[...this.audit,...page.data];this.auditCursor=page.next_before;
+        }catch(e){this.auditError=e.message;}finally{this.auditBusy=false;}
+      },
+      qualityModel:'', qualityBusy:false, quality:[],
+      async assess() {
+        const model=this.qualityModel.trim();
+        if(!model || model.length>256 || this.qualityBusy || !window.confirm('将向 '+model+' 发起 3 次普通文本请求，可能消耗额度。确认运行？'))return;
+        this.qualityBusy=true;this.quality=[];
+        const tasks=[
+          ['算术','计算 37 × 19，只返回十进制整数。',text=>text==='703'],
+          ['结构化输出','只返回 JSON 对象，唯一字段 sum 是 8 加 7 的数值。',text=>{
+            try{const v=JSON.parse(text);return v?.sum===15 && Object.keys(v).length===1;}catch{return false;}
+          }],
+          ['顺序与格式','把 C、A、B 按字母升序排列，只输出用英文逗号分隔的大写字母，不要空格。',text=>text==='A,B,C'],
+        ];
+        try {
+          for(const [label,prompt,check] of tasks) {
+            const start=Date.now();let result;
+            try {
+              const response=await RP.request('POST','/v1/chat/completions',{model,stream:false,messages:[{role:'user',content:prompt}]},{'X-RelayPool-Armor':'off'},{signal:AbortSignal.timeout(45000)});
+              const choice=response?.choices?.[0], text=choice?.message?.content;
+              result=typeof text!=='string' || !text.trim() ? '无有效文本' : choice.finish_reason && choice.finish_reason!=='stop' ? '未正常结束' : check(text.trim())?'通过':'答案不符';
+            }catch(e){result=e.status?'HTTP '+e.status:'连接失败或超时';}
+            this.quality.push({model,label,result,ms:Date.now()-start});
+            if(['HTTP 401','HTTP 403','HTTP 429','连接失败或超时'].includes(result))break;
+          }
+        }finally{this.qualityBusy=false;}
+      },
+      packHistory: [],
+      historyError: "",
+      historyBusy: false,
+      revision: "",
+      get packChanges() {
+        const changes=this.packPreview?.changes;
+        if(!changes)return [];
+        const rows=[];
+        for(const [group,title] of [["presets","预设"],["bindings","绑定"]]) {
+          for(const [key,verb] of [["added","新增"],["updated","修改"],["removed","移除"]]) {
+            const names=changes[group][key];
+            if(names.length)rows.push({label:verb+title, names});
+          }
+        }
+        return rows;
+      },
+      get packUnchanged() {
+        return !!this.packPreview && this.packPreview.base_sha256===this.packPreview.next_sha256;
+      },
+      actionLabel(action) {
+        return ({preset:'保存预设',binding:'调整绑定',delete:'删除预设',merge:'合并',replace:'替换',restore:'历史恢复',backup:'完整恢复'})[action] || '修改';
+      },
+      revisionLabel(row) {
+        const action=this.actionLabel(row.action);
+        return '#'+row.revision+' · '+new Date(row.saved_at).toLocaleString()+' · '+action+'前';
+      },
+      async loadHistory() {
+        if(this.historyBusy)return;
+        this.historyBusy=true;this.historyError='';this.packHistory=[];
+        try {this.packHistory=(await RP.armorHistory()).data;}
+        catch(e){this.historyError=e.message;}
+        finally{this.historyBusy=false;}
+      },
+      async refreshHistory() {
+        if(this.packBusy || this.historyBusy)return;
+        if(this.revision)await this.chooseRevision('');
+        await this.loadHistory();
+      },
+      async chooseRevision(value) {
+        if(this.packBusy)return;
+        this.revision=value;this.pack=null;this.packPreview=null;this.packError='';
+        if(value)await this.previewPack();
+      },
       async readPack(ev) {
-        this.pack=null;this.packPreview=null;this.packError='';
+        if(this.packBusy)return;
         const file=ev.target.files?.[0];if(!file)return;
+        this.pack=null;this.revision='';this.packPreview=null;this.packError='';this.packBusy=true;
         try {
           if(file.size>10*1024*1024)throw new Error('预设包不能超过 10 MB');
           const pack=JSON.parse(await file.text());
           if(pack?.format!=='relaypool.armor-pack' || pack.version!==1)throw new Error('请选择 relaypool 预设包 JSON');
-          this.pack=pack;await this.previewPack();
-        }catch(e){this.packError=e.message;}finally{ev.target.value='';}
+          if(pack.scope==='single')this.packMode='merge';
+          else if(this.packMode==='replace' && pack.state_sha256)this.packMode='backup';
+          this.pack=pack;
+        }catch(e){this.packError=e.message;return;}
+        finally{ev.target.value='';this.packBusy=false;}
+        await this.previewPack();
       },
       async previewPack() {
-        this.packPreview=null;this.packError='';if(!this.pack || this.packBusy)return;this.packBusy=true;
-        try {this.packPreview=await RP.previewArmorPack(this.pack,this.packMode);}
-        catch(e){this.packError=e.message;}finally{this.packBusy=false;}
+        if(this.packBusy)return;
+        this.packPreview=null;this.packError='';if(!this.pack && !this.revision)return;
+        this.packBusy=true;
+        try {
+          this.packPreview=this.revision ? await RP.previewArmorRevision(this.revision) : await RP.previewArmorPack(this.pack,this.packMode);
+        }catch(e){this.packError=e.message;}finally{this.packBusy=false;}
       },
       async installPack() {
-        if(!this.packPreview || this.packBusy)return;this.packBusy=true;this.packError='';
+        if(!this.packPreview || this.packBusy || this.packUnchanged)return;
+        const {base_sha256:base,next_sha256:target,mode}=this.packPreview;
+        const revision=this.revision;
+        if(mode!=='merge' && !window.confirm((revision?'恢复版本 #'+revision:'替换当前配置')+' 将覆盖用户预设和绑定，未列入的项目会移除。确认继续？'))return;
+        this.packBusy=true;this.packError='';
         try {
-          const previous=await RP.exportArmorPack();
-          if(previous.state_sha256!==this.packPreview.base_sha256)throw new Error('配置已变化，请重新预览');
-          // 提交前下载现有配置；服务器仍以指纹检查防止另一窗口同时修改。
-          this.downloadPack(previous,'relaypool-armor-before-import');
-          await RP.importArmorPack(this.pack,this.packMode,previous.state_sha256);
-          this.pack=null;this.packPreview=null;this.packOpen=false;await this.reload();toast('预设包已导入，原配置备份已下载；密钥权限未改变');
+          if(revision) {
+            await RP.restoreArmorRevision(revision,base,target);
+          } else {
+            const previous=await RP.exportArmorPack();
+            if(previous.state_sha256!==base)throw new Error('配置已变化，请重新预览');
+            this.downloadPack(previous,'relaypool-armor-before-import');
+            await RP.importArmorPack(this.pack,mode,base,target);
+          }
+          this.pack=null;this.revision='';this.packPreview=null;this.packOpen=false;
+          this.previewResult=null;this.bindingResult=null;this.bindingForm={model:'',preset:''};
+          await this.reload();toast((revision?'已恢复版本 #'+revision:'预设包已导入')+'，原配置已存入历史版本');
         }catch(e){this.packError=e.message;this.packPreview=null;}finally{this.packBusy=false;}
       },
       bindingForm: {model:"", preset:""},
@@ -1781,7 +1882,7 @@
         this.bindingBusy = true;
         this.bindingResult = null;
         try {
-          await RP.bindArmor(model, "");
+          await RP.bindArmor(model, "",this.info?.state_sha256);
           await this.reload();
           toast("已恢复该模型的自动匹配");
         } catch (e) {
@@ -1798,6 +1899,10 @@
       openPack() {
         this.openPreset = null;
         this.createOpen = false;
+        if(!this.packBusy) {
+          this.pack=null;this.revision='';this.packPreview=null;this.packError='';this.packMode='merge';
+          this.loadHistory();this.loadAudit();
+        }
         this.packOpen = true;
       },
       closeDrawers() {
@@ -1844,7 +1949,7 @@
         try {
           const body={family:vm.importForm.family.trim(),description:vm.importForm.description.trim()};
           body.body=vm.importForm.body;
-          const result=await RP.importArmor(vm.importForm.name.trim(),body);
+          const result=await RP.importArmor(vm.importForm.name.trim(),body,vm.info?.state_sha256);
           vm.importForm={name:"", family:"", description:"", body:""};
           vm.bindingForm.preset=result.name;
           vm.createOpen=false;
@@ -1855,12 +1960,12 @@
       },
       async saveBinding() {
         const vm=this;if(vm.bindingBusy)return;vm.bindingBusy=true;vm.bindingResult=null;
-        try {await RP.bindArmor(vm.bindingForm.model.trim(),vm.bindingForm.preset);vm.bindingResult=await RP.resolveArmor(vm.bindingForm.model.trim());await vm.reload();toast("模型选择已保存，重启后仍生效");}
+        try {await RP.bindArmor(vm.bindingForm.model.trim(),vm.bindingForm.preset,vm.info?.state_sha256);vm.bindingResult=await RP.resolveArmor(vm.bindingForm.model.trim());await vm.reload();toast("模型选择已保存，重启后仍生效");}
         catch(e){reportErr(e,"保存模型选择失败");}
         finally {vm.bindingBusy=false;}
       },
       async removePreset(name) {
-        try {await RP.deleteArmor(name);await this.reload();toast("导入预设已删除");}catch(e){reportErr(e,"删除失败");}
+        try {await RP.deleteArmor(name,this.info?.state_sha256);await this.reload();toast("导入预设已删除");}catch(e){reportErr(e,"删除失败");}
       },
 
       async reload() {
@@ -2487,9 +2592,9 @@
   app.$fmt = fmt;
   app.$esc = esc;
   app.$providerName = providerName;
-  app.$version = "f23dc8d";
-  app.$buildVersion = "f23dc8d";
-  app.$buildAt = "2026-12-14T16:51:41Z";
+  app.$version = "7dfc961-local";
+  app.$buildVersion = "7dfc961-local";
+  app.$buildAt = "2026-12-15T07:11:26Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

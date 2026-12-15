@@ -329,4 +329,19 @@ CREATE TABLE account_egress (
 ALTER TABLE request_logs ADD COLUMN reply_state TEXT NOT NULL DEFAULT '';
 ALTER TABLE request_logs ADD COLUMN route_trace TEXT NOT NULL DEFAULT '';
 `},
+	{filename: "024_setting_history.sql", sql: `
+CREATE TABLE setting_history (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, setting_key TEXT NOT NULL, saved_at TEXT NOT NULL,
+ action TEXT NOT NULL, digest TEXT NOT NULL, snapshot TEXT NOT NULL
+);
+CREATE INDEX setting_history_recent ON setting_history(setting_key,seq DESC);
+`},
+	{filename: "025_setting_audit.sql", sql: `
+CREATE TABLE setting_audit (
+ seq INTEGER PRIMARY KEY, setting_key TEXT NOT NULL, saved_at TEXT NOT NULL, action TEXT NOT NULL,
+ actor_id TEXT NOT NULL, request_id TEXT NOT NULL, restored_from INTEGER NOT NULL,
+ before_digest TEXT NOT NULL, after_digest TEXT NOT NULL
+);
+CREATE INDEX setting_audit_recent ON setting_audit(setting_key,seq DESC);
+`},
 }

@@ -165,6 +165,7 @@
     return data;
   }
 
+  const editHeaders = hash => hash ? {"If-Match": '"' + hash + '"'} : {};
   const api = {
     request,
     stream,
@@ -203,12 +204,20 @@
     listArmorSources: () => request("GET", "/admin/armor/sources"),
     listArmorSourceFiles: (id) => request("GET", "/admin/armor/sources/" + encodeURIComponent(id)),
     previewArmorSource: (id, path) => request("GET", "/admin/armor/sources/" + encodeURIComponent(id) + "/preview?path=" + encodeURIComponent(path)),
-    importArmor: (name, body) => request("PUT", "/admin/armor/" + encodeURIComponent(name), body),
-    deleteArmor: (name) => request("DELETE", "/admin/armor/" + encodeURIComponent(name)),
-    bindArmor: (model, preset) => request("PUT", "/admin/armor/bindings", {model, preset}),
-    exportArmorPack: () => request("GET", "/admin/armor/pack"),
+    importArmor: (name, body, hash) => request("PUT", "/admin/armor/" + encodeURIComponent(name), body, editHeaders(hash)),
+    deleteArmor: (name, hash) => request("DELETE", "/admin/armor/" + encodeURIComponent(name), undefined, editHeaders(hash)),
+    bindArmor: (model, preset, hash) => request("PUT", "/admin/armor/bindings", {model, preset}, editHeaders(hash)),
+    exportArmorPack: name => request("GET", "/admin/armor/pack" + (name ? "?name="+encodeURIComponent(name) : "")),
+    armorAudit: before => request("GET", "/admin/armor/pack/audit" + (before ? "?before="+encodeURIComponent(before) : "")),
     previewArmorPack: (pack, mode) => request("POST", "/admin/armor/pack/preview?mode=" + encodeURIComponent(mode), pack),
-    importArmorPack: (pack, mode, hash) => request("PUT", "/admin/armor/pack?mode=" + encodeURIComponent(mode), pack, {"If-Match": '"' + hash + '"'}),
+    importArmorPack: (pack, mode, hash, target) => request("PUT", "/admin/armor/pack?mode=" + encodeURIComponent(mode), pack, {
+      "If-Match": '"' + hash + '"', "X-Expected-State-SHA256": target,
+    }),
+    armorHistory: () => request("GET", "/admin/armor/pack/history"),
+    previewArmorRevision: id => request("POST", "/admin/armor/pack/history/" + encodeURIComponent(id) + "/preview"),
+    restoreArmorRevision: (id, hash, target) => request("PUT", "/admin/armor/pack/history/" + encodeURIComponent(id) + "/restore", undefined, {
+      "If-Match": '"' + hash + '"', "X-Expected-State-SHA256": target,
+    }),
     previewAccount: (body) => request("POST", "/admin/accounts/preview", body),
     createAccount: (body) => request("POST", "/admin/accounts", body),
     getAccount: (id) => request("GET", "/admin/accounts/" + encodeURIComponent(id)),

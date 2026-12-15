@@ -104,13 +104,15 @@ type Preset struct {
 	// Priority breaks ties when several presets target one family. The higher
 	// value wins. Without it, selection would follow file load order, which an
 	// operator cannot reason about or control.
-	Priority      int
-	SourceURL     string `json:"source_url,omitempty"`
-	SourceSHA256  string `json:"source_sha256,omitempty"`
-	License       string `json:"license,omitempty"`
-	LicenseText   string `json:"license_text,omitempty"`
-	Coverage      string `json:"coverage,omitempty"`
-	SelectionNote string `json:"selection_note,omitempty"`
+	Priority       int
+	SourceURL      string `json:"source_url,omitempty"`
+	SourceID       string `json:"source_id,omitempty"`
+	SourceRevision string `json:"source_revision,omitempty"`
+	SourceSHA256   string `json:"source_sha256,omitempty"`
+	License        string `json:"license,omitempty"`
+	LicenseText    string `json:"license_text,omitempty"`
+	Coverage       string `json:"coverage,omitempty"`
+	SelectionNote  string `json:"selection_note,omitempty"`
 	// ModelPrefixes 限制版本预设的适用型号；空列表表示整个系列的默认提示。
 	ModelPrefixes []string `json:"model_prefixes,omitempty"`
 }
@@ -450,18 +452,20 @@ func (r *Registry) LoadDir(dir string) (int, error) {
 
 		meta, body := splitFrontMatter(string(raw))
 		preset := Preset{
-			Name:          name,
-			Description:   firstHeading(body),
-			Body:          body,
-			File:          path,
-			Family:        Family(meta["family"]),
-			Priority:      parseIntOr(meta["priority"], 0),
-			SourceURL:     meta["source_url"],
-			SourceSHA256:  meta["source_sha256"],
-			License:       meta["license"],
-			Coverage:      meta["coverage"],
-			SelectionNote: meta["selection_note"],
-			ModelPrefixes: parseModelPrefixes(meta["model_prefixes"]),
+			Name:           name,
+			Description:    firstHeading(body),
+			Body:           body,
+			File:           path,
+			Family:         Family(meta["family"]),
+			Priority:       parseIntOr(meta["priority"], 0),
+			SourceURL:      meta["source_url"],
+			SourceSHA256:   meta["source_sha256"],
+			SourceID:       meta["source_id"],
+			SourceRevision: meta["source_revision"],
+			License:        meta["license"],
+			Coverage:       meta["coverage"],
+			SelectionNote:  meta["selection_note"],
+			ModelPrefixes:  parseModelPrefixes(meta["model_prefixes"]),
 		}
 		if auto, ok := meta["auto"]; ok {
 			value := parseBoolOr(auto, true)

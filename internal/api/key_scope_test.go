@@ -26,7 +26,8 @@ func TestInferenceKeyCannotManageButCanComplete(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/admin/accounts", ""}, {"GET", "/admin/accounts/overview", ""}, {"POST", "/admin/accounts/quotas", `{}`},
 		{"POST", "/admin/accounts/preview", `{}`}, {"POST", "/admin/accounts/batch", `{"ids":["acc_test"],"action":"enable"}`}, {"GET", "/admin/accounts/acc_test/inspect/detail", ""},
-		{"GET", "/admin/armor/pack", ""},
+		{"GET", "/admin/armor/pack/audit", ""}, {"GET", "/admin/armor/pack", ""}, {"GET", "/admin/armor/pack/history", ""},
+		{"POST", "/admin/armor/pack/history/1/preview", ""}, {"PUT", "/admin/armor/pack/history/1/restore", ""},
 		{"GET", "/admin/overview", ""},
 		{"PATCH", "/admin/keys/any", `{"permissions":{"armor_enabled":true}}`},
 		{"POST", "/admin/keys", `{"name":"权限提升","scope":"admin"}`},

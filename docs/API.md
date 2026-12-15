@@ -164,12 +164,16 @@ Chat Completions 等接口通常返回 `{"error":{"message":"原因","type":"类
 | `GET /admin/requests` | 请求日志，可用 `reply_state=truncated` 等条件筛选 |
 | `GET /admin/requests/{id}/attempts` | 尝试链路 |
 | `GET /admin/stats` | 聚合统计 |
-| `GET /admin/armor` | 预设目录 |
+| `GET /admin/armor` | 预设目录、来源版本与校验状态、当前 `state_sha256` 和 `sync_error`；单项保存、删除和绑定可带 `If-Match` |
 | `GET/PUT/DELETE /admin/armor/{name}` | 读取／保存／删除预设 |
 | `GET /admin/armor/resolve` | 型号匹配预览 |
-| `GET /admin/armor/pack` | 导出预设包 |
-| `POST /admin/armor/pack/preview` | 预览导入 |
-| `PUT /admin/armor/pack` | 导入预设包 |
+| `GET /admin/armor/pack` | 导出用户配置；`?name=名称` 仅导出一条用户预设和关联绑定 |
+| `GET /admin/armor/pack/audit` | [配置审计](PRESET-HISTORY.md)，每页 20 条，`?before=版本号` 向前翻页 |
+| `POST /admin/armor/pack/preview` | 预览导入；`mode=merge/replace/backup`，返回 `changes`、`details`、`verified` 和两个状态指纹 |
+| `PUT /admin/armor/pack` | 与预览使用相同 `mode`，要求 `If-Match`；`backup` 还要求 `X-Expected-State-SHA256`。独立包只能合并 |
+| `GET /admin/armor/pack/history` | [预设变更历史](PRESET-HISTORY.md)，不返回正文 |
+| `POST /admin/armor/pack/history/{revision}/preview` | 预览恢复差异和当前、目标指纹 |
+| `PUT /admin/armor/pack/history/{revision}/restore` | 恢复快照，要求 `If-Match` 和 `X-Expected-State-SHA256`，请求体为空 |
 | `GET /admin/access` | 本机访问状态，非网络配置入口 |
 
 ### 目录、额度及媒体

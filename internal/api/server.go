@@ -61,7 +61,10 @@ type Server struct {
 	armor            *armor.Registry
 	armorMu          sync.Mutex
 	armorCustom      armorCustomization
+	armorStoredHash  string // digest of the exact SQLite row read at load/commit; empty if absent
 	armorConfigError string
+	armorSyncError   string // protected by armorMu
+	armorSyncDone    chan struct{}
 	researchMu       sync.Mutex
 	researchCache    map[string][]armor.ResearchFile
 
@@ -242,6 +245,10 @@ func New(opts Options) *Server {
 	s.loginCancel = loginCancel
 	s.images.ctx = loginCtx
 	s.startLoginSweeper(loginCtx)
+	if s.store != nil && s.armor != nil && s.armorConfigError == "" {
+		s.armorSyncDone = make(chan struct{})
+		go s.watchArmorChanges(loginCtx)
+	}
 	s.routes()
 	return s
 }
@@ -442,6 +449,9 @@ func (s *Server) Close() {
 	if s.loginCancel != nil {
 		s.loginCancel()
 	}
+	if s.armorSyncDone != nil {
+		<-s.armorSyncDone
+	}
 	s.loginMu.Lock()
 	var stopGrants []func()
 	for _, p := range s.logins {
@@ -628,6 +638,10 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/armor/sources/{source}/preview", s.auth(http.HandlerFunc(s.handleResearchPreview)))
 	s.mux.Handle("PUT /admin/armor/bindings", s.auth(http.HandlerFunc(s.handleArmorBinding)))
 	s.mux.Handle("GET /admin/armor/pack", s.auth(http.HandlerFunc(s.handleExportArmorPack)))
+	s.mux.Handle("GET /admin/armor/pack/audit", s.auth(http.HandlerFunc(s.handleArmorAudit)))
+	s.mux.Handle("GET /admin/armor/pack/history", s.auth(http.HandlerFunc(s.handleArmorHistory)))
+	s.mux.Handle("POST /admin/armor/pack/history/{revision}/preview", s.auth(http.HandlerFunc(s.handleArmorPack)))
+	s.mux.Handle("PUT /admin/armor/pack/history/{revision}/restore", s.auth(http.HandlerFunc(s.handleArmorPack)))
 	s.mux.Handle("POST /admin/armor/pack/preview", s.auth(http.HandlerFunc(s.handleArmorPack)))
 	s.mux.Handle("PUT /admin/armor/pack", s.auth(http.HandlerFunc(s.handleArmorPack)))
 	s.mux.Handle("PUT /admin/armor/{name}", s.auth(http.HandlerFunc(s.handleImportArmor)))

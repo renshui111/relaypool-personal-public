@@ -83,6 +83,13 @@ func researchArchive(raw []byte, id string) ([]armor.ResearchFile, error) {
 	var files []armor.ResearchFile
 	var license string
 	var total int
+	archiveHash := armor.TextSHA256(string(raw))
+	// Git archives often carry a commit in the ZIP comment. Treat this as
+	// metadata, not a signature; never infer a revision from a branch name.
+	revision := strings.TrimSpace(z.Comment)
+	if !validRevision(revision) {
+		revision = ""
+	}
 	for _, entry := range z.File {
 		name := entry.Name
 		if _, rest, ok := strings.Cut(name, "/"); ok {
@@ -122,7 +129,7 @@ func researchArchive(raw []byte, id string) ([]armor.ResearchFile, error) {
 		if total > 8<<20 || len(files) >= 256 {
 			return nil, fmt.Errorf("提示文本总量超过限制，请从本地选择文件导入")
 		}
-		files = append(files, armor.ResearchFile{SourceID: id, Path: name, Body: string(body), SHA256: armor.TextSHA256(string(body)), ArchiveSHA256: armor.TextSHA256(string(raw))})
+		files = append(files, armor.ResearchFile{SourceID: id, Path: name, Body: string(body), SHA256: armor.TextSHA256(string(body)), ArchiveSHA256: archiveHash, SourceRevision: revision})
 	}
 	for i := range files {
 		files[i].LicenseText = license
@@ -153,7 +160,7 @@ func (s *Server) handleResearchFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(files))
 	for _, file := range files {
-		items = append(items, map[string]any{"path": file.Path, "family": file.Family, "sha256": file.SHA256, "bytes": len(file.Body), "license": file.License})
+		items = append(items, map[string]any{"path": file.Path, "source_revision": file.SourceRevision, "archive_sha256": file.ArchiveSHA256, "family": file.Family, "sha256": file.SHA256, "bytes": len(file.Body), "license": file.License})
 	}
 	writeJSON(w, 200, map[string]any{"data": items})
 }

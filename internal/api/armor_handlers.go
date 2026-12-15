@@ -26,6 +26,8 @@ func (s *Server) handleListArmorPresets(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	w.Header().Set("Cache-Control", "no-store")
+	s.syncArmorLocked(r.Context())
 	presets := s.armor.List()
 	out := make([]map[string]any, 0, len(presets))
 	for _, preset := range presets {
@@ -37,6 +39,9 @@ func (s *Server) handleListArmorPresets(w http.ResponseWriter, r *http.Request) 
 			"family":          preset.Family,
 			"auto_selectable": preset.IsAutoSelectable(),
 			"priority":        preset.Priority,
+			"source_id":       preset.SourceID,
+			"source_revision": preset.SourceRevision,
+			"integrity":       sourceStatus(preset),
 			"source_url":      preset.SourceURL,
 			"source_sha256":   preset.SourceSHA256,
 			"license":         preset.License,
@@ -55,6 +60,8 @@ func (s *Server) handleListArmorPresets(w http.ResponseWriter, r *http.Request) 
 		"data":                out,
 		"model_bindings":      s.armorCustom.Bindings,
 		"configuration_error": s.armorConfigError,
+		"sync_error":          s.armorSyncError,
+		"state_sha256":        exportArmorPack(s.armorCustom).StateSHA256,
 		"primary_source":      armor.PrimarySource(),
 		"coverage_matrix":     s.armor.Coverage(),
 	})
@@ -130,6 +137,7 @@ func (s *Server) handleArmorResolve(w http.ResponseWriter, r *http.Request) {
 
 // handleGetArmorPreset returns one preset, including its body.
 func (s *Server) handleGetArmorPreset(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if s.armor == nil {
 		writeError(w, http.StatusNotFound, "not_found", "armor is not configured")
 		return
@@ -145,15 +153,18 @@ func (s *Server) handleGetArmorPreset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name":          preset.Name,
-		"description":   preset.Description,
-		"file":          preset.File,
-		"body":          preset.Body,
-		"source_url":    preset.SourceURL,
-		"source_sha256": preset.SourceSHA256,
-		"license":       preset.License,
-		"license_text":  preset.LicenseText,
-		"body_sha256":   armor.TextSHA256(preset.Body),
+		"name":            preset.Name,
+		"description":     preset.Description,
+		"file":            preset.File,
+		"body":            preset.Body,
+		"source_id":       preset.SourceID,
+		"source_revision": preset.SourceRevision,
+		"integrity":       sourceStatus(preset),
+		"source_url":      preset.SourceURL,
+		"source_sha256":   preset.SourceSHA256,
+		"license":         preset.License,
+		"license_text":    preset.LicenseText,
+		"body_sha256":     armor.TextSHA256(preset.Body),
 	})
 }
 

@@ -55,6 +55,7 @@ func (r *Registry) LoadBundledPresets() (int, error) {
 		meta, body := splitFrontMatter(string(raw))
 		selectable := parseBoolOr(meta["auto"], true)
 		preset := Preset{Name: path.Base(file[:len(file)-3]), Body: body, File: "内置/" + path.Base(file), Description: meta["description"], Family: meta["family"], Priority: parseIntOr(meta["priority"], 0), AutoSelectable: &selectable}
+		preset.SourceID, preset.SourceRevision = meta["source_id"], meta["source_revision"]
 		preset.SourceURL, preset.SourceSHA256, preset.License = meta["source_url"], meta["source_sha256"], meta["license"]
 		preset.Coverage, preset.SelectionNote = meta["coverage"], meta["selection_note"]
 		preset.ModelPrefixes = parseModelPrefixes(meta["model_prefixes"])
