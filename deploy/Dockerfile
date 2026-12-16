@@ -80,6 +80,7 @@ COPY licenses/docker /app/licenses/docker/
 COPY licenses/protocols /app/licenses/protocols/
 COPY licenses/huawei /app/licenses/huawei/
 COPY licenses/prompts /app/licenses/prompts/
+COPY licenses/research /app/licenses/research/
 COPY internal/provider/huawei/NOTICE.md /app/licenses/huawei/NOTICE.md
 COPY --from=build /out/licenses/go /app/licenses/go/
 

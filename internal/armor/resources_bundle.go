@@ -6,5 +6,5 @@ import "embed"
 const DistributionProfile = "research"
 const bundledPresetPattern = "assets/presets/*.md"
 
-//go:embed assets/library.json assets/presets/*.md
+//go:embed assets/library.json assets/reference.json assets/presets/*.md
 var bundledResources embed.FS

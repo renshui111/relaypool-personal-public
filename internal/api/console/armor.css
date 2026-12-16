@@ -329,6 +329,16 @@
 .arm-diff-line del,.arm-diff-line ins { text-decoration:none; padding:3px; border-radius:4px; }
 .arm-diff-line del { background:rgba(255,100,100,.14); }
 .arm-diff-line ins { background:rgba(23,200,140,.15); }
+.arm-ref-list { display:flex; flex-direction:column; gap:8px; }
+.arm-ref-card { padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--panel); }
+.arm-ref-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.arm-ref-meta { margin:8px 0; color:var(--text-dim); font-size:12px; overflow-wrap:anywhere; }
+.arm-ref-card p { margin:0; font-size:13px; line-height:1.55; }
+.arm-workspace-sources { padding:12px 14px; border:1px solid var(--border); border-radius:10px; }
+.arm-workspace-sources summary { cursor:pointer; font-weight:600; }
+.arm-ref-source-row { padding:10px 0; border-bottom:1px solid var(--border); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.arm-ref-source-row p { margin:4px 0 0; }
+
 /* ---------- Light 主题局部适配 ---------- */
 [data-theme="light"] .arm-hud-card,
 [data-theme="light"] .arm-sim-dock,

@@ -1,5 +1,23 @@
 # 更新记录
 
+## 2026-12-16 · 六个项目的研究资料收录（2026.12.16.3）
+
+无需数据库迁移。23 份内置预设（13 基础 + 10 叠加）、自动路由、已有用户预设与绑定不变。新增的是离线参考资料和一个显式导入的示例包，不回写默认模型行为。
+
+### 参考库与示例包
+
+- 新增 `internal/armor/assets/reference.json`（`embed`）：`sources` 登记六个已核对项目；`documents` 96 份、283680 字节。冷咖啡 80 张原始叶子卡，dsh-purge-safe 提示词增强器原文与 official 模式模板，dsh-workflows 7 组工作流节点文本、1 份方法技能、6 份模板。全部有路径、固定提交、SHA-256、许可文件。不是系统预设，也不会进入模型请求。
+- 新增 `GET /admin/armor/references`（不含正文，支持 `source`/`category`/`q`）和 `GET /admin/armor/references/{id}`（单篇正文）。仅管理鉴权读取，只读，未知 ID 404，不访问任意文件或下载上游。
+- 控制台「破甲预设 → 研究参考资料」：96 份可搜索列表、来源筛选、正文抽屉、复制或填入自定义预设草稿。草稿仍需保存、绑定，不会自动注入；来源面板展示六项目处理和许可。
+- `examples/armor/prompt-editor-official.pack.json`：`prompt-editor-official`，4145 字节，`auto_selectable=false`。从 dsh-purge-safe 固定提交 `669d6b79fe16ce1aed6b4151f5e8e20c80f8031a` 的 `lib/pe-rules.mjs` 四组字符串静态拼出，源码不执行；保留 Apache-2.0 与 NOTICE。该工具改写用户草稿，不是红队提示；上游的 `validateRewrite()` 没有移植，模型输出仍需校验。预览/导入不改变自动匹配。
+- 仅记录来源和许可，不再分发正文：fujiang-dsh（非商业附加条款、重复正文）、Antigravity-jailbreak（自定义非商业许可、依赖宿主）。helm-d 3 份手选包保持原样。详细取舍见 `docs/RESEARCH-REFERENCES.md`。
+- 构建镜像新增 `licenses/research/` 的只读许可 COPY；内置 `reference.json` 随 Go 二进制嵌入。控制台构建版本 `personal-2026.12.16.3`。
+
+### 验证
+
+- `internal/armor/references_test.go`：六来源计数、96 文档摘要与字节、80 叶不含 INDEX、列表无正文、无路径穿越、读取不注册预设、official 模板不含红队工具；`internal/api/research_references_test.go`：管理鉴权、过滤、404、长查询拒绝、GET 不写配置、示例包预览不改配置/显式导入保持手选与来源摘要。
+- `scripts/references-check.mjs`：真实正文/许可/归档摘要及 VM 的列表、筛选、正文与草稿路径；`scripts/armor-release-check.mjs` 增查官方示例包摘要；旧预设完整性校验继续为 23/22/46。完整测试与线上验证记录在提交后补记。
+
 ## 2026-12-16 · 破甲自动路由（2026.12.16.2）
 
 无需数据库迁移。`2026.12.16.1` 的叠加模块保留，仍 23 个内置；变化是默认按任务文本自动选叠加，不用再手动加头。

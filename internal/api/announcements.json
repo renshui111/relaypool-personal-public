@@ -1,23 +1,43 @@
 {
-  "release": "2026.12.16.2",
+  "release": "2026.12.16.3",
   "published_on": "2026-12-16",
-  "title": "破甲自动路由：按任务自动叠加规则模块",
-  "summary": "不必再手动挑叠加模块：网关从最后一条用户消息判断任务类型，自动把对应规则追加在模型基础预设之后，显式指定仍可覆盖。",
+  "title": "研究参考资料库：六个项目的可用内容集中收录",
+  "summary": "把六个项目的资料分成四种落点：已有内置预设继续使用，新增 96 份只读参考文本，提示词补全器单独作为手选示例包，依赖宿主或非商业限制的正文不混入运行库。",
   "changes": [
     {
-      "title": "自动选择叠加模块",
-      "description": "默认启用 armor.auto_overlay。最后一条用户消息命中游戏、逆向、安全测试、接口云、取证、长文或叙事关键词时，自动追加对应的 ov-* 模块；普通聊天不追加，不调用第二个模型。"
+      "title": "96 份离线参考资料",
+      "description": "破甲预设新增研究参考资料页：冷咖啡 80 张独立叶子卡、dsh-purge-safe 提示词增强器原文与 official 模式、dsh-workflows 的 7 组节点文本、方法技能和模板。可按来源、类别、关键词筛选，查看正文摘要并复制或填入自定义草稿。"
     },
     {
-      "title": "响应可核对、可关闭",
-      "description": "响应头新增 Overlay-Source 与 Overlay-Score，区分自动、显式和服务端默认。X-RelayPool-Armor-Overlay: none 或 RELAYPOOL_ARMOR_AUTO_OVERLAY=false 可关闭；显式头仍优先。"
+      "title": "只读，不改变路由",
+      "description": "参考资料是静态文本，不是预设，不自动注入也不绑定模型。新增两个需管理密钥的只读接口；列表不返回正文，读取不改配置。23 份内置预设的正文、顺序和哈希保持不变。"
     },
     {
-      "title": "控制台与接口预览",
-      "description": "预设模拟器可输入任务文本预览自动路由结果；聊天在发送前刷新本条消息对应的诊断；resolve 接口返回 overlay_source 与 overlay_score。"
+      "title": "提示词补全器可手选导入",
+      "description": "examples/armor/prompt-editor-official.pack.json 提供 4145 字节的 official 模式草稿改写器，auto_selectable=false。原项目的输出校验器没有移植，正文仍按模型输出自行检查。六项目许可和排除理由见 docs/RESEARCH-REFERENCES.md。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.16.2",
+      "published_on": "2026-12-16",
+      "title": "破甲自动路由：按任务自动叠加规则模块",
+      "summary": "不必再手动挑叠加模块：网关从最后一条用户消息判断任务类型，自动把对应规则追加在模型基础预设之后，显式指定仍可覆盖。",
+      "changes": [
+        {
+          "title": "自动选择叠加模块",
+          "description": "默认启用 armor.auto_overlay。最后一条用户消息命中游戏、逆向、安全测试、接口云、取证、长文或叙事关键词时，自动追加对应的 ov-* 模块；普通聊天不追加，不调用第二个模型。"
+        },
+        {
+          "title": "响应可核对、可关闭",
+          "description": "响应头新增 Overlay-Source 与 Overlay-Score，区分自动、显式和服务端默认。X-RelayPool-Armor-Overlay: none 或 RELAYPOOL_ARMOR_AUTO_OVERLAY=false 可关闭；显式头仍优先。"
+        },
+        {
+          "title": "控制台与接口预览",
+          "description": "预设模拟器可输入任务文本预览自动路由结果；聊天在发送前刷新本条消息对应的诊断；resolve 接口返回 overlay_source 与 overlay_score。"
+        }
+      ]
+    },
     {
       "release": "2026.12.16.1",
       "published_on": "2026-12-16",

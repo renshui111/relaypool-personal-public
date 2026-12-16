@@ -204,6 +204,15 @@
     listArmorSources: () => request("GET", "/admin/armor/sources"),
     listArmorSourceFiles: (id) => request("GET", "/admin/armor/sources/" + encodeURIComponent(id)),
     previewArmorSource: (id, path) => request("GET", "/admin/armor/sources/" + encodeURIComponent(id) + "/preview?path=" + encodeURIComponent(path)),
+    listArmorReferences: (source, category, query) => {
+      const params = new URLSearchParams();
+      if (source) params.set("source", source);
+      if (category) params.set("category", category);
+      if (query) params.set("q", query);
+      const suffix = params.toString();
+      return request("GET", "/admin/armor/references" + (suffix ? "?" + suffix : ""));
+    },
+    getArmorReference: id => request("GET", "/admin/armor/references/" + encodeURIComponent(id)),
     importArmor: (name, body, hash) => request("PUT", "/admin/armor/" + encodeURIComponent(name), body, editHeaders(hash)),
     deleteArmor: (name, hash) => request("DELETE", "/admin/armor/" + encodeURIComponent(name), undefined, editHeaders(hash)),
     bindArmor: (model, preset, hash) => request("PUT", "/admin/armor/bindings", {model, preset}, editHeaders(hash)),

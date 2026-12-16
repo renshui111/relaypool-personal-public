@@ -1625,7 +1625,7 @@
       error: "",
       info: null, // {enabled, default, families, data}
       openPreset: null, // 当前查看正文的预设
-      tab: "presets", // "presets" | "bindings"
+      tab: "presets", // "presets" | "bindings" | "references"
       query: "",
       familyFilter: "", // "" | "__custom__" | "__none__" | <family>
       createOpen: false,
@@ -1909,10 +1909,78 @@
         }
         this.packOpen = true;
       },
+      refNotice: "",
+      refSources: [],
+      refDocs: [],
+      refLoading: false,
+      refError: "",
+      refSource: "",
+      refCategory: "",
+      refQuery: "",
+      refOpen: null,
+      refBusy: false,
+      async loadReferences() {
+        if (this.refBusy) return;
+        this.refBusy = true;
+        this.refLoading = true;
+        this.refError = "";
+        try {
+          const result = await RP.listArmorReferences(this.refSource, this.refCategory, this.refQuery.trim());
+          this.refNotice = result.notice || "";
+          this.refSources = result.sources || [];
+          this.refDocs = result.documents || [];
+        } catch (e) {
+          this.refError = e.message;
+        } finally {
+          this.refBusy = false;
+          this.refLoading = false;
+        }
+      },
+      openReferences() {
+        this.closeDrawers();
+        this.tab = "references";
+        if (!this.refDocs.length && !this.refLoading) return this.loadReferences();
+      },
+      setReferenceSource(source) {
+        this.refSource = source;
+        this.refCategory = "";
+        this.loadReferences();
+      },
+      async openReference(id) {
+        if (!id || this.refLoading) return;
+        this.refLoading = true;
+        this.refError = "";
+        try {
+          this.refOpen = await RP.getArmorReference(id);
+        } catch (e) {
+          this.refError = e.message;
+        } finally {
+          this.refLoading = false;
+        }
+      },
+      startFromReference() {
+        const doc = this.refOpen;
+        if (!doc) return;
+        this.refOpen = null;
+        this.openPreset = null;
+        this.packOpen = false;
+        this.createOpen = true;
+        this.importForm = {name: "ref-" + doc.id.slice(0, 70), family: "", description: doc.title.slice(0, 120), body: doc.body};
+      },
+      referenceSourceName(id) {
+        return (this.refSources.find(s => s.id === id) || {}).name || id;
+      },
+      referenceCategoryLabel(category) {
+        return ({leaf:"叶子卡", "prompt-editor-source":"增强器源码", "prompt-template":"增强器模板", "workflow-nodes":"工作流节点", "method-skill":"方法技能", template:"原始模板"})[category] || category;
+      },
+      referenceStatusLabel(status) {
+        return ({bundled_reference:"已收录参考", examples_pack:"示例包手动导入", not_embedded_license:"仅存来源记录"})[status] || status;
+      },
       closeDrawers() {
         this.openPreset = null;
         this.createOpen = false;
         this.packOpen = false;
+        this.refOpen = null;
       },
       async copyText(text, label) {
         try {

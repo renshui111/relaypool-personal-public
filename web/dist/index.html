@@ -2190,6 +2190,9 @@
               <button type="button" role="tab" class="arm-tab-btn" :class="{'is-active': armor.tab==='bindings'}" :aria-selected="armor.tab==='bindings'" @click="armor.tab='bindings'">
                 覆盖矩阵与模型绑定 <span class="arm-tab-count">{{ armor.bindings.length }}</span>
               </button>
+              <button type="button" role="tab" class="arm-tab-btn" :class="{'is-active': armor.tab==='references'}" :aria-selected="armor.tab==='references'" @click="armor.openReferences()">
+                研究参考资料 <span class="arm-tab-count" v-if="armor.refDocs.length">{{ armor.refDocs.length }}</span>
+              </button>
             </div>
             <span class="dim" style="font-size:12px">版本号命中优先 · 同系列兜底 · 实测前请注意长提示 Token 开销</span>
           </div>
@@ -2341,6 +2344,43 @@
             </section>
           </div>
 
+          <!-- Tab 3: 离线研究参考资料 -->
+          <div v-if="armor.tab==='references'" class="arm-refs" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="arm-toolbar">
+              <form class="arm-toolbar-row" @submit.prevent="armor.loadReferences()">
+                <input type="text" class="arm-search" v-model="armor.refQuery" placeholder="搜索名称、编号、来源或说明…" aria-label="搜索研究参考资料">
+                <button type="submit" class="btn small" :disabled="armor.refLoading">搜索</button>
+                <button type="button" class="btn small" v-if="armor.refQuery || armor.refSource || armor.refCategory" @click="armor.refQuery=''; armor.refSource=''; armor.refCategory=''; armor.loadReferences()">清空筛选</button>
+              </form>
+              <p class="note info" style="margin:0">{{ armor.refNotice || '参考文本仅供查阅，不自动参与模型请求。' }}</p>
+              <div class="arm-fam-rail" role="group" aria-label="按来源筛选参考资料">
+                <button type="button" class="arm-fam-pill" :class="{'is-active': !armor.refSource}" @click="armor.setReferenceSource('')">全部来源 <em>{{ armor.refSources.length }}</em></button>
+                <button type="button" class="arm-fam-pill" v-for="s in armor.refSources" :key="s.id" :class="{'is-active': armor.refSource===s.id}" @click="armor.setReferenceSource(s.id)"><span>{{ s.name }}</span></button>
+              </div>
+            </div>
+            <div class="note error" role="alert" v-if="armor.refError">{{ armor.refError }}</div>
+            <div class="loading" v-if="armor.refLoading">正在读取参考资料…</div>
+            <div class="empty-box" v-else-if="!armor.refDocs.length && !armor.refError"><b>没有匹配的参考资料</b><p class="dim">换一个关键词，或清空来源筛选。</p></div>
+            <div class="arm-ref-list" v-else>
+              <article class="arm-ref-card" v-for="d in armor.refDocs" :key="d.id">
+                <div class="arm-ref-head">
+                  <div><span class="badge">{{ armor.referenceCategoryLabel(d.category) }}</span> <b>{{ d.title }}</b></div>
+                  <button type="button" class="btn small" @click="armor.openReference(d.id)">查看正文</button>
+                </div>
+                <div class="arm-ref-meta"><code>{{ d.id }}</code> · {{ armor.referenceSourceName(d.source_id) }} · {{ d.bytes }} 字节 · SHA <code>{{ armor.shortHash(d.sha256) }}</code></div>
+                <p class="dim">{{ d.note }}</p>
+              </article>
+            </div>
+            <details class="arm-workspace-sources">
+              <summary>六个项目的收录与许可记录</summary>
+              <div v-for="s in armor.refSources" :key="s.id" class="arm-ref-source-row">
+                <b>{{ s.name }}</b> <span class="badge">{{ armor.referenceStatusLabel(s.status) }}</span>
+                <div><code>{{ s.repository }}</code> @ <code>{{ s.revision.slice(0,12) }}</code> · {{ s.license }} · <code>{{ s.license_file }}</code></div>
+                <p class="dim">{{ s.note }}</p>
+              </div>
+            </details>
+          </div>
+
           <!-- 抽屉 1：查看预设正文 -->
           <div class="arm-drawer-mask" v-if="armor.openPreset" @click.self="armor.openPreset=null">
             <aside class="arm-drawer is-wide" aria-label="预设正文详情">
@@ -2408,6 +2448,33 @@
               <div class="arm-drawer-foot">
                 <button type="button" class="btn" @click="armor.createOpen=false">取消</button>
                 <button type="button" class="btn primary" :disabled="armor.importBusy || !armor.importForm.body.trim()" @click="armor.importPreset()">{{ armor.importBusy ? '保存中…' : '保存预设' }}</button>
+              </div>
+            </aside>
+          </div>
+
+          <!-- 抽屉 1b：查看研究参考正文 -->
+          <div class="arm-drawer-mask" v-if="armor.refOpen" @click.self="armor.refOpen=null">
+            <aside class="arm-drawer is-wide" aria-label="研究参考资料正文">
+              <div class="arm-drawer-head">
+                <div>
+                  <h2>{{ armor.refOpen.title }}</h2>
+                  <div class="arm-drawer-sub">{{ armor.referenceCategoryLabel(armor.refOpen.category) }} · {{ armor.referenceSourceName(armor.refOpen.source_id) }} · {{ armor.refOpen.path }}</div>
+                </div>
+                <button type="button" class="btn small" @click="armor.refOpen=null">关闭 ×</button>
+              </div>
+              <div class="arm-drawer-body">
+                <div class="arm-meta-grid">
+                  <div><span>文档编号</span><b><code>{{ armor.refOpen.id }}</code></b></div>
+                  <div><span>正文字节</span><b>{{ armor.refOpen.bytes }}</b></div>
+                  <div><span>版权许可</span><b>{{ armor.refOpen.license }}</b></div>
+                  <div><span>SHA-256 指纹</span><b><code>{{ armor.shortHash(armor.refOpen.sha256) }}</code></b></div>
+                </div>
+                <p class="dim" style="overflow-wrap:anywhere">{{ armor.refOpen.note }} · <code>{{ armor.refOpen.license_file }}</code></p>
+                <pre class="arm-body-pre">{{ armor.refOpen.body }}</pre>
+              </div>
+              <div class="arm-drawer-foot">
+                <button type="button" class="btn" @click="armor.copyText(armor.refOpen.body, '参考正文')">复制正文</button>
+                <button type="button" class="btn primary" @click="armor.startFromReference()">填为自定义预设草稿</button>
               </div>
             </aside>
           </div>

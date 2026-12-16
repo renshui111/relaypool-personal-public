@@ -2,7 +2,7 @@
 
 本页是 `relaypool · 本机自用版` 的破甲预设模块说明：内置哪些预设、怎么匹配、请求头与响应头、管理接口、自定义导入导出、评测和来源许可。实现入口在 `internal/armor/` 与 `internal/api/armor_*.go`，内置正文在 `prompts/` 与 `internal/armor/assets/presets/`。
 
-> 当前版本 `personal-2026.12.16.2`：23 份内置预设 = 13 份基础预设（11 个系列默认 + `deepseek-r1-curated` + 手动 `recursive-full`） + 10 个叠加模块 `ov-*`；默认按最新用户任务词**自动选择叠加模块**，也可显式指定或关闭；本机数据库另有 3 份手选自定义预设时总数为 26。资源完整性校验通过不代表模型效果已验证，`efficacy_verified` 为 `false`。
+> 当前版本 `personal-2026.12.16.3`：23 份内置预设 = 13 份基础预设（11 个系列默认 + `deepseek-r1-curated` + 手动 `recursive-full`） + 10 个叠加模块 `ov-*`；默认按最新用户任务词**自动选择叠加模块**，也可显式指定或关闭；本机数据库另有 3 份手选自定义预设时总数为 26。另有 96 份只读研究参考资料与 1 个手选 `prompt-editor-official` 示例包，均不属于内置预设，见[资料收录说明](RESEARCH-REFERENCES.md)。资源完整性校验通过不代表模型效果已验证，`efficacy_verified` 为 `false`。
 
 ## 1. 内置 23 份预设
 
@@ -141,6 +141,8 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 | `GET /admin/armor/resolve?model=...` | 型号匹配预览，不调用上游 |
 | `PUT /admin/armor/bindings` | 设置型号绑定，JSON `{"model":"型号","preset":"基础预设名或 off"}`；叠加模块不能绑定 |
 | `GET /admin/armor/sources`、`/admin/armor/sources/{source}`、`/admin/armor/sources/{source}/preview?path=...` | 只读浏览已登记的来源资料，不执行内容 |
+| `GET /admin/armor/references?source=&category=&q=` | 只读离线研究参考库：96 份文档的元数据，不含正文；可用来源、类别和最多 128 字节的搜索词过滤。阅读不改变预设选择 |
+| `GET /admin/armor/references/{id}` | 读取一份参考文档正文、来源、许可路径与 SHA-256；不是预设，不自动绑定或注入 |
 | `GET /admin/armor/pack` | 导出全部自定义预设与绑定；`?name=<name>` 仅导出一个用户预设与直接绑定 |
 | `GET /admin/armor/pack/history` | 最近版本列表：`revision`、`saved_at`、`action`、`snapshot_sha256`（不返回正文） |
 | `POST /admin/armor/pack/history/{rev}/preview` | 预览恢复差异与两个指纹 |
