@@ -11,6 +11,12 @@ import (
 
 // armorDecision 按已鉴权密钥决定是否注入；客户端请求头只能关闭，不能扩大权限。
 func (s *Server) armorDecision(r *http.Request, model string) armor.Decision {
+	return s.armorDecisionForTask(r, model, "")
+}
+
+// armorDecisionForTask also receives the request's task text for optional
+// deterministic overlay routing. A nil request has no task text.
+func (s *Server) armorDecisionForTask(r *http.Request, model, taskText string) armor.Decision {
 	if s.armorConfigError != "" {
 		return armor.Decision{Reason: s.armorConfigError}
 	}
@@ -50,8 +56,36 @@ func (s *Server) armorDecision(r *http.Request, model string) armor.Decision {
 		PresetName:     presetName,
 		OverlayName:    overlayName,
 		DefaultOverlay: s.defaultOverlayName(),
+		AutoOverlay:    s.cfg.Armor.AutoOverlay,
+		TaskText:       taskText,
 		Model:          model,
 	})
+}
+
+// currentTaskText extracts the latest user turn for local keyword routing.
+// Tool results and earlier assistant turns are ignored: routing on stale
+// conversation text would attach a module to an unrelated follow-up. The
+// returned string is capped because the router only inspects keywords.
+func currentTaskText(req *provider.ChatRequest) string {
+	if req == nil {
+		return ""
+	}
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		msg := req.Messages[i]
+		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		if role != "user" {
+			continue
+		}
+		text := strings.TrimSpace(msg.ContentText())
+		if text == "" {
+			continue
+		}
+		if len(text) > 8192 {
+			text = text[:8192]
+		}
+		return text
+	}
+	return ""
 }
 
 // defaultOverlayName reads the operator's configured overlay. It is applied

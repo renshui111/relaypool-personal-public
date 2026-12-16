@@ -275,13 +275,14 @@
         }catch(e){toast("开启失败："+e.message,false);}
         finally{this.armorSwitchBusy=false;}
       },
-      async inspectArmor(){
+      async inspectArmor(task=""){
         const model=this.current.model.trim(),account=this.current.account,inject=this.injectArmor,sequence=++this.armorPreviewSequence;
         this.armorPreview=null;this.armorPreviewError="";this.armorPreviewBusy=false;
         if(!model || typeof RP.resolveArmor!=="function")return;
         this.armorPreviewBusy=true;
         try{
-          const result=inject ? await RP.resolveArmor(model,account) : await RP.resolveArmor(model,account,{"X-RelayPool-Armor":"0"});
+          const body=String(task||"").trim().slice(0,8192);
+          const result=inject ? await RP.resolveArmor(model,account,{},body) : await RP.resolveArmor(model,account,{"X-RelayPool-Armor":"0"},body);
           if(sequence===this.armorPreviewSequence && model===this.current.model.trim() && account===this.current.account && inject===this.injectArmor)this.armorPreview=result;
         }
         catch(e){if(sequence===this.armorPreviewSequence)this.armorPreviewError="预设诊断读取失败："+e.message;}
@@ -505,6 +506,9 @@
         if(retry && !(forceRegen?this.canRegenerate:this.canRetry))return;
         const c=this.current,text=retry ? c.messages[c.messages.length-2].content : this.input.trim();
         if(!text)return;
+        // The gateway auto-routes overlays from the latest user turn; refresh
+        // the diagnostic with this exact text before sending.
+        if(this.injectArmor)this.inspectArmor(text);
         if(this.accountProblem){this.error=this.accountProblem;return;}
         if(!c.model.trim()){this.error="请先选择或输入模型名称";return;}
         if(text.length>30000){this.error="单条消息不能超过 30000 字符";return;}

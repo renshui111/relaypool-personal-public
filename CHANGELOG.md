@@ -1,5 +1,24 @@
 # 更新记录
 
+## 2026-12-16 · 破甲自动路由（2026.12.16.2）
+
+无需数据库迁移。`2026.12.16.1` 的叠加模块保留，仍 23 个内置；变化是默认按任务文本自动选叠加，不用再手动加头。
+
+### 自动叠加
+
+- 新增 `internal/armor/autoroute.go`：7 个候选模块的确定性加权关键词表（中文 + 英文，ASCII 边词边界防 `esp` 命中 `response` 一类误报），阈值 ≥4 分，领域规则优先；只读取请求中**最后一条 user 消息**（最多 8192 字节），不调用第二个模型、不存储、不改写原消息。
+- `ApplyOptions` 新增 `AutoOverlay`、`TaskText` + `Decision.OverlaySource`（`explicit`/`auto`/`default`）与 `OverlayScore`。`withOverlay` 优先级：显式叠加 > 自动路由 > `default_overlay`；`none`/`off` 全部关闭但保留基础预设；显式基础（如 `glm-curated`）不自动叠加，`glm-curated+auto` 或 `auto+overlay` 可显式要求；自动候选解析失败时回落默认/基础，不误拒请求。
+- 配置：`armor.auto_overlay` / `RELAYPOOL_ARMOR_AUTO_OVERLAY`，默认 `true`；`compose.yml` 声明 `RELAYPOOL_ARMOR_AUTO_OVERLAY:-true`；`GET /admin/armor` 返回 `auto_overlay`。
+- 响应头：有叠加时新增 `X-RelayPool-Armor-Overlay-Source`（`auto`/`explicit`/`default`）；自动时新增 `X-RelayPool-Armor-Overlay-Score`。`Applied`/`Preset` 仍为 `base+overlay`，`-SHA256`/`-Bytes` 仍按组合后正文。
+- 管理预览：`GET /admin/armor/resolve?model=...&task=...` 支持任务文本，返回 `overlay`、`overlay_source`、自动时的 `overlay_score`、`effective_name` 和组合后大小/摘要；带 `X-RelayPool-Armor-Overlay` 时显式优先。
+- 控制台：模拟器新增任务文本框和叠加下拉的“自动/不叠加/显式”选项、显示来源与分数；聊天发送前以本条文本刷新诊断；HUD 显示自动叠加开关。`web/src/api.js` 的 `resolveArmor` 增加可选 `task` 参数。
+- 权限：自动路由仅对正常走破甲权限与基础匹配的请求生效；`allow_per_request=false` 仍拒绝所有客户端 `Preset`/`Overlay` 头（`selection_forbidden`），但无头的服务端自动路由照常工作；`X-RelayPool-Armor: 0` 仍是整次退出。
+
+### 验证
+
+- 新增 `internal/armor/autoroute_test.go`：中英文任务命中、普通/歧义任务不命中、ASCII 边词边界、优先级、`none/off` 退出与默认回落；`internal/api/armor_overlay_test.go` 新增 5 个真实 HTTP 测试（任务自动注入、普通任务不追加、显式压过自动、`none` 退出、`auto_overlay=false`、`allow_per_request=false` 下无头自动、`resolve?task=` 预览）。
+- 完整 `go vet ./... && go test ./...`、资源完整性、公告（含归档 .1 哈希）、web-lint 与线上实测结果见提交后记录。
+
 ## 2026-12-16 · 破甲叠加模块与客户端规则（2026.12.16.1）
 
 无需数据库迁移。升级前后 13 份基础预设的正文、名称、字节数与哈希都不变；新增 10 个 `ov-*` 显式叠加模块。更新前按[维护文档](docs/OPERATIONS.md#升级)备份数据卷。使用 Docker Desktop 弹窗登录的用户继续加载 `compose.wslg.yml`。

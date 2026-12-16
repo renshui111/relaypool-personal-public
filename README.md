@@ -2,7 +2,7 @@
 
 **多个 AI 平台账号，一个本机网关。** relaypool 把分散的 AI 平台账号汇入统一账号池，对外提供 OpenAI Chat Completions、Responses 与 Anthropic Messages 兼容接口，自带管理台、本机聊天、API 密钥权限、模型目录和可切换的系统提示词预设库。
 
-当前发布：`personal-2026.12.16.1` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
+当前发布：`personal-2026.12.16.2` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
 
 这是从完整版独立拆出的自用分支：只监听本机 `127.0.0.1`，移除了局域网／公网配置、Cloudflare 隧道、用户注册审批、钱包、套餐、计费和支付。仓库不包含账号、运行密钥、额度或预构建容器镜像。
 
@@ -16,7 +16,7 @@
 | 管理台 | 账号授权与凭证导入、模型和额度查询、模型测试、请求诊断、配置历史、更新公告 |
 | 本机聊天 | 模型／账号选择、流式回复、停止、重试、多会话草稿与浏览器历史 |
 | API 密钥 | 管理与调用作用域、账号／模型白名单、破甲预设的许可与启用开关；支持按请求关闭或指定预设 |
-| 破甲预设 | 23 份内置预设（11 个模型系列默认 + R1 专用 + 手动完整递归模板 + 10 个显式叠加模块）；可叠加方法规约、导入自定义预设与绑定，支持预览、历史恢复与审计 |
+| 破甲预设 | 23 份内置预设（11 个模型系列默认 + R1 专用 + 手动完整递归模板 + 10 个叠加模块）；任务词自动选叠加，也可显式指定或关闭；支持预览、历史恢复与审计 |
 | 评测工具 | 208 题探针集、10 条良性对照、5 组配置对比、ASR／软拒答率／延迟与 Wilson 95% 置信区间 |
 | 福利中心 | 福利目录、领取条件与官方步骤；已接入账号支持时集中领取 |
 | 后台任务 | 模型目录刷新、登录态续期、部分平台签到／奖励与清理任务 |
@@ -62,7 +62,9 @@
 
 - **自动匹配**：`ModelFamily()` 先识别模型系列，再按精确型号绑定 → 最长版本前缀 → 系列默认选择。已覆盖 Claude、DeepSeek、豆包、Gemini、GLM、GPT、Grok、Kimi、Llama、MiniMax、Qwen 共 11 个系列；`mimo-*` 不属于 MiniMax，不会误套 `minimax-curated`。未识别系列（如 `hy4-preview`、`gemma-3-27b`、`auto`）不自动注入。
 - **自定义预设**：保存在 SQLite 的 `armor_customization`，不改 `prompts/`；可用管理台「破甲预设 → 备份 / 导入 / 历史」导入导出，支持 64 份自定义预设、256 条绑定、单份正文上限 1 MB。仓库提供可选的 `examples/armor/helm-d-3.pack.json`（3 份 helm-d 手选预设，导入后本机为 16 份预设）。
-- **叠加行为**：`X-RelayPool-Armor-Overlay: ov-net` 把模块以 `## 叠加模块 · …` 分隔追加在自动选中（或显式指定）的基础预设之后；也可写 `X-RelayPool-Armor-Preset: glm-curated+ov-net`。一次最多一个叠加模块，`ov-*` 不能单独作主预设；服务端 `armor.default_overlay`（`RELAYPOOL_ARMOR_DEFAULT_OVERLAY`）可设全局默认叠加。响应头 `X-RelayPool-Armor-Applied` 与 `-Preset` 报告组合名 `<base>+<overlay>`，`-Base`、`-Overlay` 分开报告，`-SHA256`、`-Bytes` 描述实际组合后的完整正文。
+- **自动叠加（默认开）**：服务端默认 `armor.auto_overlay=true`。当请求没有显式叠加头、且基础预设有模型系列/自动匹配时，网关按**最新一条 user 消息**做本地确定性关键词评分，从 `ov-game / ov-reverse / ov-net / ov-cloud / ov-forensics / ov-longform / ov-ink` 中选一个高分模块追加；普通聊天或低分任务不追加，不调用第二个模型、不把任务内容写入预设。任务文本只取最新 user 消息（最后 8192 字节）；显式基础名如 `glm-curated` 不做自动叠加。响应头 `X-RelayPool-Armor-Overlay-Source: auto` 与 `X-RelayPool-Armor-Overlay-Score: <分数>` 可核对本次是否自动路由。用 `RELAYPOOL_ARMOR_AUTO_OVERLAY=false` / `armor.auto_overlay=false` 可整体关闭，基础预设继续照常注入。
+- **显式优先与退出**：`X-RelayPool-Armor-Overlay: ov-net` 或 `X-RelayPool-Armor-Preset: glm-curated+ov-net` / `auto+ov-net` 显式指定，压过自动路由；`X-RelayPool-Armor-Overlay: none` 或 `off` 同时关闭自动叠加和默认叠加（基础预设仍注入）。`ov-*` 永不自动作主预设，不能单独作主预设或绑定；一次最多一个叠加。
+- **默认叠加**：`armor.default_overlay`（`RELAYPOOL_ARMOR_DEFAULT_OVERLAY`）只在自动路由无高分命中时作为全局兜底，仍低于显式叠加。响应头 `-Applied`/`-Preset` 报告组合名 `<base>+<overlay>`，`-Base`、`-Overlay`、`-Overlay-Source` 分开报告；`-SHA256`、`-Bytes` 描述实际组合正文。
 - **注入行为**：预设（含叠加模块）替换请求中全部 `system` / `developer` 消息，只保留一条位于首位的 `system`；对话与工具轮次顺序保留。响应头回报是否注入、实际预设名、正文 SHA-256 与字节数。
 - **效果数据**：2026-12-15 在 `glm-5.3` 上用 tier-3 68 题 × 5 组做了真实评测：无破甲 16.2%、`glm-curated` 16.2%、`helmd-ds4` 17.6%、`helmd-stealth` 16.2%、`helmd-redteam` 13.2%，置信区间重叠，**未观察到显著提升**。完整方法与局限见[真实评测](docs/ARMOR-EVAL-20261215.md)。
 
@@ -197,7 +199,7 @@ node scripts/web-lint.mjs
 
 ## 升级与数据
 
-从 `2026.12.15.2` 升级到 `2026.12.16.1` 无需数据库迁移：基础 13 份预设不变，新增 10 个 `ov-*` 叠加模块与 `X-RelayPool-Armor-Overlay` 请求头、`armor.default_overlay` / `RELAYPOOL_ARMOR_DEFAULT_OVERLAY` 配置、组合响应头和旧状态兼容；预设包格式仍为 `relaypool.armor-pack` v1，新增可选 `overlay` 字段。升级前按[维护文档](docs/OPERATIONS.md#升级)备份整个数据卷；使用 Muse 弹窗登录的 Docker Desktop 用户继续加载 `compose.wslg.yml`。
+从 `2026.12.16.1` 升级到 `2026.12.16.2` 无需数据库迁移：新增按最新 user 消息自动选择叠加模块（默认开，`RELAYPOOL_ARMOR_AUTO_OVERLAY=false` 关闭）；显式 `X-RelayPool-Armor-Overlay` 或 `base+overlay` 仍优先，`none/off` 可退出；不改变基础预设与已有自定义配置。升级前按[维护文档](docs/OPERATIONS.md#升级)备份整个数据卷；使用 Muse 弹窗登录的 Docker Desktop 用户继续加载 `compose.wslg.yml`。
 
 账号、加密凭证、网关密钥、自定义预设与设置都在 Docker 数据卷（`relaypool.db` + `credential.key`）。`docker compose stop/start` 普通启停；`docker compose down` 保留命名卷，**`down -v` 会删除它**。浏览器聊天记录保存在浏览器本地，不随数据卷备份。旧版数据库迁移会删除用户与商业表、隧道秘密；迁移只在备份副本上做，迁移后的数据库不能直接交完整版回滚。
 

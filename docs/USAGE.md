@@ -103,7 +103,7 @@ GLM、豆包、MiMo 等渠道可能要求手填实际模型 ID。不要用品牌
 
 预设需要同时满足密钥已获准使用、实际开启及型号匹配。候选预设和实际生效状态是两回事。聊天诊断和响应头可以帮助核对匹配结果；普通任务完成不证明模型限制被改变，也不保证回复质量。
 
-2026-12-16 预设库扩为 23 份：13 份基础（11 个系列默认、`deepseek-r1-curated`、手选 `recursive-full`）与 10 个 `ov-*` 显式叠加模块。请求可加 `X-RelayPool-Armor-Overlay: ov-artifact-first` 把交付底线、长文或路由方法追加在基础预设后；`ov-*` 不会自动匹配，也不能单独使用。详见[破甲预设指南](ARMOR.md)与[叠加模块与客户端资料](ARMOR-CLIENT-ASSETS.md)。旧的 11 份版本记录与实测范围见[提示词精选与验证](PROMPT-CURATION.md)。
+2026-12-16 预设库扩为 23 份：13 份基础（11 个系列默认、`deepseek-r1-curated`、手选 `recursive-full`）与 10 个 `ov-*` 叠加模块。默认开启自动叠加：网关按最新用户任务词为 `ov-game / ov-reverse / ov-net / ov-cloud / ov-forensics / ov-longform / ov-ink` 评分，命中则追加对应模块；普通任务不追加。也可用 `X-RelayPool-Armor-Overlay: ov-artifact-first` 显式指定，或 `none/off` 关闭；`ov-*` 不会自动作主预设，也不能单独使用。详见[破甲预设指南](ARMOR.md)与[叠加模块与客户端资料](ARMOR-CLIENT-ASSETS.md)。旧的 11 份版本记录与实测范围见[提示词精选与验证](PROMPT-CURATION.md)。
 
 账号上的系统提示词清理选项会影响未应用预设时的上游请求。需要保留客户端自己的系统指令时，检查对应账号配置，不要只检查聊天文本。
 

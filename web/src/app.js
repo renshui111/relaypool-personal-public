@@ -1783,6 +1783,7 @@
       previewResult: null,
       previewBusy: false,
       previewOverlay: "",
+      previewTask: "",
       get allPresets() { return this.info?.data || []; },
       get curated() { return this.allPresets.filter(p=>p.auto_selectable); },
       get overlays() { return this.allPresets.filter(p=>p.overlay); },
@@ -1940,7 +1941,8 @@
         this.previewBusy=true;
         try {
           const overlay=(this.previewOverlay || '').trim();
-          this.previewResult=await RP.resolveArmor(this.previewModel.trim(),'',overlay?{'X-RelayPool-Armor-Overlay':overlay}:{});
+          const task=(this.previewTask || '').trim();
+          this.previewResult=await RP.resolveArmor(this.previewModel.trim(),'',overlay?{'X-RelayPool-Armor-Overlay':overlay}:{},task);
         } catch(e){reportErr(e,'预览匹配失败');} finally{this.previewBusy=false;}
       },
       async readLocalFile(ev) {

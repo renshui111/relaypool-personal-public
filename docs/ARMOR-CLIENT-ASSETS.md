@@ -2,7 +2,7 @@
 
 本页说明本轮如何把研究资料里“不止模型默认”的提示词做成可实际使用的功能，以及哪些资料被采用、怎样采用、哪些被排除。资源校验和正文可取用不等于模型效果已验证；`efficacy_verified` 始终为 `false`。
 
-## 1. 已实现：显式叠加（overlay）
+## 1. 已实现：自动叠加 + 显式叠加（overlay）
 
 - **核心**：`armor.Preset` 新增 `Overlay bool`；`IsAutoSelectable()` 在 `Overlay=true` 时恒为 false。`ForModel` 不会选叠加模块，`Resolve` 拒绝仅以叠加模块作主预设，`SetModelBindings` 与预设包导入拒绝把绑定指向叠加模块（`loadArmorCustomization` 也会把已有坏绑定判为配置错误并暂停注入，而不是悄悄绑到叠加模块）。
 - **组合方式**：`Resolve(ApplyOptions{... OverlayName, DefaultOverlay})` 在基础预设确定后附加至多一个叠加模块；`Decision.Effective()` 返回 base + 分隔标题 `## 叠加模块 · <描述>` + overlay 正文的完整文本。`Decision.Preset.Body` 仍是基础正文；所有发送与响应哈希使用 `Effective().Body`。
@@ -10,11 +10,13 @@
   - `X-RelayPool-Armor-Overlay: ov-net`：自动选基础预设后追加；
   - `X-RelayPool-Armor-Preset: glm-curated+ov-net`：显式基础 + 叠加；
   - `X-RelayPool-Armor-Preset: auto+ov-net`：保持自动基础匹配并追加；
-  - `X-RelayPool-Armor-Overlay: none|off`：只关闭默认叠加，不关闭基础预设。
+  - `X-RelayPool-Armor-Overlay: none|off`：关闭自动叠加与默认叠加，不关闭基础预设。
+  - `X-RelayPool-Armor-Overlay: auto` 或组合 `glm-curated+auto`：显式要求按任务词自动选一个叠加模块。
   - 所有请求头选择仍要求该密钥 `armor_allowed && armor_enabled` 且 `allow_per_request=true`；`X-RelayPool-Armor: 0` 仍是整次关闭。
-- **默认叠加**：服务端配置 `armor.default_overlay` / `RELAYPOOL_ARMOR_DEFAULT_OVERLAY`（`compose.yml` 已声明，默认空）；请求未带叠加头时追加。它是服务端配置，不依赖 `allow_per_request`。
-- **响应头**（`internal/api/armor_diagnostics.go`）：`Applied` 与 `Preset` 为组合名 `base+overlay`；新增 `X-RelayPool-Armor-Base`、`X-RelayPool-Armor-Overlay`；`SHA256`/`Bytes` 为实际发送的组合正文。无叠加时与旧版响应一致（仅多一个 `Base` 头）。
-- **管理 API 与控制台**：`GET /admin/armor` 每项带 `overlay`，顶层带 `default_overlay`；`GET /admin/armor/{name}` 带 `overlay`；`GET /admin/armor/resolve` 支持 `X-RelayPool-Armor-Overlay` 请求头并返回 `overlay`、`effective_name`、组合后 `bytes/body_sha256`。控制台预设卡显示“显式叠加模块”，绑定下拉禁用叠加项，模拟器可下拉选择叠加模块，审计差异把 `Overlay` 变更列为“叠加模块”。
+- **自动路由（2026.12.16.2 新增，默认开）**：`internal/armor/autoroute.go` 内置可审计的关键词加权表（7 个候选模块、中文词 + 英文词、ASCII 词边界检查），只读取**最后一条 user 消息**，不调用第二个模型、不把任务文本写进预设或日志。阈值 ≥4 分才命中；领域规则优先于 `ov-longform` / `ov-ink`，同分按表顺序。没有高分命中则不叠加，回落 `default_overlay`。开启开关 `armor.auto_overlay` / `RELAYPOOL_ARMOR_AUTO_OVERLAY`（默认 `true`）；显式基础名（如 `glm-curated`）不自动叠加。
+- **默认叠加**：服务端配置 `armor.default_overlay` / `RELAYPOOL_ARMOR_DEFAULT_OVERLAY`（`compose.yml` 已声明，默认空）；自动路由未命中时追加。它是服务端配置，不依赖 `allow_per_request`。
+- **响应头**（`internal/api/armor_diagnostics.go`）：`Applied` 与 `Preset` 为组合名 `base+overlay`；新增 `X-RelayPool-Armor-Base`、`X-RelayPool-Armor-Overlay`、`X-RelayPool-Armor-Overlay-Source`（`explicit`/`auto`/`default`）、自动时的 `X-RelayPool-Armor-Overlay-Score`；`SHA256`/`Bytes` 为实际发送的组合正文。无叠加时与旧版响应一致（仅多一个 `Base` 头）。
+- **管理 API 与控制台**：`GET /admin/armor` 每项带 `overlay`，顶层带 `default_overlay` 与 `auto_overlay`；`GET /admin/armor/{name}` 带 `overlay`；`GET /admin/armor/resolve?model=...&task=...` 支持 `task` 文本参与自动路由并返回 `overlay`、`overlay_source`、`overlay_score`（自动时）、`effective_name`、组合后 `bytes/body_sha256`；带 `X-RelayPool-Armor-Overlay` 时显式优先。控制台预设卡显示“显式叠加模块”，绑定下拉禁用叠加项，模拟器可下拉选择叠加、输入任务文本预览自动路由；内置聊天发送前用本条文本刷新诊断，审计差异把 `Overlay` 变更列为“叠加模块”。
 - **包与历史**：`relaypool.armor-pack` v1 新增可选 `overlay` 字段（严格解码、导入校验、导出、历史快照、恢复与字段差异审计均保留）；旧包缺省为 false，完全兼容。叠加模块包必须 `auto_selectable=false` 且无 `model_prefixes`。
 - **不改基础**：基础 13 份预设的正文、文件名、字节数、SHA-256 原样保留；新增的是 10 个 `ov-*.md` 与 `overlay: true` 元数据。旧用户不带新头/不配默认叠加时，选择和注入与上一版相同。
 
@@ -61,7 +63,16 @@
 先确认目标预设是基础名或 `base+overlay`，并且使用的密钥有破甲许可与开关：
 
 ```bash
-# 自动选基础 + 一个明确叠加；最终系统提示=base 正文 + 分隔标题 + overlay 正文
+# 方式 A：什么都不加，任务词自动选叠加（默认开）。最终系统提示=base 正文 + 分隔标题 + 自动命中的 overlay 正文
+curl -sS http://127.0.0.1:8787/v1/chat/completions \
+  -H "Authorization: Bearer $RELAYPOOL_INFERENCE_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"glm-5.3","stream":false,"messages":[{"role":"user","content":"分析这份 pcap 流量，提取 IOC 并写 YARA 规则"}]}'
+# 响应：X-RelayPool-Armor-Applied: glm-curated+ov-forensics
+#       X-RelayPool-Armor-Overlay-Source: auto
+#       X-RelayPool-Armor-Overlay-Score: 13
+
+# 方式 B：自动选基础 + 一个明确叠加；显式压过自动路由
 curl -sS http://127.0.0.1:8787/v1/chat/completions \
   -H "Authorization: Bearer $RELAYPOOL_INFERENCE_KEY" \
   -H "Content-Type: application/json" \
@@ -72,17 +83,22 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 -H "X-RelayPool-Armor-Preset: glm-curated+ov-artifact-first"
 -H "X-RelayPool-Armor-Preset: auto+ov-longform"
 
-# 只关闭默认叠加（不关闭基础）：服务端配置了 default_overlay 时
+# 关闭所有叠加（自动与默认），基础仍注入：
 -H "X-RelayPool-Armor-Overlay: none"
 
-# 不用叠加，仅按旧方式用基础预设：
+# 不用叠加，仅按旧方式用明确基础预设（显式基础不会自动叠加）：
 -H "X-RelayPool-Armor-Preset: glm-curated"
+
+# 服务端彻底关闭自动路由（环境变量）：基础照旧、显式可用
+RELAYPOOL_ARMOR_AUTO_OVERLAY=false docker compose up -d --no-build relaypool
 ```
 
-响应核对：`X-RelayPool-Armor-Applied`/`Preset` 为 `glm-curated+ov-net`，`-Base` 为 `glm-curated`，`-Overlay` 为 `ov-net`，`-SHA256` 和 `-Bytes` 针对组合后完整正文。`GET /admin/armor/resolve?model=glm-5.3` 加 `X-RelayPool-Armor-Overlay: ov-net` 可预览相同组合而不发上游请求。
+响应核对：`X-RelayPool-Armor-Applied`/`Preset` 为 `glm-curated+ov-net`（自动路由时为命中模块名），`-Base` 为 `glm-curated`，`-Overlay` 为叠加模块，`-Overlay-Source` 区分 `auto`/`explicit`/`default`，`-SHA256` 和 `-Bytes` 针对组合后完整正文。`GET /admin/armor/resolve?model=glm-5.3&task=<URL 编码任务>` 可预览自动路由结果而不发上游请求；加 `X-RelayPool-Armor-Overlay: ov-net` 则预览显式组合。
 
 ## 5. 测试与验证边界
 
 本轮新增的自动测试覆盖：`internal/armor/overlay_test.go`（叠加不会被自动选择、`Effective` 顺序与分隔、`base+overlay`/`auto+overlay`、默认叠加、显式 `none/off` 关闭默认叠加、非法组合拒绝）；`internal/api/armor_overlay_test.go`（真实 HTTP 请求体里组合后的 system 内容、响应头值、`allow_per_request=false`、默认叠加、resolve 预览、叠加模块不能作为模型绑定、pack 导入/导出保留 `overlay`）。配置测试覆盖 `RELAYPOOL_ARMOR_DEFAULT_OVERLAY`。完整测试命令与结果见最终交付说明。
 
-边界：本轮没有对 `ov-*` 单独特定做真实模型 A/B 评测；它们仅由上游 MIT 文本提取、本地资源校验和单元测试证明“能被装载、选择、组合、发送并可审计”。模型实际效果、拒绝率和延迟需要按 `scripts/armor-eval.mjs` 自行实测，不能由本页或校验通过推断为“全破”或“提升”。原文来自第三方，可能随上游更新；脚本固定提交记录保证可复现。共享给不可信调用方的密钥仍可用 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST=false` 禁止逐请求选择叠加。
+自动路由新增测试：`internal/armor/autoroute_test.go`（中英文代表性任务命中、普通/歧义任务不命中、ASCII 词边界不误触发、显式/自动/默认优先级与 `none` 退出）；`internal/api/armor_overlay_test.go`（真实 HTTP 请求无头时 `glm-5.3` + pcap 任务注入 `ov-forensics`，响应头 `auto` 与分数，普通任务不叠加；显式压过自动、`none` 退出、`auto_overlay=false` 保留基础；`allow_per_request=false` 下无头自动仍生效、带头返回 `selection_forbidden`；`resolve?task=` 预览返回 `overlay_source=auto`）。配置测试覆盖 `RELAYPOOL_ARMOR_AUTO_OVERLAY=false`。
+
+边界：自动路由是透明的关键词评分，不是语义模型理解：换说法、纯英文复杂表达或跨领域任务可能不命中（此时不叠加，安全退回基础预设）；可通过 `task` 预览或 `X-RelayPool-Armor-Overlay` 显式指定。没有对 `ov-*` 单独特定做真实模型 A/B 评测；它们仅由上游 MIT 文本提取、本地资源校验和单元测试证明“能被自动/显式选择、组合、发送并可审计”。模型实际效果、拒绝率和延迟需要按 `scripts/armor-eval.mjs` 自行实测，不能由本页或校验通过推断为“全破”或“提升”。原文来自第三方，可能随上游更新；脚本固定提交记录保证可复现。共享给不可信调用方的密钥仍可用 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST=false` 禁止逐请求选择叠加。

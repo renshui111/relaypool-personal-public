@@ -26,7 +26,7 @@ func clearEnv(t *testing.T) {
 		"RELAYPOOL_API_KEY", "RELAYPOOL_ROUTING", "RELAYPOOL_PROXY_URL",
 		"RELAYPOOL_WORKBUDDY_IDENTITY",
 		"RELAYPOOL_ARMOR_DIR", "RELAYPOOL_ARMOR_DEFAULT", "RELAYPOOL_ARMOR_DEFAULT_OVERLAY",
-		"RELAYPOOL_ARMOR_ALLOW_PER_REQUEST",
+		"RELAYPOOL_ARMOR_ALLOW_PER_REQUEST", "RELAYPOOL_ARMOR_AUTO_OVERLAY",
 		"RELAYPOOL_ACCESS_MODE", "RELAYPOOL_LAN_BIND", "RELAYPOOL_PUBLIC_BIND",
 		"RELAYPOOL_ALLOW_NON_LOOPBACK", "HTTPS_PROXY", "HTTP_PROXY",
 	} {
@@ -48,6 +48,25 @@ func TestDefaultsAreSafe(t *testing.T) {
 	}
 	if cfg.Prompts.Mode != "passthrough" {
 		t.Errorf("prompts.mode=%q, want passthrough (no substitution by default)", cfg.Prompts.Mode)
+	}
+}
+
+func TestArmorAutoOverlayDefaultAndFileOverride(t *testing.T) {
+	clearEnv(t)
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if !cfg.Armor.AutoOverlay {
+		t.Error("auto_overlay should default to true for automatic use")
+	}
+	path := writeConfig(t, `{"armor":{"dir":"prompts","auto_overlay":false}}`)
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("load file: %v", err)
+	}
+	if cfg.Armor.AutoOverlay {
+		t.Error(`"auto_overlay": false was not applied`)
 	}
 }
 
@@ -158,6 +177,7 @@ func TestArmorFromEnv(t *testing.T) {
 	t.Setenv("RELAYPOOL_ARMOR_DEFAULT", "custom")
 	t.Setenv("RELAYPOOL_ARMOR_DEFAULT_OVERLAY", "ov-artifact-first")
 	t.Setenv("RELAYPOOL_ARMOR_ALLOW_PER_REQUEST", "false")
+	t.Setenv("RELAYPOOL_ARMOR_AUTO_OVERLAY", "false")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -174,6 +194,9 @@ func TestArmorFromEnv(t *testing.T) {
 	}
 	if cfg.Armor.AllowPerRequest {
 		t.Errorf("RELAYPOOL_ARMOR_ALLOW_PER_REQUEST=false was not applied")
+	}
+	if cfg.Armor.AutoOverlay {
+		t.Errorf("RELAYPOOL_ARMOR_AUTO_OVERLAY=false was not applied")
 	}
 }
 

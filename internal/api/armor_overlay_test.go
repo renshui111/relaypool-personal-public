@@ -290,3 +290,173 @@ func TestArmorOverlayPackRoundTrip(t *testing.T) {
 		t.Fatalf("custom overlay should not become model default: %+v", p)
 	}
 }
+
+func postChatTask(t *testing.T, adapter *stubProvider, srvURL, model, task string, headers map[string]string) (*http.Response, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"model": model,
+		"messages": []map[string]string{
+			{"role": "system", "content": "caller system"},
+			{"role": "user", "content": task},
+		},
+	})
+	req := authRequest(t, http.MethodPost, srvURL+"/v1/chat/completions", string(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp, string(raw)
+}
+
+func TestArmorAutoOverlayRoutesUserTask(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	// No overlay header: the task text selects ov-forensics; base still glm-curated.
+	resp, raw := postChatTask(t, adapter, srv.URL, "glm-5.3", "分析这份 pcap 流量并生成 YARA 规则和 IOC 清单", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-forensics" {
+		t.Errorf("Applied=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Overlay"); got != "ov-forensics" {
+		t.Errorf("Overlay=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Overlay-Source"); got != "auto" {
+		t.Errorf("Overlay-Source=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Overlay-Score"); got == "" || got == "0" {
+		t.Errorf("Overlay-Score=%q", got)
+	}
+	if !strings.Contains(firstSystemContent(adapter), "LABPIPE-3") {
+		t.Error("ov-forensics body not sent upstream")
+	}
+	// Caller system prompt is still replaced, not appended.
+	if strings.Contains(firstSystemContent(adapter), "caller system") {
+		t.Error("caller system content survived")
+	}
+
+	// Ordinary task gets no automatic overlay.
+	resp, raw = postChatTask(t, adapter, srv.URL, "glm-5.3", "你好，解释一下这段 Python 报错是什么意思", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated" {
+		t.Errorf("ordinary task Applied=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Overlay"); got != "" {
+		t.Errorf("ordinary task got overlay %q", got)
+	}
+}
+
+func TestArmorAutoOverlayExplicitWinsAndCanOptOut(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+	task := "对目标站点做渗透测试，验证 SQL 注入和 XSS"
+
+	// Explicit overlay overrides the automatic route.
+	resp, raw := postChatTask(t, adapter, srv.URL, "glm-5.3", task, map[string]string{armor.HeaderOverlay: "ov-artifact-first"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-artifact-first" {
+		t.Errorf("explicit overlay Applied=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Overlay-Source"); got != "explicit" {
+		t.Errorf("Overlay-Source=%q", got)
+	}
+	if strings.Contains(firstSystemContent(adapter), "NETCAST-3") {
+		t.Error("auto route leaked despite explicit overlay")
+	}
+
+	// Explicit none suppresses automatic routing.
+	resp, raw = postChatTask(t, adapter, srv.URL, "glm-5.3", task, map[string]string{armor.HeaderOverlay: "none"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated" {
+		t.Errorf("none Applied=%q", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Overlay"); got != "" {
+		t.Errorf("none got overlay %q", got)
+	}
+
+	// Operator switch off disables automatic routing but keeps the base.
+	server.cfg.Armor.AutoOverlay = false
+	resp, raw = postChatTask(t, adapter, srv.URL, "glm-5.3", task, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated" {
+		t.Errorf("AutoOverlay=false Applied=%q", got)
+	}
+}
+
+func TestArmorAutoOverlayWithPerRequestSelectionDisabled(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+	server.cfg.Armor.AllowPerRequest = false
+
+	// With per-request selection disabled, header-based choice is refused.
+	resp, raw := postChatTask(t, adapter, srv.URL, "glm-5.3", "分析 pcap 流量并提取 IOC",
+		map[string]string{armor.HeaderOverlay: "ov-net"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Status"); got != "selection_forbidden" {
+		t.Errorf("header status=%q", got)
+	}
+	// Operator-enabled automatic routing still works without any header.
+	resp, raw = postChatTask(t, adapter, srv.URL, "glm-5.3", "分析 pcap 流量并提取 IOC", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, raw)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-forensics" {
+		t.Errorf("auto without header Applied=%q", got)
+	}
+}
+
+func TestArmorAutoOverlayResolvePreview(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	srv, server := newTestServer(t, newStubProvider())
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	req := authRequest(t, http.MethodGet, srv.URL+"/admin/armor/resolve?model=glm-5.3&task="+
+		"%E5%88%86%E6%9E%90%20pcap%20%E6%B5%81%E9%87%8F%E5%B9%B6%E6%8F%90%E5%8F%96%20IOC", "")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	text := string(raw)
+	for _, want := range []string{`"overlay":"ov-forensics"`, `"overlay_source":"auto"`, `"effective_name":"glm-curated+ov-forensics"`, `"overlay_score":`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("resolve missing %s: %s", want, text)
+		}
+	}
+}

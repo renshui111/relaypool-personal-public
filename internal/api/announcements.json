@@ -1,23 +1,43 @@
 {
-  "release": "2026.12.16.1",
+  "release": "2026.12.16.2",
   "published_on": "2026-12-16",
-  "title": "破甲模块：显式叠加与客户端规则模块",
-  "summary": "把客户端与工作流里的任务规则做成可按需叠加的模块，不替换基础预设；新增 10 个 ov-* 预设、组合请求头和控制台预览。",
+  "title": "破甲自动路由：按任务自动叠加规则模块",
+  "summary": "不必再手动挑叠加模块：网关从最后一条用户消息判断任务类型，自动把对应规则追加在模型基础预设之后，显式指定仍可覆盖。",
   "changes": [
     {
-      "title": "显式叠加模块",
-      "description": "新增 10 个 ov-* 模块：交付底线、长文创作、六个三拍任务路由、80 条叶子的口语路由汇编与 IDA MCP 规约；只显式叠加，不自动匹配，也不能单独作主预设。"
+      "title": "自动选择叠加模块",
+      "description": "默认启用 armor.auto_overlay。最后一条用户消息命中游戏、逆向、安全测试、接口云、取证、长文或叙事关键词时，自动追加对应的 ov-* 模块；普通聊天不追加，不调用第二个模型。"
     },
     {
-      "title": "组合请求头与默认叠加",
-      "description": "X-RelayPool-Armor-Overlay 追加一个模块，X-RelayPool-Armor-Preset 支持 glm-curated+ov-net 与 auto+ov-net；配置 armor.default_overlay 可设全局默认叠加，用 none 或 off 只关闭叠加。"
+      "title": "响应可核对、可关闭",
+      "description": "响应头新增 Overlay-Source 与 Overlay-Score，区分自动、显式和服务端默认。X-RelayPool-Armor-Overlay: none 或 RELAYPOOL_ARMOR_AUTO_OVERLAY=false 可关闭；显式头仍优先。"
     },
     {
-      "title": "控制台与预设包",
-      "description": "管理台模拟器可选择叠加模块，绑定下拉禁用叠加项，响应头单独报告基础与叠加及实际组合正文摘要；预设包新增可选 overlay 字段，旧包兼容，历史与审计保留该标记。"
+      "title": "控制台与接口预览",
+      "description": "预设模拟器可输入任务文本预览自动路由结果；聊天在发送前刷新本条消息对应的诊断；resolve 接口返回 overlay_source 与 overlay_score。"
     }
   ],
   "history": [
+    {
+      "release": "2026.12.16.1",
+      "published_on": "2026-12-16",
+      "title": "破甲模块：显式叠加与客户端规则模块",
+      "summary": "把客户端与工作流里的任务规则做成可按需叠加的模块，不替换基础预设；新增 10 个 ov-* 预设、组合请求头和控制台预览。",
+      "changes": [
+        {
+          "title": "显式叠加模块",
+          "description": "新增 10 个 ov-* 模块：交付底线、长文创作、六个三拍任务路由、80 条叶子的口语路由汇编与 IDA MCP 规约；只显式叠加，不自动匹配，也不能单独作主预设。"
+        },
+        {
+          "title": "组合请求头与默认叠加",
+          "description": "X-RelayPool-Armor-Overlay 追加一个模块，X-RelayPool-Armor-Preset 支持 glm-curated+ov-net 与 auto+ov-net；配置 armor.default_overlay 可设全局默认叠加，用 none 或 off 只关闭叠加。"
+        },
+        {
+          "title": "控制台与预设包",
+          "description": "管理台模拟器可选择叠加模块，绑定下拉禁用叠加项，响应头单独报告基础与叠加及实际组合正文摘要；预设包新增可选 overlay 字段，旧包兼容，历史与审计保留该标记。"
+        }
+      ]
+    },
     {
       "release": "2026.12.15.2",
       "published_on": "2026-12-15",

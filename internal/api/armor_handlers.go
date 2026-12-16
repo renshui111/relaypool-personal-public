@@ -57,6 +57,7 @@ func (s *Server) handleListArmorPresets(w http.ResponseWriter, r *http.Request) 
 		"enabled":             len(presets) > 0,
 		"default":             s.armor.Default(),
 		"default_overlay":     s.defaultOverlayName(),
+		"auto_overlay":        s.cfg.Armor.AutoOverlay,
 		"families":            s.armor.Families(),
 		"allow_per_request":   s.cfg.Armor.AllowPerRequest,
 		"data":                out,
@@ -109,17 +110,23 @@ func (s *Server) handleArmorResolve(w http.ResponseWriter, r *http.Request) {
 		presetName = strings.TrimSpace(r.Header.Get(armor.HeaderPreset))
 		overlayName = strings.TrimSpace(r.Header.Get(armor.HeaderOverlay))
 	}
+	taskText := strings.TrimSpace(r.URL.Query().Get("task"))
+	if len(taskText) > 8192 {
+		taskText = taskText[:8192]
+	}
 	decision := s.armor.Resolve(armor.ApplyOptions{
 		Enabled:        true,
 		PresetName:     presetName,
 		OverlayName:    overlayName,
 		DefaultOverlay: s.defaultOverlayName(),
+		AutoOverlay:    s.cfg.Armor.AutoOverlay,
+		TaskText:       taskText,
 		Model:          resolvedModel,
 	})
 	if s.armorConfigError != "" {
 		decision = armor.Decision{Reason: s.armorConfigError}
 	}
-	active := s.armorDecision(r, resolvedModel)
+	active := s.armorDecisionForTask(r, resolvedModel, taskText)
 	status, explanation := armorStatus(active)
 
 	response := map[string]any{
@@ -140,6 +147,10 @@ func (s *Server) handleArmorResolve(w http.ResponseWriter, r *http.Request) {
 		response["source"] = decision.Source
 		if decision.HasOverlay {
 			response["overlay"] = decision.Overlay.Name
+			response["overlay_source"] = decision.OverlaySource
+			if decision.OverlaySource == armor.OverlaySourceAuto {
+				response["overlay_score"] = decision.OverlayScore
+			}
 			response["overlay_bytes"] = len(decision.Overlay.Body)
 			response["overlay_sha256"] = armor.TextSHA256(decision.Overlay.Body)
 		}

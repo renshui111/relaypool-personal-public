@@ -1783,6 +1783,7 @@
       previewResult: null,
       previewBusy: false,
       previewOverlay: "",
+      previewTask: "",
       get allPresets() { return this.info?.data || []; },
       get curated() { return this.allPresets.filter(p=>p.auto_selectable); },
       get overlays() { return this.allPresets.filter(p=>p.overlay); },
@@ -1940,7 +1941,8 @@
         this.previewBusy=true;
         try {
           const overlay=(this.previewOverlay || '').trim();
-          this.previewResult=await RP.resolveArmor(this.previewModel.trim(),'',overlay?{'X-RelayPool-Armor-Overlay':overlay}:{});
+          const task=(this.previewTask || '').trim();
+          this.previewResult=await RP.resolveArmor(this.previewModel.trim(),'',overlay?{'X-RelayPool-Armor-Overlay':overlay}:{},task);
         } catch(e){reportErr(e,'预览匹配失败');} finally{this.previewBusy=false;}
       },
       async readLocalFile(ev) {
@@ -2598,9 +2600,9 @@
   app.$fmt = fmt;
   app.$esc = esc;
   app.$providerName = providerName;
-  app.$version = "personal-2026.12.16.1";
-  app.$buildVersion = "personal-2026.12.16.1";
-  app.$buildAt = "2026-12-15T16:46:35Z";
+  app.$version = "personal-2026.12.16.2";
+  app.$buildVersion = "personal-2026.12.16.2";
+  app.$buildAt = "2026-12-16T05:18:53Z";
   app.$base = "http://127.0.0.1:8787";
   app.$armorGroups = function (armorInfo) {
     if (!armorInfo || !armorInfo.data) return [];

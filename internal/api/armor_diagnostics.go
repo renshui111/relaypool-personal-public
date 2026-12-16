@@ -83,6 +83,10 @@ func setArmorHeaders(w http.ResponseWriter, decision armor.Decision) {
 		w.Header().Set("X-RelayPool-Armor-Base", decision.Preset.Name)
 		if decision.HasOverlay {
 			w.Header().Set("X-RelayPool-Armor-Overlay", decision.Overlay.Name)
+			w.Header().Set("X-RelayPool-Armor-Overlay-Source", decision.OverlaySource)
+			if decision.OverlaySource == armor.OverlaySourceAuto {
+				w.Header().Set("X-RelayPool-Armor-Overlay-Score", itoa(decision.OverlayScore))
+			}
 		}
 	}
 }

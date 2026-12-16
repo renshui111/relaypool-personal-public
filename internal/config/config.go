@@ -103,6 +103,9 @@ type ArmorConfig struct {
 	// selection when the caller did not choose a different overlay. Empty
 	// means no default overlay.
 	DefaultOverlay string `json:"default_overlay"`
+	// AutoOverlay enables deterministic task-based overlay routing. Explicit
+	// caller overlay choices and none/off still win.
+	AutoOverlay bool `json:"auto_overlay"`
 }
 
 // AccessConfig retains the legacy mode field only to reject nonlocal configurations.
@@ -266,6 +269,7 @@ func Default() Config {
 			Dir:             "prompts",
 			AllowPerRequest: true,
 			DefaultOverlay:  "",
+			AutoOverlay:     true,
 		},
 		Access: AccessConfig{Mode: AccessLoopback},
 	}
@@ -347,6 +351,7 @@ type armorFile struct {
 	Default         *string `json:"default"`
 	AllowPerRequest *bool   `json:"allow_per_request"`
 	DefaultOverlay  *string `json:"default_overlay"`
+	AutoOverlay     *bool   `json:"auto_overlay"`
 }
 
 type accessFile struct {
@@ -488,6 +493,7 @@ func applyFile(cfg *Config, raw []byte) error {
 		setBool(&cfg.Armor.Enabled, ar.Enabled)
 		setBool(&cfg.Armor.AllowPerRequest, ar.AllowPerRequest)
 		setString(&cfg.Armor.DefaultOverlay, ar.DefaultOverlay)
+		setBool(&cfg.Armor.AutoOverlay, ar.AutoOverlay)
 	}
 	if ac := fc.Access; ac != nil {
 		setString(&cfg.Access.Mode, ac.Mode)
@@ -511,6 +517,7 @@ func applyEnv(cfg *Config) {
 	setEnvBool(&cfg.Armor.Enabled, "RELAYPOOL_ARMOR_ENABLED")
 	setEnvBool(&cfg.Armor.AllowPerRequest, "RELAYPOOL_ARMOR_ALLOW_PER_REQUEST")
 	setEnvString(&cfg.Armor.DefaultOverlay, "RELAYPOOL_ARMOR_DEFAULT_OVERLAY")
+	setEnvBool(&cfg.Armor.AutoOverlay, "RELAYPOOL_ARMOR_AUTO_OVERLAY")
 	setEnvString(&cfg.Access.Mode, "RELAYPOOL_ACCESS_MODE")
 	// Honour the conventional proxy variables too, so an operator can point
 	// the container at a host proxy without learning our own names.

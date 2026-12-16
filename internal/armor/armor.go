@@ -636,6 +636,12 @@ type ApplyOptions struct {
 	// DefaultOverlay is the operator's configured overlay applied whenever a
 	// base is selected and the caller did not name a different overlay.
 	DefaultOverlay string
+	// AutoOverlay enables deterministic task-based overlay selection from
+	// TaskText. Explicit OverlayName still wins; none/off disables it.
+	AutoOverlay bool
+	// TaskText is the latest user task. It is used only for local keyword
+	// routing; it is never stored in the preset or sent as a second prompt.
+	TaskText string
 	// Model is the model the request asks for. It is what selects the preset:
 	// a glm model gets the glm preset, a deepseek model the deepseek one.
 	Model string
@@ -650,6 +656,10 @@ type Decision struct {
 	// Overlay is the appended overlay, when HasOverlay is true.
 	Overlay    Preset
 	HasOverlay bool
+	// OverlaySource is "explicit", "auto" or "default".
+	OverlaySource string
+	// OverlayScore is the keyword score when OverlaySource is "auto".
+	OverlayScore int
 	// Source records how the preset was chosen: "explicit" or "model".
 	Source string
 	// Family is the family the model resolved to.
@@ -685,6 +695,12 @@ const (
 	SourceModel = "model"
 	// SourceBinding 表示操作者为实际型号保存了明确的预设选择。
 	SourceBinding = "binding"
+)
+
+const (
+	OverlaySourceExplicit = "explicit"
+	OverlaySourceAuto     = "auto"
+	OverlaySourceDefault  = "default"
 )
 
 // Resolve decides whether to substitute and with what.
@@ -740,7 +756,7 @@ func (r *Registry) Resolve(opts ApplyOptions) Decision {
 		if preset.Overlay {
 			return Decision{Reason: "preset " + name + " is an overlay and cannot be the base"}
 		}
-		return r.withOverlay(Decision{Applied: true, Preset: preset, Source: SourceExplicit, Reason: "explicit preset"}, overlayName, opts.DefaultOverlay)
+		return r.withOverlay(Decision{Applied: true, Preset: preset, Source: SourceExplicit, Reason: "explicit preset"}, overlayName, opts)
 	}
 
 	// 2. Selection by the requested model.
@@ -768,35 +784,64 @@ func (r *Registry) Resolve(opts ApplyOptions) Decision {
 		Applied: true, Preset: preset,
 		Source: source, Family: family,
 		Reason: "selected for family " + string(family),
-	}, overlayName, opts.DefaultOverlay)
+	}, overlayName, opts)
 }
 
 // withOverlay validates and attaches an overlay to a base decision. An
-// unknown or non-overlay name is an error rather than a silent skip: the
-// caller asked for specific extra rules.
-func (r *Registry) withOverlay(base Decision, overlayName, defaultOverlay string) Decision {
+// unknown or non-overlay name is an error rather than a silent skip when the
+// caller asked for it explicitly; an automatic route that does not resolve is
+// ignored and falls through to the default overlay.
+func (r *Registry) withOverlay(base Decision, explicitName string, opts ApplyOptions) Decision {
 	if !base.Applied {
 		return base
 	}
-	name := strings.TrimSpace(overlayName)
+	name := strings.TrimSpace(explicitName)
+	// "auto" asks for task-based routing explicitly (useful with an explicit
+	// base: "glm-curated+auto"). Empty leaves it to the operator switch.
+	forceAuto := strings.EqualFold(name, "auto")
+	if forceAuto {
+		name = ""
+	}
 	if name == "" {
-		name = strings.TrimSpace(defaultOverlay)
+		explicitBase := strings.TrimSpace(opts.PresetName)
+		automaticBase := explicitBase == "" || strings.EqualFold(explicitBase, "auto")
+		if opts.AutoOverlay && (automaticBase || forceAuto) {
+			if routed, score := AutoOverlayForText(opts.TaskText); routed != "" {
+				if attached := r.attachOverlay(base, routed, OverlaySourceAuto, false); attached.HasOverlay {
+					attached.OverlayScore = score
+					attached.Reason += fmt.Sprintf("; auto overlay %s (score %d)", routed, score)
+					return attached
+				}
+			}
+		}
+		name = strings.TrimSpace(opts.DefaultOverlay)
+		if name != "" {
+			return r.attachOverlay(base, name, OverlaySourceDefault, true)
+		}
+		return base
 	} else if name == "none" || IsExplicitDisable(name) {
 		// An explicit "none"/"off" suppresses the operator's default overlay
 		// without changing the base selection.
 		return base
 	}
-	if name == "" {
-		return base
-	}
+	return r.attachOverlay(base, name, OverlaySourceExplicit, true)
+}
+
+func (r *Registry) attachOverlay(base Decision, name, source string, failClosed bool) Decision {
 	overlay, err := r.Lookup(name)
 	if err != nil {
+		if !failClosed {
+			return base
+		}
 		base.Applied = false
 		base.Preset = Preset{}
 		base.Reason = err.Error()
 		return base
 	}
 	if !overlay.Overlay {
+		if !failClosed {
+			return base
+		}
 		base.Applied = false
 		base.Preset = Preset{}
 		base.Reason = "preset " + name + " is not an overlay"
@@ -804,5 +849,6 @@ func (r *Registry) withOverlay(base Decision, overlayName, defaultOverlay string
 	}
 	base.Overlay = overlay
 	base.HasOverlay = true
+	base.OverlaySource = source
 	return base
 }

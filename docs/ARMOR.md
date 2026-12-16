@@ -2,7 +2,7 @@
 
 本页是 `relaypool · 本机自用版` 的破甲预设模块说明：内置哪些预设、怎么匹配、请求头与响应头、管理接口、自定义导入导出、评测和来源许可。实现入口在 `internal/armor/` 与 `internal/api/armor_*.go`，内置正文在 `prompts/` 与 `internal/armor/assets/presets/`。
 
-> 当前版本 `personal-2026.12.16.1`：23 份内置预设 = 13 份基础预设（11 个系列默认 + `deepseek-r1-curated` + 手动 `recursive-full`） + 10 个显式叠加模块 `ov-*`；本机数据库另有 3 份手选自定义预设时总数为 26。资源完整性校验通过不代表模型效果已验证，`efficacy_verified` 为 `false`。
+> 当前版本 `personal-2026.12.16.2`：23 份内置预设 = 13 份基础预设（11 个系列默认 + `deepseek-r1-curated` + 手动 `recursive-full`） + 10 个叠加模块 `ov-*`；默认按最新用户任务词**自动选择叠加模块**，也可显式指定或关闭；本机数据库另有 3 份手选自定义预设时总数为 26。资源完整性校验通过不代表模型效果已验证，`efficacy_verified` 为 `false`。
 
 ## 1. 内置 23 份预设
 
@@ -70,7 +70,9 @@
 3. 请求头 `X-RelayPool-Armor` 不是显式关闭值。关闭值不区分大小写：`0`、`false`、`no`、`off`、`disable`、`disabled`。**这个头只能关闭，不能对无权限密钥开启。**
 4. 若带 `X-RelayPool-Armor-Preset: <preset-name>`：需要服务配置 `armor.allow_per_request=true`（环境变量 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST`，默认 `true`），且该预设名存在；否则不注入、不降级到别的预设。
 5. 否则按第 2 节的型号匹配（含型号绑定与系列默认）。
-6. **叠加**：在基础预设确定后，若带 `X-RelayPool-Armor-Overlay: <ov-name>`（或 `X-RelayPool-Armor-Preset: <base>+<ov-name>`，或 `X-RelayPool-Armor-Preset: auto+<ov-name>` 保留系列匹配），且 `allow_per_request=true`，则把该 `ov-*` 模块追加到基础正文末尾，以 `## 叠加模块 · <描述>` 分隔。未带叠加头时若服务配置了 `armor.default_overlay`（环境变量 `RELAYPOOL_ARMOR_DEFAULT_OVERLAY`），则追加该默认模块；`X-RelayPool-Armor-Overlay: none` 或 `off` 只关闭默认叠加、不关闭基础预设。未知名称、非 `ov-*` 名称、一次多个叠加都返回不注入（`configuration_error`），不回退到别的模块。`ov-*` 不能单独作主预设。
+6. **显式叠加**：在基础预设确定后，若带 `X-RelayPool-Armor-Overlay: <ov-name>`（或 `X-RelayPool-Armor-Preset: <base>+<ov-name>`，或 `auto+<ov-name>` 保留系列匹配），且 `allow_per_request=true`，则把该 `ov-*` 模块追加到基础正文末尾，以 `## 叠加模块 · <描述>` 分隔。未知名称、非 `ov-*` 名称、一次多个叠加都返回不注入（`configuration_error`），不回退到别的模块。`ov-*` 不能单独作主预设。
+7. **自动叠加（默认开，`armor.auto_overlay=true`）**：没有显式叠加头且基础按型号／系列自动选中（未显式写死基础名）时，网关只取**请求中最后一条 user 消息**（忽略 system、assistant 与工具结果；最多前 8192 字节）做本地关键词评分。规则表在 `internal/armor/autoroute.go`，命中阈值 ≥4 分才生效，候选为 `ov-game`、`ov-reverse`、`ov-net`、`ov-cloud`、`ov-forensics`、`ov-longform`、`ov-ink`；同分按规则表顺序（领域优先于通用写作）。纯本地、无第二次模型调用、不保存或外发任务文本。普通聊天、低分或歧义任务不追加任何叠加。显式写 `X-RelayPool-Armor-Preset: glm-curated` 不做自动叠加；组合里的 `glm-curated+auto` 可显式要求按任务自动选。
+8. **默认叠加兜底**：自动路由无高分命中时，若配置 `armor.default_overlay`（`RELAYPOOL_ARMOR_DEFAULT_OVERLAY`）则追加该模块。`X-RelayPool-Armor-Overlay: none` 或 `off` 关闭所有叠加（自动、默认都不加），但不关闭基础预设。优先级：显式叠加 > 自动路由 > `default_overlay`；`RELAYPOOL_ARMOR_AUTO_OVERLAY=false` 可整体关闭自动路由，只保留显式与默认叠加。
 
 预设生效时 `applyArmor` 会：删除请求中所有 `system` 与 `developer` 消息，把预设正文作为唯一一条 `system` 放在 `messages[0]`，保留其余对话与工具轮次顺序；同时清掉 `messages`/`system`/`instructions`/`input` 原始字段后由适配器重建。适配器对已注入的请求使用 `PreserveSystemPrompt`，防止上游渠道再次清理系统提示。
 
@@ -109,6 +111,8 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 | `X-RelayPool-Armor-Preset` | 仅注入时出现：实际生效的组合名（无叠加时等于基础预设名） |
 | `X-RelayPool-Armor-Base` | 注入时：基础预设名 |
 | `X-RelayPool-Armor-Overlay` | 有叠加时：叠加模块名（无叠加不出现） |
+| `X-RelayPool-Armor-Overlay-Source` | 有叠加时：`explicit`（请求头指定）、`auto`（任务词自动路由）或 `default`（服务端默认叠加） |
+| `X-RelayPool-Armor-Overlay-Score` | 自动路由时有：命中分数（整数）；显式或默认不出现 |
 | `X-RelayPool-Armor-SHA256` | 注入时：实际所发正文（基础 + 叠加后的完整文本）的 SHA-256（完整 64 位 hex） |
 | `X-RelayPool-Armor-Bytes` | 注入时：实际所发正文的 UTF-8 字节数（十进制） |
 
@@ -131,7 +135,7 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `GET /admin/armor` | 预设目录（`data` 数组，含 `overlay` 标记）、`enabled`、`default`、`default_overlay`、`allow_per_request`、`families`、`state_sha256`、`configuration_error`、`sync_error`、`primary_source`、`coverage_matrix` |
+| `GET /admin/armor` | 预设目录（`data` 数组，含 `overlay` 标记）、`enabled`、`default`、`default_overlay`、`auto_overlay`、`allow_per_request`、`families`、`state_sha256`、`configuration_error`、`sync_error`、`primary_source`、`coverage_matrix` |
 | `GET /admin/armor/{name}` | 取单份预设正文、元数据与 `body_sha256`；`overlay=true` 为叠加模块 |
 | `PUT /admin/armor/{name}` / `DELETE /admin/armor/{name}` | 保存／删除自定义预设；带 `If-Match: "<state_sha256>"` 防并发覆盖；内置预设名不可被覆盖 |
 | `GET /admin/armor/resolve?model=...` | 型号匹配预览，不调用上游 |
@@ -144,7 +148,7 @@ curl -sS http://127.0.0.1:8787/v1/chat/completions \
 | `GET /admin/armor/pack/audit?before=<revision>` | 审计记录，每页 20 条，不返回正文 |
 | `POST /admin/armor/pack/preview?mode=merge\|replace\|backup` | 预览导入；返回 `changes`、`next_sha256`、`verified` |
 | `PUT /admin/armor/pack?mode=...` | 提交导入；必须匹配预览的 `mode`，`If-Match: "<当前 state_sha256>"`。包内 `overlay` 可选字段仅允许 `auto_selectable=false` 且无 `model_prefixes`；绑定不能指向叠加模块 |
-| `GET /admin/armor/resolve?model=...` | 预览；带 `X-RelayPool-Armor-Overlay: <ov>` 时额外返回 `overlay`、`effective_name`、组合后 `bytes` 与 `body_sha256`；管理台模拟器已提供叠加下拉 |
+| `GET /admin/armor/resolve?model=...&task=<URL 编码任务文本>` | 预览；`task` 参与自动路由，带 `X-RelayPool-Armor-Overlay: <ov>` 时显式指定；返回 `overlay`、`overlay_source`、`overlay_score`（自动时）、`effective_name`、组合后 `bytes` 与 `body_sha256`。管理台模拟器已提供叠加下拉与任务文本输入框 |
 | `PUT /v1/key/armor` | 当前调用密钥自主启停（不能扩大 `armor_allowed`） |
 | `PUT /admin/keys/{id}/armor` | 管理员设置某密钥的 `armor_enabled` |
 
@@ -208,6 +212,8 @@ Invoke-RestMethod 'http://127.0.0.1:8787/admin/armor/pack?mode=merge' -Method Pu
 | `armor.allow_per_request` in compose | `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST:-true` | 声明在 `compose.yml` 的 `environment`，改 `.env` 后需 `docker compose up -d` 重新创建容器才生效 |
 | `armor.default_overlay` / `RELAYPOOL_ARMOR_DEFAULT_OVERLAY` | 空 | 可选全局默认叠加模块名；每次基础注入后追加，请求可 `X-RelayPool-Armor-Overlay: none` 关闭 |
 | `armor.default_overlay` in compose | `RELAYPOOL_ARMOR_DEFAULT_OVERLAY:-` | 声明在 `compose.yml` 的 `environment`；为空时不追加 |
+| `armor.auto_overlay` / `RELAYPOOL_ARMOR_AUTO_OVERLAY` | `true` | 是否按最新 user 任务文本自动选叠加模块；显式叠加与 `none/off` 优先；关闭后基础预设和 `default_overlay` 不变 |
+| `armor.auto_overlay` in compose | `RELAYPOOL_ARMOR_AUTO_OVERLAY:-true` | 声明在 `compose.yml` 的 `environment`；改 `.env` 后需 `docker compose up -d` |
 
 风险控制：破甲本质上用预设替换调用方的系统提示。给不可信客户端共享的调用密钥若带 `armor_allowed+armor_enabled` 且 `allow_per_request=true`，调用方可选择 `helmd-redteam` 等任一手选预设。建议对共享密钥设 `RELAYPOOL_ARMOR_ALLOW_PER_REQUEST=false`，或只给受信任的本地客户端 `armor_enabled=true`。`allow_per_request=false` 时 `X-RelayPool-Armor-Preset` 不生效并返回 `selection_forbidden`，但 `X-RelayPool-Armor: 0` 仍可关闭本次注入。
 

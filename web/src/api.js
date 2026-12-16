@@ -267,7 +267,7 @@
     getArmor: (name) => request("GET", "/admin/armor/" + encodeURIComponent(name)),
     // resolveArmor reports which preset a model would receive. Selection is by
     // model, so there is no account parameter any more.
-    resolveArmor: (model, account = "", extraHeaders = {}) => request("GET", "/admin/armor/resolve?model=" + encodeURIComponent(model) + (account ? "&account_id=" + encodeURIComponent(account) : ""), undefined, extraHeaders),
+resolveArmor: (model, account = "", extraHeaders = {}, task = "") => request("GET", "/admin/armor/resolve?model=" + encodeURIComponent(model) + (account ? "&account_id=" + encodeURIComponent(account) : "") + (task ? "&task=" + encodeURIComponent(task) : ""), undefined, extraHeaders),
 
     // ---- 密钥 ----
     listKeys: () => request("GET", "/admin/keys"),
