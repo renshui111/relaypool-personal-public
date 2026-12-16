@@ -522,7 +522,7 @@
         messages.push({role:"user",content:text});
         if(JSON.stringify(messages).length>600000){this.error="对话上下文过大，请新建会话";return;}
         const started=Date.now();
-        const answer=reactive({id:makeID(),role:"assistant",content:"",reasoning:"",status:"streaming",time:started,model:c.model,account:"",finish:"",armor:"",armor_status:"",armor_sha256:"",armor_bytes:null,request_id:"",error:"",ttfb_ms:null,elapsed_ms:null,usage:null});
+        const answer=reactive({id:makeID(),role:"assistant",content:"",reasoning:"",status:"streaming",time:started,model:c.model,account:"",finish:"",armor:"",armor_status:"",armor_sha256:"",armor_bytes:null,armor_tool_overlay:"",armor_skills:"",armor_skills_count:0,request_id:"",error:"",ttfb_ms:null,elapsed_ms:null,usage:null});
         // 只保留最近一份有内容的未完成回复，不叠加进上下文，也不混用两次用量。
         if(retry){const last=c.messages.at(-1),prior=(last.content || last.reasoning)?last:last.previous;if(prior)answer.previous={content:prior.content||"",reasoning:prior.reasoning||"",model:prior.model,account:prior.account,armor:prior.armor,usage:prior.usage,elapsed_ms:prior.elapsed_ms};}
         if(retry)c.messages.splice(-1,1,answer);else{c.messages.push({id:makeID(),role:"user",content:text,status:"complete",time:started},answer);this.input="";}
@@ -560,6 +560,10 @@
             answer.armor=headers.get("X-RelayPool-Armor-Applied")||"unknown";
             answer.armor_status=headers.get("X-RelayPool-Armor-Status")||"";
             answer.armor_sha256=headers.get("X-RelayPool-Armor-SHA256")||"";
+            answer.armor_tool_overlay=headers.get("X-RelayPool-Armor-Tool-Overlay")||"";
+            answer.armor_skills=headers.get("X-RelayPool-Armor-Skills")||"";
+            const sc=headers.get("X-RelayPool-Armor-Skills-Count");
+            answer.armor_skills_count=sc!==null && /^\d+$/.test(sc)?Number(sc):(answer.armor_skills?answer.armor_skills.split(",").filter(Boolean).length:0);
             answer.request_id=headers.get("X-Request-ID")||"";
             const bytes=headers.get("X-RelayPool-Armor-Bytes");answer.armor_bytes=bytes!==null && /^\d+$/.test(bytes)?Number(bytes):null;
           }];

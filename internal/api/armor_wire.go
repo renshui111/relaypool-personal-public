@@ -11,12 +11,26 @@ import (
 
 // armorDecision 按已鉴权密钥决定是否注入；客户端请求头只能关闭，不能扩大权限。
 func (s *Server) armorDecision(r *http.Request, model string) armor.Decision {
-	return s.armorDecisionForTask(r, model, "")
+	return s.armorDecisionWithContext(r, model, "", "", nil)
 }
 
 // armorDecisionForTask also receives the request's task text for optional
 // deterministic overlay routing. A nil request has no task text.
 func (s *Server) armorDecisionForTask(r *http.Request, model, taskText string) armor.Decision {
+	return s.armorDecisionWithContext(r, model, taskText, "", nil)
+}
+
+// armorDecisionForRequest extracts the current turn, short multi-turn
+// continuation context, and declared tool names from the chat request.
+func (s *Server) armorDecisionForRequest(r *http.Request, model string, req *provider.ChatRequest) armor.Decision {
+	var toolNames []string
+	if req != nil {
+		toolNames = extractRequestToolNames(req.Tools)
+	}
+	return s.armorDecisionWithContext(r, model, currentTaskText(req), fallbackTaskText(req), toolNames)
+}
+
+func (s *Server) armorDecisionWithContext(r *http.Request, model, taskText, fallbackTaskText string, toolNames []string) armor.Decision {
 	if s.armorConfigError != "" {
 		return armor.Decision{Reason: s.armorConfigError}
 	}
@@ -35,6 +49,7 @@ func (s *Server) armorDecisionForTask(r *http.Request, model, taskText string) a
 	enableHeader := r.Header.Get(armor.HeaderEnable)
 	presetName := strings.TrimSpace(r.Header.Get(armor.HeaderPreset))
 	overlayName := strings.TrimSpace(r.Header.Get(armor.HeaderOverlay))
+	skillsHeader := strings.TrimSpace(r.Header.Get(armor.HeaderSkills))
 
 	// A caller may turn armor OFF for one request with an explicit disable, but
 	// never on: the header is a narrowing control, not an enabling one.
@@ -50,16 +65,97 @@ func (s *Server) armorDecisionForTask(r *http.Request, model, taskText string) a
 	if overlayName != "" && !s.cfg.Armor.AllowPerRequest {
 		return armor.Decision{Reason: "per-request preset selection is not allowed"}
 	}
+	if skillsHeader != "" && !s.cfg.Armor.AllowPerRequest {
+		return armor.Decision{Reason: "per-request preset selection is not allowed"}
+	}
 
 	return s.armor.Resolve(armor.ApplyOptions{
-		Enabled:        true,
-		PresetName:     presetName,
-		OverlayName:    overlayName,
-		DefaultOverlay: s.defaultOverlayName(),
-		AutoOverlay:    s.cfg.Armor.AutoOverlay,
-		TaskText:       taskText,
-		Model:          model,
+		Enabled:            true,
+		PresetName:         presetName,
+		OverlayName:        overlayName,
+		DefaultOverlay:     s.defaultOverlayName(),
+		AutoOverlay:        s.cfg.Armor.AutoOverlay,
+		AutoSkills:         s.cfg.Armor.AutoSkills,
+		AutoSkillsMaxBytes: s.cfg.Armor.AutoSkillsMaxBytes,
+		SkillsHeader:       skillsHeader,
+		ToolNames:          toolNames,
+		TaskText:           taskText,
+		FallbackTaskText:   fallbackTaskText,
+		Model:              model,
 	})
+}
+
+// fallbackTaskText gathers up to two preceding non-empty user turns so short
+// follow-ups (e.g. "继续") preserve active domain routing without scanning the
+// full chat history or any tool output.
+func fallbackTaskText(req *provider.ChatRequest) string {
+	if req == nil {
+		return ""
+	}
+	skippedLatest := false
+	collected := make([]string, 0, 2)
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		msg := req.Messages[i]
+		if strings.ToLower(strings.TrimSpace(msg.Role)) != "user" {
+			continue
+		}
+		text := strings.TrimSpace(msg.ContentText())
+		if text == "" {
+			continue
+		}
+		if !skippedLatest {
+			skippedLatest = true
+			continue
+		}
+		collected = append(collected, text)
+		if len(collected) >= 2 {
+			break
+		}
+	}
+	if len(collected) == 0 {
+		return ""
+	}
+	// Reverse to chronological order.
+	for i, j := 0, len(collected)-1; i < j; i, j = i+1, j-1 {
+		collected[i], collected[j] = collected[j], collected[i]
+	}
+	joined := strings.Join(collected, "\n")
+	if len(joined) > 4096 {
+		joined = joined[:4096]
+	}
+	return joined
+}
+
+func extractRequestToolNames(tools json.RawMessage) []string {
+	if len(tools) == 0 {
+		return nil
+	}
+	var list []struct {
+		Name     string `json:"name"`
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if err := json.Unmarshal(tools, &list); err != nil || len(list) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(list))
+	names := make([]string, 0, len(list))
+	for _, entry := range list {
+		name := strings.TrimSpace(entry.Function.Name)
+		if name == "" {
+			name = strings.TrimSpace(entry.Name)
+		}
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+		if len(names) >= 128 {
+			break
+		}
+	}
+	return names
 }
 
 // currentTaskText extracts the latest user turn for local keyword routing.

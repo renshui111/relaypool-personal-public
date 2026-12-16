@@ -941,6 +941,8 @@
                         <span class="chat-role-badge"><i></i>{{ m.role==='user' ? '你' : 'AI 助手' }}</span>
                         <span v-if="m.model" class="chat-model-chip">{{ m.model }}</span>
                         <span v-if="m.armor && m.armor!=='none'" class="badge b-outline">{{ m.armor==='unknown' ? '预设未知' : '预设：'+m.armor }}</span>
+                        <span v-if="m.armor_tool_overlay" class="badge b-ok">+ {{ m.armor_tool_overlay }}</span>
+                        <span v-if="m.armor_skills_count>0" class="badge b-ok">+ {{ m.armor_skills_count }} 份方法卡</span>
                         <div class="chat-msg-actions">
                           <button v-if="m.role==='user' && mi===chat.current.messages.length-2 && chat.canEditLast" class="btn link small" @click="chat.editLast()">编辑重发</button>
                           <button v-if="m.role==='assistant' && mi===chat.current.messages.length-1 && chat.canRegenerate" class="btn link small" @click="chat.regenerate()">重新生成</button>
@@ -1004,6 +1006,8 @@
                         <summary>请求诊断与路由日志</summary>
                         <p>{{ chat.armorExplanation(m) }}</p>
                         <p v-if="m.request_id" class="mono">请求编号：<a :href="'#/logs?request_id='+encodeURIComponent(m.request_id)">{{ m.request_id }} · 查看路由日志 ↗</a></p>
+                        <p v-if="m.armor_tool_overlay" class="mono">自动工具叠加：{{ m.armor_tool_overlay }}</p>
+                        <p v-if="m.armor_skills" class="mono" style="overflow-wrap:anywhere">自动方法卡：{{ m.armor_skills }}</p>
                         <p v-if="m.armor_bytes!==null && m.armor_bytes!==undefined">预设正文：{{ m.armor_bytes }} 字节</p>
                         <p v-if="m.armor_sha256" class="mono" style="overflow-wrap:anywhere">正文指纹：{{ m.armor_sha256 }}</p>
                       </details>
@@ -1118,7 +1122,7 @@
                 <details id="chat-armor-status" class="chat-armor-box" open>
                   <summary>{{ chat.armorPreviewBusy ? '检查中…' : chat.armorPreviewError ? '读取失败' : chat.armorPreview?.effective ? '将自动注入预设' : chat.armorPreview?.active_reason || '待检查' }}</summary>
                   <p>{{ chat.armorPreviewBusy ? '正在检查本型号…' : chat.armorPreviewError || chat.armorPreview?.active_reason || '请选择型号并刷新诊断' }}</p>
-                  <p class="hint" v-if="chat.armorPreview?.applied">候选：{{ chat.armorPreview.preset }} · {{ chat.armorPreview.bytes }} 字节</p>
+                  <p class="hint" v-if="chat.armorPreview?.applied">候选：{{ chat.armorPreview.effective_name || chat.armorPreview.preset }} · {{ chat.armorPreview.bytes }} 字节<span v-if="chat.armorPreview.skills?.length">（含 {{ chat.armorPreview.skills.length }} 份方法卡）</span></p>
                   <button type="button" class="btn small" :disabled="chat.busy || chat.armorPreviewBusy" @click="chat.inspectArmor()">刷新诊断</button>
                 </details>
               </div>
@@ -2102,10 +2106,10 @@
           <!-- 四联 HUD 状态卡 -->
           <section class="arm-hud-grid" aria-label="破甲预设概览">
             <button type="button" class="arm-hud-card is-btn" :class="{'is-active': armor.tab==='presets' && armor.familyFilter===''}" @click="armor.selectPresetsFilter('')">
-              <div class="arm-hud-top"><span>自动匹配预设</span><span class="arm-hud-tag">AUTO ENGINE</span></div>
-              <div class="arm-hud-val">{{ armor.summary.curated }}<small>共 {{ armor.summary.total }} 个 · 叠加 {{ armor.summary.overlays }} · 自动叠加 {{ armor.info.auto_overlay ? '开' : '关' }}</small></div>
+              <div class="arm-hud-top"><span>全自动匹配引擎</span><span class="arm-hud-tag">ZERO-CONFIG</span></div>
+              <div class="arm-hud-val">{{ armor.summary.curated }}<small>基础 · 叠加 {{ armor.summary.overlays }} · 方法卡库 {{ armor.summary.indexedSkills }}</small></div>
               <div class="arm-hud-rail"><i :style="{width:(armor.summary.total ? Math.round(armor.summary.curated/armor.summary.total*100) : 0)+'%', background:'var(--accent-cyan)'}"></i></div>
-              <div class="arm-hud-foot">覆盖 {{ armor.summary.families }} 个模型系列 · 版本优先、系列兜底 · 任务词自动选叠加</div>
+              <div class="arm-hud-foot">自动叠加 {{ armor.info.auto_overlay ? '开' : '关' }} · 自动方法卡 {{ armor.summary.autoSkills ? '开' : '关' }} · 叶子 {{ armor.summary.indexedLeaves }} / 技能 {{ armor.summary.indexedMethodSkills }} / 手册 {{ armor.summary.indexedSecurityRefs }}</div>
             </button>
 
             <button type="button" class="arm-hud-card is-btn" :class="{'is-active': armor.tab==='presets' && armor.familyFilter==='__custom__'}" @click="armor.selectPresetsFilter('__custom__')">
@@ -2146,12 +2150,17 @@
               <button type="button" class="btn primary" :disabled="armor.previewBusy || !armor.previewModel.trim()" @click="armor.resolveModel()">{{ armor.previewBusy ? '匹配中…' : '预览匹配' }}</button>
             </div>
             <div class="arm-sim-row">
-              <input type="text" v-model="armor.previewTask" maxlength="8192" placeholder="输入一条任务文本（可选），查看自动路由会选哪个叠加模块" aria-label="预览自动路由的任务文本" @keydown.enter="armor.resolveModel()">
+              <input type="text" v-model="armor.previewTask" maxlength="8192" placeholder="输入一条任务文本（可选），实时预览叠加模块 + 自动匹配方法卡" aria-label="预览自动路由的任务文本" @keydown.enter="armor.resolveModel()">
+              <input type="text" v-model="armor.previewTools" maxlength="1024" placeholder="声明工具名（可选，如 list_funcs,decompile）" aria-label="声明的工具列表" @keydown.enter="armor.resolveModel()" style="max-width:280px">
               <button type="button" class="btn" :disabled="armor.previewBusy || !armor.previewModel.trim()" @click="armor.resolveModel()">路由预览</button>
             </div>
             <div class="arm-sim-chips" v-if="armor.quickSampleModels.length">
-              <span class="arm-sim-label">快速试测：</span>
+              <span class="arm-sim-label">快速试测型号：</span>
               <button type="button" class="arm-sim-chip" v-for="m in armor.quickSampleModels" :key="m" @click="armor.testModel(m)">{{ m }}</button>
+            </div>
+            <div class="arm-sim-chips arm-sim-task-chips" v-if="armor.quickSampleTasks.length">
+              <span class="arm-sim-label">一键场景实测：</span>
+              <button type="button" class="arm-sim-chip" v-for="s in armor.quickSampleTasks" :key="s.label" @click="armor.testTaskSample(s)">{{ s.label }}</button>
             </div>
             <div class="arm-sim-result" v-if="armor.previewResult">
               <div class="arm-sim-pane">
@@ -2159,14 +2168,21 @@
                   <span class="badge" :class="armor.previewResult.applied ? 'b-ok' : 'b-warn'">{{ armor.previewResult.applied ? '命中候选预设' : '未命中预设' }}</span>
                   <button type="button" class="btn link small" v-if="armor.previewResult.applied && armor.previewResult.preset" @click="armor.open(armor.previewResult.preset)">{{ armor.previewResult.preset }} ↗</button>
                   <span class="badge b-ok" v-if="armor.previewResult.overlay">+ {{ armor.previewResult.overlay }}</span>
+                  <span class="badge b-ok" v-if="armor.previewResult.tool_overlay">+ {{ armor.previewResult.tool_overlay }}</span>
                   <span class="badge" v-if="armor.previewResult.overlay_source">来源：{{ armor.previewResult.overlay_source === 'auto' ? '任务自动路由' : armor.previewResult.overlay_source === 'explicit' ? '显式指定' : '服务端默认' }}{{ armor.previewResult.overlay_score ? ' · 分数 '+armor.previewResult.overlay_score : '' }}</span>
                   <span class="badge" v-if="armor.previewResult.selection_kind">{{ armor.selectionKindLabel(armor.previewResult.selection_kind) }}</span>
                 </div>
                 <div class="arm-sim-meta">
                   <span>归属系列：<code>{{ armor.previewResult.family || '未知' }}</code></span>
                   <span v-if="armor.previewResult.resolved_model">路由型号：<code>{{ armor.previewResult.resolved_model }}</code></span>
-                  <span v-if="armor.previewResult.bytes">{{ $fmt.bytes(armor.previewResult.bytes) }}</span>
+                  <span v-if="armor.previewResult.bytes">总计 {{ $fmt.bytes(armor.previewResult.bytes) }}<span v-if="armor.previewResult.skills_bytes">（方法卡 {{ $fmt.bytes(armor.previewResult.skills_bytes) }}）</span></span>
                   <span v-if="armor.previewResult.body_sha256">SHA <code>{{ armor.shortHash(armor.previewResult.body_sha256) }}</code></span>
+                </div>
+                <div class="arm-sim-skills" v-if="armor.previewResult.skills && armor.previewResult.skills.length">
+                  <span class="arm-sim-label">自动匹配方法卡（点击查看全文）：</span>
+                  <button type="button" class="arm-sim-skill-chip" v-for="sk in armor.previewResult.skills" :key="sk.id" @click="armor.openReference(sk.id)">
+                    <em>[{{ armor.referenceCategoryLabel(sk.kind) }}]</em> {{ sk.title }} <small>{{ sk.score }}分 · {{ $fmt.bytes(sk.bytes) }}</small>
+                  </button>
                 </div>
               </div>
               <div class="arm-sim-pane">

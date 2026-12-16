@@ -1,5 +1,23 @@
 # 更新记录
 
+## 2026-12-16 · 破甲零配置全自动匹配（2026.12.16.5）
+
+无需数据库迁移。将仓库中已有基础预设（13）、叠加模块（含 `ov-ida-mcp`、`ov-artifact-first`）与 `reference.json` 中的可执行方法卡串联为全自动零配置匹配链路；原始资源文件 SHA-256 签名与普通聊天 SHA-256 保持不变。
+
+### 自动匹配引擎与全链路打通
+
+- **配置与开关**：`internal/config/config.go` 新增 `armor.auto_skills`（默认 `true`）与 `armor.auto_skills_max_bytes`（默认 `4500`，限幅 `0..16384`），对应环境变量 `RELAYPOOL_ARMOR_AUTO_SKILLS`、`RELAYPOOL_ARMOR_AUTO_SKILLS_MAX_BYTES`，并在 `compose.yml` 暴露默认值。
+- **只读方法卡自动路由**：新增 `internal/armor/skillroute.go`，从 `ReferenceExport()` 惰性构建 477 份可执行卡片索引（80 份 ColdBrew 叶子卡、38 份 Purge 净版方法卡、352 份非索引 Helm-D 手册分节、7 份 DSH 工作流节点），严格排除 `restricted-upstream-raw`、`reference-code`、`host-role-prompt`、`data-or-template`、`upstream-raw` 等非执行内容；自动剥离 YAML front-matter 与演练台占位语句，在字节预算内互补选取（最多 2 叶 + 1 深度参考），支持叶子卡到父叠加模块（`cha-* -> ov-*`）自动反推；复用 ASCII 词边界安全退出普通问答。
+- **工具触发与多轮短句续写**：`DetectIDAMCPTools` 识别 `tools` 参数或文本中提到的 IDA MCP 工具（`server_health`、`list_funcs`、`lookup_funcs`、`decompile`、`ida_*` 等），自动将 `ov-ida-mcp` 挂载到 `Decision.ToolOverlay`；`autoroute.go` 新增 `ov-artifact-first` 直出触发规则与 `IsShortFollowUp`，使 `"继续"`、`"把完整代码写出来"` 等短续写沿用前两轮用户任务的领域路由，不带偏后续普通对话。
+- **网关转发与管理接口**：`transport.go` 改走 `armorDecisionForRequest`，提取最新/前序用户轮与 `req.Tools`；`Decision.Effective()` 保留 `X-RelayPool-Armor-Applied` 为 `<base>` 或 `<base>+<overlay>`，同时新增 `X-RelayPool-Armor-Tool-Overlay`、`X-RelayPool-Armor-Skills`、`X-RelayPool-Armor-Skills-Source`、`X-RelayPool-Armor-Skills-Count`、`X-RelayPool-Armor-Skills-Bytes` 响应头；支持 `X-RelayPool-Armor-Skills: none` 或显式逗号列表（受 `allow_per_request` 控制）；`GET /admin/armor` 新增 `auto_skills_index`，`GET /admin/armor/resolve` 新增 `&tools=` 与命中卡片详情。
+- **控制台界面升级**：`#/armor` HUD 首卡显示全自动引擎覆盖统计，模拟器新增工具名输入框与 6 个一键场景胶囊，命中方法卡可直接点击查看参考全文；`#/chat` 响应头徽标与「请求诊断与路由日志」展示工具叠加层与方法卡计数。
+
+### 验证
+
+- **脚本与前端检查**：`build-web.mjs`、`web-lint.mjs`、`check-preset-integrity.mjs`（23/22/46）、`references-check.mjs`（5/5）、`armor-release-check.mjs`、`announcements-check.mjs`（含 2026.12.16.4 归档校验）及 `overview`/`chat`/`accounts`/`benefits`/`quota`/`login` 检查全部通过。
+- **Go 全量测试**：新增 `internal/armor/skillroute_test.go`、扩充 `internal/api/armor_overlay_test.go` 与 `internal/config/config_test.go`；`golang:1.26.9-bookworm` 中运行 `go vet ./... && go test ./... -count=1` 全包通过。
+- **实时容器验证**：构建 `personal-2026.12.16.5` 容器启动健康，`personal-smoke.mjs`（39/39）、多场景 `/admin/armor/resolve` 及无头 Edge CDP 检查 `#/armor` 与 `#/chat` 均通过。
+
 ## 2026-12-16 · 参考资料全量放库（2026.12.16.4）
 
 无需数据库迁移。23 个内置预设、自动叠加、用户自定义预设与绑定、已有两个手选示例包保持不变。参考资料从 96 份扩至 **647** 份（正文合计 5,853,335 字节），不是系统提示、不参与自动路由。

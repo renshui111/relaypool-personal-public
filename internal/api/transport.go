@@ -274,7 +274,7 @@ func (s *Server) serveChat(w http.ResponseWriter, r *http.Request, req *provider
 		}
 	}
 	armorModel := armorModelForChannel(model, armorChannel)
-	armorDecision := s.armorDecisionForTask(r, armorModel, currentTaskText(req))
+	armorDecision := s.armorDecisionForRequest(r, armorModel, req)
 	armorApplied := applyArmor(req, armorDecision)
 	execReq := executor.Request{
 		AttemptLimit:         limit,

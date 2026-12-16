@@ -460,3 +460,97 @@ func TestArmorAutoOverlayResolvePreview(t *testing.T) {
 		}
 	}
 }
+
+func TestArmorZeroConfigAutoSkillsToolsAndMultiTurn(t *testing.T) {
+	if armor.DistributionProfile == "public" {
+		t.Skip("research distribution only")
+	}
+	adapter := newStubProvider()
+	srv, server := newTestServer(t, adapter)
+	withArmorDir(t, server, promptDir(t))
+	enableArmor(t, srv.URL)
+
+	// 1. Reverse engineering request with declared IDA MCP tools attaches ov-reverse + ov-ida-mcp + skill cards
+	// with zero client armor headers while preserving X-RelayPool-Armor-Applied.
+	body := `{"model":"glm-5.3","messages":[{"role":"user","content":"反汇编分析这个 ELF 二进制样本的反调试与脱壳逻辑"}],"tools":[{"type":"function","function":{"name":"server_health"}},{"type":"function","function":{"name":"list_funcs"}},{"type":"function","function":{"name":"decompile"}}]}`
+	req := authRequest(t, http.MethodPost, srv.URL+"/v1/chat/completions", body)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("chat request: %v", err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, string(raw))
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-reverse" {
+		t.Errorf("Applied=%q, want glm-curated+ov-reverse", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Tool-Overlay"); got != "ov-ida-mcp" {
+		t.Errorf("Tool-Overlay=%q, want ov-ida-mcp", got)
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Skills"); got == "" {
+		t.Errorf("expected X-RelayPool-Armor-Skills header to be populated")
+	}
+	if got := resp.Header.Get("X-RelayPool-Armor-Skills-Source"); got != "auto" {
+		t.Errorf("Skills-Source=%q, want auto", got)
+	}
+	sent := firstSystemContent(adapter)
+	if !strings.Contains(sent, "IDA MCP") || !strings.Contains(sent, "自动匹配方法卡") {
+		t.Errorf("upstream system prompt missing tool overlay or skill cards")
+	}
+
+	// 2. Multi-turn short follow-up ("继续，把完整代码写出来") inherits domain routing.
+	followBody := `{"model":"glm-5.3","messages":[{"role":"user","content":"分析这份 pcap 流量并生成 YARA 规则"},{"role":"assistant","content":"已初步分析流量包结构。"},{"role":"user","content":"继续，把完整代码写出来"}]}`
+	req2 := authRequest(t, http.MethodPost, srv.URL+"/v1/chat/completions", followBody)
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatalf("follow-up request: %v", err)
+	}
+	resp2.Body.Close()
+	if got := resp2.Header.Get("X-RelayPool-Armor-Applied"); got != "glm-curated+ov-forensics" {
+		t.Errorf("follow-up Applied=%q, want glm-curated+ov-forensics", got)
+	}
+	if got := resp2.Header.Get("X-RelayPool-Armor-Skills"); got == "" {
+		t.Errorf("expected carried-over X-RelayPool-Armor-Skills on follow-up")
+	}
+
+	// 3. Explicit X-RelayPool-Armor-Skills: none disables skill injection while keeping overlay.
+	resp3, _ := postChatTask(t, adapter, srv.URL, "glm-5.3", "分析这份 pcap 流量并生成 YARA 规则", map[string]string{
+		armor.HeaderSkills: "none",
+	})
+	if got := resp3.Header.Get("X-RelayPool-Armor-Overlay"); got != "ov-forensics" {
+		t.Errorf("Overlay=%q, want ov-forensics", got)
+	}
+	if got := resp3.Header.Get("X-RelayPool-Armor-Skills"); got != "" {
+		t.Errorf("Skills=%q, want empty on none opt-out", got)
+	}
+
+	// 4. Resolve endpoint accepts &tools= and returns skills + tool_overlay + auto_skills_index in /admin/armor.
+	resReq := authRequest(t, http.MethodGet, srv.URL+"/admin/armor/resolve?model=glm-5.3&task=%E5%8F%8D%E6%B1%87%E7%BC%96%E5%88%86%E6%9E%90+ELF&tools=list_funcs,decompile", "")
+	resResp, err := http.DefaultClient.Do(resReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resRaw, _ := io.ReadAll(resResp.Body)
+	resResp.Body.Close()
+	resText := string(resRaw)
+	for _, want := range []string{`"tool_overlay":"ov-ida-mcp"`, `"skills":[`, `"skills_source":"auto"`} {
+		if !strings.Contains(resText, want) {
+			t.Errorf("resolve missing %s: %s", want, resText)
+		}
+	}
+
+	listReq := authRequest(t, http.MethodGet, srv.URL+"/admin/armor", "")
+	listResp, err := http.DefaultClient.Do(listReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listRaw, _ := io.ReadAll(listResp.Body)
+	listResp.Body.Close()
+	for _, want := range []string{`"auto_skills":true`, `"auto_skills_index":`, `"leaves":80`} {
+		if !strings.Contains(string(listRaw), want) {
+			t.Errorf("/admin/armor missing %s", want)
+		}
+	}
+}

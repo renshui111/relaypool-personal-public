@@ -88,5 +88,18 @@ func setArmorHeaders(w http.ResponseWriter, decision armor.Decision) {
 				w.Header().Set("X-RelayPool-Armor-Overlay-Score", itoa(decision.OverlayScore))
 			}
 		}
+		if decision.HasToolOverlay {
+			w.Header().Set("X-RelayPool-Armor-Tool-Overlay", decision.ToolOverlay.Name)
+		}
+		if len(decision.Skills) > 0 {
+			ids := make([]string, 0, len(decision.Skills))
+			for _, sk := range decision.Skills {
+				ids = append(ids, sk.ID)
+			}
+			w.Header().Set(armor.HeaderSkills, strings.Join(ids, ","))
+			w.Header().Set("X-RelayPool-Armor-Skills-Source", decision.SkillsSource)
+			w.Header().Set("X-RelayPool-Armor-Skills-Count", itoa(len(decision.Skills)))
+			w.Header().Set("X-RelayPool-Armor-Skills-Bytes", itoa(decision.SkillsBytes))
+		}
 	}
 }

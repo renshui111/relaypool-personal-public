@@ -6,7 +6,7 @@ services:
       dockerfile: deploy/Dockerfile
       target: ${RELAYPOOL_BUILD_TARGET:-google-login}
       args:
-        APP_VERSION: ${RELAYPOOL_VERSION:-personal-2026.12.16.4}
+        APP_VERSION: ${RELAYPOOL_VERSION:-personal-2026.12.16.5}
         APP_COMMIT: ${RELAYPOOL_COMMIT:-unknown}
     image: relaypool:personal
     container_name: relaypool
@@ -28,6 +28,8 @@ services:
       RELAYPOOL_ARMOR_ALLOW_PER_REQUEST: ${RELAYPOOL_ARMOR_ALLOW_PER_REQUEST:-true}
       RELAYPOOL_ARMOR_DEFAULT_OVERLAY: ${RELAYPOOL_ARMOR_DEFAULT_OVERLAY:-}
       RELAYPOOL_ARMOR_AUTO_OVERLAY: ${RELAYPOOL_ARMOR_AUTO_OVERLAY:-true}
+      RELAYPOOL_ARMOR_AUTO_SKILLS: ${RELAYPOOL_ARMOR_AUTO_SKILLS:-true}
+      RELAYPOOL_ARMOR_AUTO_SKILLS_MAX_BYTES: ${RELAYPOOL_ARMOR_AUTO_SKILLS_MAX_BYTES:-4500}
     ports:
       - "127.0.0.1:8787:8787"
     volumes:

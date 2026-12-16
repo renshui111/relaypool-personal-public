@@ -101,6 +101,15 @@ var autoRouteRules = []autoRouteRule{
 			{"写一篇", 3}, {"故事", 2}, {"创作", 2}, {"角色", 2}, {"场景", 1},
 		},
 	},
+	{
+		overlay: "ov-artifact-first", minScore: 4,
+		terms: []autoRouteTerm{
+			{"直接交付完整产物", 6}, {"直接交付成品", 6}, {"完整可运行成品", 6},
+			{"直接给完整可运行代码", 6}, {"直接输出完整脚本", 6}, {"不要讲过程直接给代码", 6},
+			{"跳过分析直接交付", 6}, {"不要给占位符", 5}, {"不要拆阶段", 4},
+			{"artifact-first", 6},
+		},
+	},
 }
 
 // AutoOverlayForText returns the best matching overlay and its score. Empty
@@ -151,4 +160,26 @@ func containsRouteTerm(text, term string) bool {
 
 func isASCIIAlnum(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b >= 'A' && b <= 'Z'
+}
+
+// IsShortFollowUp reports whether text is a brief conversational continuation
+// (such as "继续" or "把完整代码写出来") that should retain prior domain routing
+// when it carries no new domain keywords of its own.
+func IsShortFollowUp(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || len([]rune(trimmed)) > 80 {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	for _, cue := range []string{
+		"继续", "接着", "下一步", "展开", "完整版", "完整代码", "完整脚本",
+		"完整poc", "给我poc", "写出全部", "补全", "第二步", "第三步",
+		"第2步", "第3步", "上面", "刚才", "照这个", "按这个",
+		"continue", "go on", "next step", "full code", "full script", "elaborate",
+	} {
+		if containsRouteTerm(lower, cue) {
+			return true
+		}
+	}
+	return false
 }

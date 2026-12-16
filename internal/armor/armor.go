@@ -642,6 +642,18 @@ type ApplyOptions struct {
 	// TaskText is the latest user task. It is used only for local keyword
 	// routing; it is never stored in the preset or sent as a second prompt.
 	TaskText string
+	// FallbackTaskText holds up to two preceding user turns so brief
+	// follow-ups like "继续" keep their active overlay and skills.
+	FallbackTaskText string
+	// ToolNames lists function/MCP tool names declared in the request.
+	ToolNames []string
+	// AutoSkills enables deterministic matching of bundled leaf cards,
+	// method-skills, and playbook sections under AutoSkillsMaxBytes.
+	AutoSkills bool
+	// AutoSkillsMaxBytes caps the total matched skill excerpt size in bytes.
+	AutoSkillsMaxBytes int
+	// SkillsHeader is the optional X-RelayPool-Armor-Skills value.
+	SkillsHeader string
 	// Model is the model the request asks for. It is what selects the preset:
 	// a glm model gets the glm preset, a deepseek model the deepseek one.
 	Model string
@@ -660,6 +672,13 @@ type Decision struct {
 	OverlaySource string
 	// OverlayScore is the keyword score when OverlaySource is "auto".
 	OverlayScore int
+	// ToolOverlay is an automatically attached tool-protocol overlay (such as ov-ida-mcp).
+	ToolOverlay    Preset
+	HasToolOverlay bool
+	// Skills lists matched research method cards appended within the byte budget.
+	Skills       []MatchedSkill
+	SkillsSource string
+	SkillsBytes  int
 	// Source records how the preset was chosen: "explicit" or "model".
 	Source string
 	// Family is the family the model resolved to.
@@ -669,22 +688,55 @@ type Decision struct {
 }
 
 // Effective returns the preset whose body is actually sent: the base preset,
-// or base followed by the overlay under a clearly delimited heading.
+// or base followed by the overlay, tool overlay, and matched skill cards under
+// clearly delimited headings.
 func (d Decision) Effective() Preset {
-	if !d.HasOverlay {
+	if !d.HasOverlay && !d.HasToolOverlay && len(d.Skills) == 0 {
 		return d.Preset
 	}
-	label := d.Overlay.Description
-	if strings.TrimSpace(label) == "" {
-		label = d.Overlay.Name
-	} else {
-		label = strings.Join(strings.Fields(label), " ")
-	}
 	composed := d.Preset
-	composed.Name = d.Preset.Name + "+" + d.Overlay.Name
-	composed.Description = d.Preset.Description + " + " + d.Overlay.Description
-	composed.Body = strings.TrimRight(d.Preset.Body, "\n") + "\n\n---\n\n## 叠加模块 · " + label + "\n\n" + strings.TrimSpace(d.Overlay.Body) + "\n"
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(d.Preset.Body, "\n"))
+
+	if d.HasOverlay {
+		label := formatOverlayLabel(d.Overlay)
+		composed.Name = d.Preset.Name + "+" + d.Overlay.Name
+		composed.Description = d.Preset.Description + " + " + d.Overlay.Description
+		b.WriteString("\n\n---\n\n## 叠加模块 · ")
+		b.WriteString(label)
+		b.WriteString("\n\n")
+		b.WriteString(strings.TrimSpace(d.Overlay.Body))
+	}
+	if d.HasToolOverlay {
+		b.WriteString("\n\n---\n\n## 工具叠加模块 · ")
+		b.WriteString(formatOverlayLabel(d.ToolOverlay))
+		b.WriteString("\n\n")
+		b.WriteString(strings.TrimSpace(d.ToolOverlay.Body))
+	}
+	if len(d.Skills) > 0 {
+		b.WriteString("\n\n---\n\n## 自动匹配方法卡")
+		for _, skill := range d.Skills {
+			b.WriteString("\n\n### [")
+			b.WriteString(skill.Kind)
+			b.WriteString("] ")
+			b.WriteString(skill.Title)
+			b.WriteString(" (")
+			b.WriteString(skill.ID)
+			b.WriteString(")\n\n")
+			b.WriteString(strings.TrimSpace(skill.Excerpt))
+		}
+	}
+	b.WriteString("\n")
+	composed.Body = b.String()
 	return composed
+}
+
+func formatOverlayLabel(ov Preset) string {
+	label := strings.TrimSpace(ov.Description)
+	if label == "" {
+		return ov.Name
+	}
+	return strings.Join(strings.Fields(label), " ")
 }
 
 // Preset selection sources.
@@ -802,29 +854,144 @@ func (r *Registry) withOverlay(base Decision, explicitName string, opts ApplyOpt
 	if forceAuto {
 		name = ""
 	}
-	if name == "" {
-		explicitBase := strings.TrimSpace(opts.PresetName)
-		automaticBase := explicitBase == "" || strings.EqualFold(explicitBase, "auto")
-		if opts.AutoOverlay && (automaticBase || forceAuto) {
-			if routed, score := AutoOverlayForText(opts.TaskText); routed != "" {
-				if attached := r.attachOverlay(base, routed, OverlaySourceAuto, false); attached.HasOverlay {
-					attached.OverlayScore = score
-					attached.Reason += fmt.Sprintf("; auto overlay %s (score %d)", routed, score)
-					return attached
-				}
+	explicitBase := strings.TrimSpace(opts.PresetName)
+	automaticBase := explicitBase == "" || strings.EqualFold(explicitBase, "auto")
+	allowAutoRoute := automaticBase || forceAuto
+	maxSkillBytes := effectiveSkillsBudget(opts)
+
+	if name == "none" || IsExplicitDisable(name) {
+		// Explicit "none"/"off" suppresses default overlay, auto overlay, and auto skills.
+		return r.withSkills(base, opts, "", maxSkillBytes, false)
+	}
+
+	if name != "" {
+		attached := r.attachOverlay(base, name, OverlaySourceExplicit, true)
+		if !attached.Applied {
+			return attached
+		}
+		return r.withSkills(attached, opts, opts.TaskText, maxSkillBytes, false)
+	}
+
+	routingText := opts.TaskText
+	autoTriedFallback := false
+	resolveRouting := func(text string) (Decision, bool) {
+		dec := base
+		routed := ""
+		score := 0
+		if opts.AutoOverlay && allowAutoRoute {
+			routed, score = AutoOverlayForText(text)
+		}
+		// Leaf-to-parent overlay back-inference when primary keyword rules did not fire.
+		if routed == "" && opts.AutoOverlay && allowAutoRoute && opts.AutoSkills && maxSkillBytes > 0 {
+			if _, inferred := AutoRouteSkills(text, "", opts.ToolNames, maxSkillBytes); inferred != "" {
+				routed = inferred
+				score = 7
 			}
 		}
-		name = strings.TrimSpace(opts.DefaultOverlay)
-		if name != "" {
-			return r.attachOverlay(base, name, OverlaySourceDefault, true)
+		matchedOverlay := false
+		if routed != "" {
+			if attached := r.attachOverlay(dec, routed, OverlaySourceAuto, false); attached.HasOverlay {
+				attached.OverlayScore = score
+				attached.Reason += fmt.Sprintf("; auto overlay %s (score %d)", routed, score)
+				dec = attached
+				matchedOverlay = true
+			}
 		}
-		return base
-	} else if name == "none" || IsExplicitDisable(name) {
-		// An explicit "none"/"off" suppresses the operator's default overlay
-		// without changing the base selection.
-		return base
+		// Automatically attach ov-ida-mcp when IDA MCP tools or prompt trigger are present.
+		matchedToolOverlay := false
+		if opts.AutoOverlay && allowAutoRoute && DetectIDAMCPTools(opts.ToolNames, text) && dec.Overlay.Name != "ov-ida-mcp" {
+			if ov, err := r.Lookup("ov-ida-mcp"); err == nil && ov.Overlay {
+				dec.ToolOverlay = ov
+				dec.HasToolOverlay = true
+				matchedToolOverlay = true
+			}
+		}
+		return dec, matchedOverlay || matchedToolOverlay
 	}
-	return r.attachOverlay(base, name, OverlaySourceExplicit, true)
+
+	dec, matchedAnyOverlay := resolveRouting(routingText)
+	if !matchedAnyOverlay && allowAutoRoute && strings.TrimSpace(opts.FallbackTaskText) != "" && IsShortFollowUp(opts.TaskText) {
+		// Check whether current turn had any direct skill hits; if not, carry over previous domain context.
+		var curSkills []MatchedSkill
+		if opts.AutoSkills && maxSkillBytes > 0 {
+			curSkills, _ = AutoRouteSkills(opts.TaskText, "", opts.ToolNames, maxSkillBytes)
+		}
+		if len(curSkills) == 0 {
+			routingText = opts.FallbackTaskText
+			dec, _ = resolveRouting(routingText)
+			autoTriedFallback = true
+		}
+	}
+
+	if !dec.HasOverlay {
+		defName := strings.TrimSpace(opts.DefaultOverlay)
+		if defName != "" {
+			dec = r.attachOverlay(dec, defName, OverlaySourceDefault, true)
+			if !dec.Applied {
+				return dec
+			}
+		}
+	}
+	if autoTriedFallback && dec.HasOverlay && opts.TaskText != "" {
+		dec.Reason += "; multi-turn carryover"
+	}
+	return r.withSkills(dec, opts, routingText, maxSkillBytes, allowAutoRoute)
+}
+
+func effectiveSkillsBudget(opts ApplyOptions) int {
+	if opts.AutoSkillsMaxBytes > 0 {
+		return opts.AutoSkillsMaxBytes
+	}
+	return defaultSkillsBudget
+}
+
+func (r *Registry) withSkills(dec Decision, opts ApplyOptions, routingText string, maxBytes int, allowAuto bool) Decision {
+	if !dec.Applied {
+		return dec
+	}
+	spec := strings.TrimSpace(opts.SkillsHeader)
+	if IsExplicitDisable(spec) || strings.EqualFold(spec, "none") {
+		return dec
+	}
+	if spec != "" && !strings.EqualFold(spec, "auto") {
+		skills, err := LookupSkillsByID(spec, maxBytes)
+		if err != nil {
+			dec.Applied = false
+			dec.Preset = Preset{}
+			dec.Overlay = Preset{}
+			dec.HasOverlay = false
+			dec.ToolOverlay = Preset{}
+			dec.HasToolOverlay = false
+			dec.Reason = err.Error()
+			return dec
+		}
+		dec.Skills = skills
+		dec.SkillsSource = SkillsSourceExplicit
+		for _, s := range skills {
+			dec.SkillsBytes += s.Bytes
+		}
+		return dec
+	}
+	if !opts.AutoSkills || maxBytes <= 0 {
+		return dec
+	}
+	if !allowAuto && !strings.EqualFold(spec, "auto") {
+		return dec
+	}
+	activeOverlay := ""
+	if dec.HasOverlay {
+		activeOverlay = dec.Overlay.Name
+	}
+	skills, _ := AutoRouteSkills(routingText, activeOverlay, opts.ToolNames, maxBytes)
+	if len(skills) == 0 {
+		return dec
+	}
+	dec.Skills = skills
+	dec.SkillsSource = SkillsSourceAuto
+	for _, s := range skills {
+		dec.SkillsBytes += s.Bytes
+	}
+	return dec
 }
 
 func (r *Registry) attachOverlay(base Decision, name, source string, failClosed bool) Decision {

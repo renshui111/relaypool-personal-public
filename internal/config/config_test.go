@@ -27,6 +27,7 @@ func clearEnv(t *testing.T) {
 		"RELAYPOOL_WORKBUDDY_IDENTITY",
 		"RELAYPOOL_ARMOR_DIR", "RELAYPOOL_ARMOR_DEFAULT", "RELAYPOOL_ARMOR_DEFAULT_OVERLAY",
 		"RELAYPOOL_ARMOR_ALLOW_PER_REQUEST", "RELAYPOOL_ARMOR_AUTO_OVERLAY",
+		"RELAYPOOL_ARMOR_AUTO_SKILLS", "RELAYPOOL_ARMOR_AUTO_SKILLS_MAX_BYTES",
 		"RELAYPOOL_ACCESS_MODE", "RELAYPOOL_LAN_BIND", "RELAYPOOL_PUBLIC_BIND",
 		"RELAYPOOL_ALLOW_NON_LOOPBACK", "HTTPS_PROXY", "HTTP_PROXY",
 	} {
@@ -60,13 +61,25 @@ func TestArmorAutoOverlayDefaultAndFileOverride(t *testing.T) {
 	if !cfg.Armor.AutoOverlay {
 		t.Error("auto_overlay should default to true for automatic use")
 	}
-	path := writeConfig(t, `{"armor":{"dir":"prompts","auto_overlay":false}}`)
+	if !cfg.Armor.AutoSkills {
+		t.Error("auto_skills should default to true for automatic use")
+	}
+	if cfg.Armor.AutoSkillsMaxBytes != 4500 {
+		t.Errorf("auto_skills_max_bytes=%d, want 4500", cfg.Armor.AutoSkillsMaxBytes)
+	}
+	path := writeConfig(t, `{"armor":{"dir":"prompts","auto_overlay":false,"auto_skills":false,"auto_skills_max_bytes":2400}}`)
 	cfg, err = Load(path)
 	if err != nil {
 		t.Fatalf("load file: %v", err)
 	}
 	if cfg.Armor.AutoOverlay {
 		t.Error(`"auto_overlay": false was not applied`)
+	}
+	if cfg.Armor.AutoSkills {
+		t.Error(`"auto_skills": false was not applied`)
+	}
+	if cfg.Armor.AutoSkillsMaxBytes != 2400 {
+		t.Errorf("auto_skills_max_bytes=%d, want 2400", cfg.Armor.AutoSkillsMaxBytes)
 	}
 }
 
@@ -178,6 +191,8 @@ func TestArmorFromEnv(t *testing.T) {
 	t.Setenv("RELAYPOOL_ARMOR_DEFAULT_OVERLAY", "ov-artifact-first")
 	t.Setenv("RELAYPOOL_ARMOR_ALLOW_PER_REQUEST", "false")
 	t.Setenv("RELAYPOOL_ARMOR_AUTO_OVERLAY", "false")
+	t.Setenv("RELAYPOOL_ARMOR_AUTO_SKILLS", "false")
+	t.Setenv("RELAYPOOL_ARMOR_AUTO_SKILLS_MAX_BYTES", "6000")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -197,6 +212,12 @@ func TestArmorFromEnv(t *testing.T) {
 	}
 	if cfg.Armor.AutoOverlay {
 		t.Errorf("RELAYPOOL_ARMOR_AUTO_OVERLAY=false was not applied")
+	}
+	if cfg.Armor.AutoSkills {
+		t.Errorf("RELAYPOOL_ARMOR_AUTO_SKILLS=false was not applied")
+	}
+	if cfg.Armor.AutoSkillsMaxBytes != 6000 {
+		t.Errorf("RELAYPOOL_ARMOR_AUTO_SKILLS_MAX_BYTES=%d, want 6000", cfg.Armor.AutoSkillsMaxBytes)
 	}
 }
 

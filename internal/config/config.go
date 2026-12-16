@@ -106,6 +106,11 @@ type ArmorConfig struct {
 	// AutoOverlay enables deterministic task-based overlay routing. Explicit
 	// caller overlay choices and none/off still win.
 	AutoOverlay bool `json:"auto_overlay"`
+	// AutoSkills enables deterministic matching of bundled reference leaves,
+	// method-skills, and security playbooks under a byte budget.
+	AutoSkills bool `json:"auto_skills"`
+	// AutoSkillsMaxBytes caps the combined auto-matched skill card excerpts.
+	AutoSkillsMaxBytes int `json:"auto_skills_max_bytes"`
 }
 
 // AccessConfig retains the legacy mode field only to reject nonlocal configurations.
@@ -266,10 +271,12 @@ func Default() Config {
 			// Dir defaults to the repo-relative preset directory so a source
 			// checkout picks up the bundled preset without configuration. An
 			// installed binary that lacks the directory simply loads none.
-			Dir:             "prompts",
-			AllowPerRequest: true,
-			DefaultOverlay:  "",
-			AutoOverlay:     true,
+			Dir:                "prompts",
+			AllowPerRequest:    true,
+			DefaultOverlay:     "",
+			AutoOverlay:        true,
+			AutoSkills:         true,
+			AutoSkillsMaxBytes: 4500,
 		},
 		Access: AccessConfig{Mode: AccessLoopback},
 	}
@@ -346,12 +353,14 @@ type fileConfig struct {
 }
 
 type armorFile struct {
-	Dir             *string `json:"dir"`
-	Enabled         *bool   `json:"enabled"`
-	Default         *string `json:"default"`
-	AllowPerRequest *bool   `json:"allow_per_request"`
-	DefaultOverlay  *string `json:"default_overlay"`
-	AutoOverlay     *bool   `json:"auto_overlay"`
+	Dir                *string `json:"dir"`
+	Enabled            *bool   `json:"enabled"`
+	Default            *string `json:"default"`
+	AllowPerRequest    *bool   `json:"allow_per_request"`
+	DefaultOverlay     *string `json:"default_overlay"`
+	AutoOverlay        *bool   `json:"auto_overlay"`
+	AutoSkills         *bool   `json:"auto_skills"`
+	AutoSkillsMaxBytes *int    `json:"auto_skills_max_bytes"`
 }
 
 type accessFile struct {
@@ -494,6 +503,8 @@ func applyFile(cfg *Config, raw []byte) error {
 		setBool(&cfg.Armor.AllowPerRequest, ar.AllowPerRequest)
 		setString(&cfg.Armor.DefaultOverlay, ar.DefaultOverlay)
 		setBool(&cfg.Armor.AutoOverlay, ar.AutoOverlay)
+		setBool(&cfg.Armor.AutoSkills, ar.AutoSkills)
+		setInt(&cfg.Armor.AutoSkillsMaxBytes, ar.AutoSkillsMaxBytes)
 	}
 	if ac := fc.Access; ac != nil {
 		setString(&cfg.Access.Mode, ac.Mode)
@@ -518,6 +529,9 @@ func applyEnv(cfg *Config) {
 	setEnvBool(&cfg.Armor.AllowPerRequest, "RELAYPOOL_ARMOR_ALLOW_PER_REQUEST")
 	setEnvString(&cfg.Armor.DefaultOverlay, "RELAYPOOL_ARMOR_DEFAULT_OVERLAY")
 	setEnvBool(&cfg.Armor.AutoOverlay, "RELAYPOOL_ARMOR_AUTO_OVERLAY")
+	setEnvBool(&cfg.Armor.AutoSkills, "RELAYPOOL_ARMOR_AUTO_SKILLS")
+	setEnvInt(&cfg.Armor.AutoSkillsMaxBytes, "RELAYPOOL_ARMOR_AUTO_SKILLS_MAX_BYTES")
+	cfg.Armor.AutoSkillsMaxBytes = clampAutoSkillsMaxBytes(cfg.Armor.AutoSkillsMaxBytes)
 	setEnvString(&cfg.Access.Mode, "RELAYPOOL_ACCESS_MODE")
 	// Honour the conventional proxy variables too, so an operator can point
 	// the container at a host proxy without learning our own names.
@@ -579,6 +593,28 @@ func setInt(target *int, value *int) {
 	if value != nil {
 		*target = *value
 	}
+}
+
+func setEnvInt(target *int, name string) {
+	raw := envString(name)
+	if raw == "" {
+		return
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return
+	}
+	*target = v
+}
+
+func clampAutoSkillsMaxBytes(n int) int {
+	if n < 0 {
+		return 4500
+	}
+	if n > 16384 {
+		return 16384
+	}
+	return n
 }
 
 // setDuration assigns a decoded duration, respecting presence.

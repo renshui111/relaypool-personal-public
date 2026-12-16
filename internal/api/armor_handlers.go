@@ -54,11 +54,14 @@ func (s *Server) handleListArmorPresets(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":             len(presets) > 0,
-		"default":             s.armor.Default(),
-		"default_overlay":     s.defaultOverlayName(),
-		"auto_overlay":        s.cfg.Armor.AutoOverlay,
-		"families":            s.armor.Families(),
+		"enabled":              len(presets) > 0,
+		"default":              s.armor.Default(),
+		"default_overlay":      s.defaultOverlayName(),
+		"auto_overlay":         s.cfg.Armor.AutoOverlay,
+		"auto_skills":          s.cfg.Armor.AutoSkills,
+		"auto_skills_max_bytes": s.cfg.Armor.AutoSkillsMaxBytes,
+		"auto_skills_index":    armor.AutoSkillIndexStats(),
+		"families":             s.armor.Families(),
 		"allow_per_request":   s.cfg.Armor.AllowPerRequest,
 		"data":                out,
 		"model_bindings":      s.armorCustom.Bindings,
@@ -105,28 +108,34 @@ func (s *Server) handleArmorResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolvedModel := armorModelForChannel(native, channel)
-	presetName, overlayName := "", ""
+	presetName, overlayName, skillsHeader := "", "", ""
 	if s.cfg.Armor.AllowPerRequest {
 		presetName = strings.TrimSpace(r.Header.Get(armor.HeaderPreset))
 		overlayName = strings.TrimSpace(r.Header.Get(armor.HeaderOverlay))
+		skillsHeader = strings.TrimSpace(r.Header.Get(armor.HeaderSkills))
 	}
 	taskText := strings.TrimSpace(r.URL.Query().Get("task"))
 	if len(taskText) > 8192 {
 		taskText = taskText[:8192]
 	}
+	toolNames := splitQueryToolNames(r.URL.Query().Get("tools"))
 	decision := s.armor.Resolve(armor.ApplyOptions{
-		Enabled:        true,
-		PresetName:     presetName,
-		OverlayName:    overlayName,
-		DefaultOverlay: s.defaultOverlayName(),
-		AutoOverlay:    s.cfg.Armor.AutoOverlay,
-		TaskText:       taskText,
-		Model:          resolvedModel,
+		Enabled:            true,
+		PresetName:         presetName,
+		OverlayName:        overlayName,
+		DefaultOverlay:     s.defaultOverlayName(),
+		AutoOverlay:        s.cfg.Armor.AutoOverlay,
+		AutoSkills:         s.cfg.Armor.AutoSkills,
+		AutoSkillsMaxBytes: s.cfg.Armor.AutoSkillsMaxBytes,
+		SkillsHeader:       skillsHeader,
+		ToolNames:          toolNames,
+		TaskText:           taskText,
+		Model:              resolvedModel,
 	})
 	if s.armorConfigError != "" {
 		decision = armor.Decision{Reason: s.armorConfigError}
 	}
-	active := s.armorDecisionForTask(r, resolvedModel, taskText)
+	active := s.armorDecisionWithContext(r, resolvedModel, taskText, "", toolNames)
 	status, explanation := armorStatus(active)
 
 	response := map[string]any{
@@ -154,13 +163,44 @@ func (s *Server) handleArmorResolve(w http.ResponseWriter, r *http.Request) {
 			response["overlay_bytes"] = len(decision.Overlay.Body)
 			response["overlay_sha256"] = armor.TextSHA256(decision.Overlay.Body)
 		}
+		if decision.HasToolOverlay {
+			response["tool_overlay"] = decision.ToolOverlay.Name
+			response["tool_overlay_bytes"] = len(decision.ToolOverlay.Body)
+		}
+		if len(decision.Skills) > 0 {
+			response["skills"] = decision.Skills
+			response["skills_source"] = decision.SkillsSource
+			response["skills_bytes"] = decision.SkillsBytes
+		}
 		effective := decision.Effective()
+		response["base_bytes"] = len(decision.Preset.Body)
 		response["effective_name"] = effective.Name
 		response["bytes"] = len(effective.Body)
 		response["selection_kind"] = armorSelectionKind(decision)
 		response["body_sha256"] = armor.TextSHA256(effective.Body)
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func splitQueryToolNames(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	seen := map[string]bool{}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		name := strings.TrimSpace(p)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+		if len(out) >= 64 {
+			break
+		}
+	}
+	return out
 }
 
 // handleGetArmorPreset returns one preset, including its body.

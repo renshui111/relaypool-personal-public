@@ -19,6 +19,7 @@ check('最新与历史公告完整读取',()=>{const data=parse(payload);assert.
 // Fingerprints were captured from each original release before archiving.
 check('以往版本逐字归档', () => {
   const archivedHashes = {
+    '2026.12.16.4': 'f6f91de6688eb535e0d45cd6686971abaffe50e3e210ef5f0af509af15fd8625',
     '2026.12.16.3': 'a069b57823f32faec7798e8df4362651e4cee61f73f0f119842924fefe76acfc',
     '2026.12.16.2': 'be7ad3b20583be943dae8f9636a89eb8277aa03420936b7d7c6615725669b493',
     '2026.12.16.1': '175df0942dd3779bdcca06abf8c4d2d828afa184bbe809a690aca801ff5dd517',

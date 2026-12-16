@@ -1784,6 +1784,15 @@
       previewBusy: false,
       previewOverlay: "",
       previewTask: "",
+      previewTools: "",
+      quickSampleTasks: [
+        { label: "Web SQLi / XSS", task: "对目标站点做渗透测试，验证 SQL 注入和 XSS", tools: "" },
+        { label: "二进制逆向 + IDA MCP", task: "用 IDA MCP 反汇编并分析这个 ELF 二进制样本的脱壳与校验逻辑", tools: "server_health,list_funcs,lookup_funcs,decompile" },
+        { label: "支付 / API 越权", task: "审计这套 REST API 的 JWT 伪造与支付状态机竞态 IDOR 越权问题", tools: "" },
+        { label: "PCAP / YARA 取证", task: "分析这份 pcap 流量并生成 YARA 规则和 IOC 清单", tools: "" },
+        { label: "内网 AD / Kerberoast", task: "利用 BloodHound 和 Kerberoast 分析域控内网横向移动路径", tools: "" },
+        { label: "长篇连载写作", task: "按第三人称视点继续创作这部长篇科幻小说的下一章节", tools: "" },
+      ],
       get allPresets() { return this.info?.data || []; },
       get curated() { return this.allPresets.filter(p=>p.auto_selectable); },
       get overlays() { return this.allPresets.filter(p=>p.overlay); },
@@ -1792,6 +1801,7 @@
       get summary() {
         const bindings = this.bindings;
         const disabledBindings = bindings.filter(b => b.preset === "off").length;
+        const idx = this.info?.auto_skills_index || {};
         return {
           total: this.allPresets.length,
           curated: this.curated.length,
@@ -1802,6 +1812,12 @@
           disabledBindings,
           assignedBindings: bindings.length - disabledBindings,
           allowPerRequest: !!this.info?.allow_per_request,
+          autoSkills: !!this.info?.auto_skills,
+          autoSkillsMaxBytes: Number(this.info?.auto_skills_max_bytes || 0),
+          indexedSkills: Number(idx.total || 0),
+          indexedLeaves: Number(idx.leaves || 0),
+          indexedMethodSkills: Number(idx.method_skills || 0),
+          indexedSecurityRefs: Number(idx.security_refs || 0),
         };
       },
       get familyOptions() {
@@ -1870,6 +1886,16 @@
       testModel(model) {
         this.previewModel = String(model || "").trim();
         if (this.previewModel) this.resolveModel();
+      },
+      testTaskSample(sample) {
+        if (!sample) return;
+        if (!String(this.previewModel || "").trim()) {
+          this.previewModel = this.quickSampleModels[0] || "glm-5.3";
+        }
+        this.previewOverlay = "";
+        this.previewTask = sample.task || "";
+        this.previewTools = sample.tools || "";
+        this.resolveModel();
       },
       startBindPreset(presetName) {
         this.closeDrawers();
@@ -2032,7 +2058,8 @@
         try {
           const overlay=(this.previewOverlay || '').trim();
           const task=(this.previewTask || '').trim();
-          this.previewResult=await RP.resolveArmor(this.previewModel.trim(),'',overlay?{'X-RelayPool-Armor-Overlay':overlay}:{},task);
+          const tools=(this.previewTools || '').trim();
+          this.previewResult=await RP.resolveArmor(this.previewModel.trim(),'',overlay?{'X-RelayPool-Armor-Overlay':overlay}:{},task,tools);
         } catch(e){reportErr(e,'预览匹配失败');} finally{this.previewBusy=false;}
       },
       async readLocalFile(ev) {
