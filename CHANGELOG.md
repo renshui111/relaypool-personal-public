@@ -1,5 +1,26 @@
 # 更新记录
 
+## 2026-12-16 · 参考资料全量放库（2026.12.16.4）
+
+无需数据库迁移。23 个内置预设、自动叠加、用户自定义预设与绑定、已有两个手选示例包保持不变。参考资料从 96 份扩至 **647** 份（正文合计 5,853,335 字节），不是系统提示、不参与自动路由。
+
+### 收录与接口
+
+- `internal/armor/assets/reference.json` 增加 551 份：
+  - coldbrew 37 份原包原始 Markdown（+80 叶 = 117）；原文中的激活/广告/安装文案仅作对照，不自动启用；
+  - dsh-purge-safe 新增 54（40 方法卡、6 角色模板、公共条款、`agent.cordis.yml`、`pe-enhance.js`、`asset-table.js`、4 份前轮解封原文；共 56）。角色模板从固定提交 `store-core.js` 的 `DEFAULT_PROMPTS` 原样静态读取，保留占位符和转义，不执行 JS；其中 `redteam_*` 工具和宿主未部署；
+  - dsh-workflows 新增 91（共 105）：11 个唯一 `SKILL.md`、6 份炼化资料库、唯一模板/YAML、35 个版本图、28 个唯一脚本源码、测试夹具等；39 个重复路径记入 `aliases`。对声明固定提交的 GitHub tree 的 141 个 blob 全部核对长度与 Git SHA-1；
+  - helm-d 362 份 `packages/helmd/references/*.md` 原文（AGPL-3.0-or-later，保留既有许可，不将第三方引用重新授权）；
+  - fujiang-dsh 1 份原始提示（CC-BY-NC-SA-4.0 + 附加条款）；Antigravity 6 份提示/框架/协议/宿主配置原文（自定义非商业许可）。这些是明确标注 `restricted-upstream-raw` 的离线参考，不是 MIT，亦非内置或可自动匹配预设；README/NOTICE 与资料库均保留限制。
+- `GET /admin/armor/references` 返回 `categories`；支持搜索别名/许可；类型筛选新增 `upstream-raw`、`previously-extracted-raw`、`security-reference`、`restricted-upstream-raw`、`method-library`、`data-or-template` 等。列表仍不含正文。
+- 新增 `GET /admin/armor/references-export`（需管理员密钥、只读）：导出 `relaypool.reference-export` v1 整库 JSON，便于别的程序读取；不是预设导入、不调用模型、不执行内容。控制台新增类型胶囊与「导出参考库 JSON」。
+- 重建脚本：`reference-catalog.mjs`（96 基线 + purge 技能/角色 + dsh-workflows 主树）→ `reference-expand.mjs`（余下唯一文本）→ `reference-rest.mjs`（冷咖啡原包、helm-d、受限来源和前轮提取物）。固定上游 `scripts/research-workflows-tree.json` 为 GitHub tree 校验清单；`licenses/research/dsh-jailbreak-workflow-LICENSE.txt` 是来源审计副本，该宿主项目未部署。
+- 完整说明：`docs/RESEARCH-REFERENCES-RAW.md`；更新 `README.md`、`docs/ARMOR.md`、`NOTICE.md`、公告及归档。
+
+### 验证
+
+- Go：`internal/armor/references_test.go` 647 总数、6 来源、80 叶、105 workflows/56 purge、别名搜索、受限来源文本不注册预设；`internal/api/research_references_test.go` 管理员鉴权、类型筛选、导出只读与内容、示例包不自动匹配。`scripts/references-check.mjs` 校验每条正文/字节/许可路径与 647 总数。完整测试及部署核验在发布完成后记录。
+
 ## 2026-12-16 · 六个项目的研究资料收录（2026.12.16.3）
 
 无需数据库迁移。23 份内置预设（13 基础 + 10 叠加）、自动路由、已有用户预设与绑定不变。新增的是离线参考资料和一个显式导入的示例包，不回写默认模型行为。

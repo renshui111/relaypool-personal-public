@@ -2351,11 +2351,16 @@
                 <input type="text" class="arm-search" v-model="armor.refQuery" placeholder="搜索名称、编号、来源或说明…" aria-label="搜索研究参考资料">
                 <button type="submit" class="btn small" :disabled="armor.refLoading">搜索</button>
                 <button type="button" class="btn small" v-if="armor.refQuery || armor.refSource || armor.refCategory" @click="armor.refQuery=''; armor.refSource=''; armor.refCategory=''; armor.loadReferences()">清空筛选</button>
+                <button type="button" class="btn small" @click="armor.exportReferences()" :disabled="armor.refBusy">导出参考库 JSON</button>
               </form>
               <p class="note info" style="margin:0">{{ armor.refNotice || '参考文本仅供查阅，不自动参与模型请求。' }}</p>
               <div class="arm-fam-rail" role="group" aria-label="按来源筛选参考资料">
                 <button type="button" class="arm-fam-pill" :class="{'is-active': !armor.refSource}" @click="armor.setReferenceSource('')">全部来源 <em>{{ armor.refSources.length }}</em></button>
                 <button type="button" class="arm-fam-pill" v-for="s in armor.refSources" :key="s.id" :class="{'is-active': armor.refSource===s.id}" @click="armor.setReferenceSource(s.id)"><span>{{ s.name }}</span></button>
+              </div>
+              <div class="arm-fam-rail" role="group" aria-label="按资料类型筛选">
+                <button type="button" class="arm-fam-pill" :class="{'is-active': !armor.refCategory}" @click="armor.setReferenceCategory('')">全部类型</button>
+                <button type="button" class="arm-fam-pill" v-for="c in armor.refCategories" :key="c" :class="{'is-active': armor.refCategory===c}" @click="armor.setReferenceCategory(c)">{{ armor.referenceCategoryLabel(c) }}</button>
               </div>
             </div>
             <div class="note error" role="alert" v-if="armor.refError">{{ armor.refError }}</div>
@@ -2367,7 +2372,7 @@
                   <div><span class="badge">{{ armor.referenceCategoryLabel(d.category) }}</span> <b>{{ d.title }}</b></div>
                   <button type="button" class="btn small" @click="armor.openReference(d.id)">查看正文</button>
                 </div>
-                <div class="arm-ref-meta"><code>{{ d.id }}</code> · {{ armor.referenceSourceName(d.source_id) }} · {{ d.bytes }} 字节 · SHA <code>{{ armor.shortHash(d.sha256) }}</code></div>
+                <div class="arm-ref-meta"><code>{{ d.id }}</code> · {{ armor.referenceSourceName(d.source_id) }} · {{ armor.referenceCategoryLabel(d.category) }} · {{ d.bytes }} 字节 · SHA <code>{{ armor.shortHash(d.sha256) }}</code></div>
                 <p class="dim">{{ d.note }}</p>
               </article>
             </div>

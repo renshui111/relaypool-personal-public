@@ -60,6 +60,9 @@ func TestReferenceEndpointsAreReadOnlyAndListOmitsBodies(t *testing.T) {
 	if err := json.Unmarshal(r.Body.Bytes(), &list); err != nil || list.Total == 0 || len(list.Sources) != 6 || list.Notice == "" {
 		t.Fatalf("bad catalogue response: %v", err)
 	}
+	if list.Total != 647 {
+		t.Fatalf("catalogue total = %d, want 647", list.Total)
+	}
 	for _, d := range list.Documents {
 		if d.Body != "" {
 			t.Fatal("list response contains a full document body")
@@ -83,11 +86,37 @@ func TestReferenceEndpointsAreReadOnlyAndListOmitsBodies(t *testing.T) {
 	if r = callComplete(t, s, "GET", "/admin/armor/references?q="+strings.Repeat("a", 129), ""); r.Code != 400 {
 		t.Fatalf("oversized query = %d, want 400", r.Code)
 	}
+	r = callComplete(t, s, "GET", "/admin/armor/references?category=restricted-upstream-raw", "")
+	if r.Code != 200 || strings.Contains(r.Body.String(), `"body"`) {
+		t.Fatalf("restricted reference filter leaked body or failed: %d", r.Code)
+	}
+	var restricted []armor.ReferenceDocument
+	if json.Unmarshal(r.Body.Bytes(), &restricted) != nil {
+		// The endpoint envelope has documents/total/categories, not a bare array.
+		var wrapped struct {
+			Documents []armor.ReferenceDocument `json:"documents"`
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &wrapped); err != nil {
+			t.Fatal(err)
+		}
+		restricted = wrapped.Documents
+	}
+	if len(restricted) != 7 || restricted[0].SourceID == "helm-d" {
+		t.Fatalf("restricted references = %d", len(restricted))
+	}
+	r = callComplete(t, s, "GET", "/admin/armor/references-export", "")
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"relaypool.reference-export"`) || !strings.Contains(r.Body.String(), `"total":647`) {
+		t.Fatalf("export response invalid: %d", r.Code)
+	}
+	// Export is read-only: it returns the reviewed data, not a route to add it.
+	if r = callComplete(t, s, "PUT", "/admin/armor/references-export", `{}`); r.Code == 200 {
+		t.Fatal("export endpoint accepted a write")
+	}
 }
 
 func TestReferenceEndpointsRequireAdminAuthentication(t *testing.T) {
 	s := newTestServerNoAdapter(t)
-	for _, path := range []string{"/admin/armor/references", "/admin/armor/references/dsh-purge-pe-official"} {
+	for _, path := range []string{"/admin/armor/references", "/admin/armor/references/dsh-purge-pe-official", "/admin/armor/references-export"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, req)

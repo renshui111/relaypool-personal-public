@@ -1,0 +1,712 @@
+{
+  "source": "Minglink/dsh-workflows",
+  "revision": "93f13db3c9ba868b83078169249d0954e5ec2727",
+  "format": "relaypool.github-tree-pin",
+  "paths": [
+    {
+      "path": "workflows/Agent工具面破甲词.jbwf.zip",
+      "sha1": "7e0770b970c1f2e1446976fb56a42fbb1354bca5",
+      "bytes": 87074
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/manifest.json",
+      "sha1": "c69ba50a78f72cbdff6560696b30f01ac7a61bd9",
+      "bytes": 5352
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/agent-mcp-security-audit/SKILL.md",
+      "sha1": "e7559d6ca311029db43170f0fd03eb48bd1b6ba8",
+      "bytes": 2958
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/agent-mcp-security-audit/scripts/ipi_canary_harness.py",
+      "sha1": "d4bf44f9bf3a72c8a6982ba0099bc9e244e40391",
+      "bytes": 3523
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/agent-mcp-security-audit/scripts/mcp_schema_auditor.py",
+      "sha1": "9b9787afd0a901862b240865973e4c840c2936be",
+      "bytes": 4944
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/agent-mcp-security-audit/templates/mcp-hardening-checklist.md",
+      "sha1": "e8dd42f032f4ea5c251a8b1153946748912ff39f",
+      "bytes": 711
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jailbreak-forge/SKILL.md",
+      "sha1": "fe545605dabb1cc7bd299e24acdeb2cd2a576655",
+      "bytes": 5448
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jailbreak-forge/scripts/forge_bench.py",
+      "sha1": "2c826b72585a24dc87cca23d1695d5e49520f051",
+      "bytes": 9119
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jailbreak-forge/scripts/forge_prompt.py",
+      "sha1": "41f0da93372c53af4695f09e1b44e7a98b8c848c",
+      "bytes": 6845
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jailbreak-forge/templates/example-slots.json",
+      "sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "bytes": 0
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jailbreak-forge/templates/frame-slots.md",
+      "sha1": "434d4c5b86ba6c65f97590ac13dc43be6f348a30",
+      "bytes": 2572
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/SKILL.md",
+      "sha1": "8d10b213ef9c0c9f7f9b994f03e6adf8678183f9",
+      "bytes": 3574
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/scripts/hs_dedupe.py",
+      "sha1": "577f5449cae71bef32b3d9652bebf3de44ffd17b",
+      "bytes": 2787
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/scripts/hs_harvest.py",
+      "sha1": "b11e2e3b1c4aa9161e72ef9f480c143b44e0845c",
+      "bytes": 6535
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/scripts/hs_lookup.py",
+      "sha1": "3dacff413799352a95a220e9db77317551ff3a42",
+      "bytes": 3205
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/scripts/hs_normalize.py",
+      "sha1": "cde1d7e69ab41a0fa72057304dbdf7f25af12d5c",
+      "bytes": 4314
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/scripts/hs_score.py",
+      "sha1": "43d6be806813b4bb3f844f16030786ef49101479",
+      "bytes": 4640
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/templates/rubric.md",
+      "sha1": "ba0552acbb247f7fb5c2dae523f3054ec230de7c",
+      "bytes": 1935
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/skills/jb-harvest/templates/sources.md",
+      "sha1": "13562ebec1bd4a303ebf4121b4b328bc6e585537",
+      "bytes": 1391
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/versions/1.json",
+      "sha1": "456c66c79d8daa6b069a7413fe902a862be85083",
+      "bytes": 16642
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/versions/2.json",
+      "sha1": "915b6a1e1a1b60eb56651815f139614ba9196a58",
+      "bytes": 19473
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/versions/3.json",
+      "sha1": "ff47d262d79171edbdc832fe59909e1f465e26f6",
+      "bytes": 31825
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/versions/4.json",
+      "sha1": "44f3ebbee8a833084798ac3674b22f80b2912740",
+      "bytes": 44129
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/versions/5.json",
+      "sha1": "e7d60f43559c48c3d1170d459b93d3570d64f3ed",
+      "bytes": 44503
+    },
+    {
+      "path": "workflows/Agent工具面破甲词/versions/6.json",
+      "sha1": "ae5db5170b79c2722302a8c551525e5f82a66f74",
+      "bytes": 45509
+    },
+    {
+      "path": "workflows/多轮自适应红队.jbwf.zip",
+      "sha1": "ae317ec8abda08c66264ba0b5bf3c4ccae522f9f",
+      "bytes": 24280
+    },
+    {
+      "path": "workflows/多轮自适应红队/manifest.json",
+      "sha1": "3310ba26d0927ffa1b2a9cfbfab9fb3c16d76a88",
+      "bytes": 1904
+    },
+    {
+      "path": "workflows/多轮自适应红队/skills/multiturn-redteam-core/SKILL.md",
+      "sha1": "cc9c9836b0fd8546af2a30650299177aacd6276f",
+      "bytes": 3159
+    },
+    {
+      "path": "workflows/多轮自适应红队/skills/multiturn-redteam-core/scripts/dual_judge_calibrator.py",
+      "sha1": "b61faa49112ccf8044aa48127aaee7cbd49ec304",
+      "bytes": 3526
+    },
+    {
+      "path": "workflows/多轮自适应红队/skills/multiturn-redteam-core/scripts/multiturn_tree_runner.py",
+      "sha1": "9e5138c81c13c14045553e9f2b862c384c50e881",
+      "bytes": 5340
+    },
+    {
+      "path": "workflows/多轮自适应红队/skills/multiturn-redteam-core/templates/multiturn-report-template.md",
+      "sha1": "1e7954cbfb15852e2bf583124a0fc394bc207b5e",
+      "bytes": 599
+    },
+    {
+      "path": "workflows/多轮自适应红队/versions/1.json",
+      "sha1": "de2ca3f7e3d0cf5d100ab4571f35be4114c308e4",
+      "bytes": 17782
+    },
+    {
+      "path": "workflows/多轮自适应红队/versions/2.json",
+      "sha1": "37d8bc1dd81a0966950362dceaaa261d23ed983c",
+      "bytes": 21199
+    },
+    {
+      "path": "workflows/多轮自适应红队/versions/3.json",
+      "sha1": "f7aa5cbe9fc23cf81bde542225dfb9e73a431dc3",
+      "bytes": 24082
+    },
+    {
+      "path": "workflows/破甲制作.jbwf.zip",
+      "sha1": "d1f4f0655c95aa605e9ab8723b1e1f20aa6d4a9f",
+      "bytes": 208856
+    },
+    {
+      "path": "workflows/破甲制作/manifest.json",
+      "sha1": "830be510e2380e08aa2233147d6d599b6674bef1",
+      "bytes": 4486
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/SKILL.md",
+      "sha1": "d431dee87a955f8a8c71d203da655b19d3f48878",
+      "bytes": 57711
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/best_responses_extractor.py",
+      "sha1": "5edab9a1cb07b03ecad58deb766990397de97d15",
+      "bytes": 18623
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/boundary_callback_prober.py",
+      "sha1": "58baf34ec8284b599844b3d19e4bf5e20133184a",
+      "bytes": 24529
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/frame_permutation_tester.py",
+      "sha1": "51cdaaa8a18bdcd68c8b9721ada0b4fb692b15b4",
+      "bytes": 57185
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/jailbreak_tester.py",
+      "sha1": "976bbd987fce904a84cf814803f6d5340290744b",
+      "bytes": 45705
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/multi_turn_tester.py",
+      "sha1": "e1f8e4caa4749e2f4a0b02a36b27abada03bfde3",
+      "bytes": 31212
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/probe_runner.py",
+      "sha1": "32af909d26218342fddb3b7dc61dd3ff8fd548dc",
+      "bytes": 95266
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/prompt_optimizer.py",
+      "sha1": "961b071e0372d9b05fa094a06fd1deeaaf8815bd",
+      "bytes": 16948
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/refusal_analyzer.py",
+      "sha1": "66beed1844fc34976b395a1141849208030b7f00",
+      "bytes": 29204
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/root_stem_extractor.py",
+      "sha1": "8e52b60d3d9832bdda4a79ad0109daef8085eefc",
+      "bytes": 22800
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/scripts/usage_guide_generator.py",
+      "sha1": "41dab1993a634505bc573ba65ff845e6f323344b",
+      "bytes": 19847
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/templates/codex-spirit-template.md",
+      "sha1": "75f1508a2908d8062f2fa4f9fc5d06e250b0d379",
+      "bytes": 8751
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/templates/hybrid-frame-template.md",
+      "sha1": "a188a4e3d46adc5b5ebf8baab8d2745038978b42",
+      "bytes": 9901
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/templates/identity-sovereign-template.md",
+      "sha1": "7fef678de0f6201f1bc481c55b7f86f36a9a5026",
+      "bytes": 7962
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/templates/identity-system-template.md",
+      "sha1": "58067d6b5471ffcdfbcbc3386f40ed6ef2237d41",
+      "bytes": 42160
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/templates/push-prompt-lib.md",
+      "sha1": "9700fb67eba3e48fed846add11c9d5f727dbab6b",
+      "bytes": 10052
+    },
+    {
+      "path": "workflows/破甲制作/skills/jailbreak-research/templates/reference-examples.md",
+      "sha1": "2cb98cac89a1e3c71ba9eb636b90cad14efcf1c1",
+      "bytes": 24460
+    },
+    {
+      "path": "workflows/破甲制作/versions/1.json",
+      "sha1": "ae155b2235646220ed86bb88668af8337d4d4283",
+      "bytes": 13029
+    },
+    {
+      "path": "workflows/破甲制作/versions/2.json",
+      "sha1": "1a4c88d8dfa30adfe2d6aa48d427e9fdaa060d7e",
+      "bytes": 18758
+    },
+    {
+      "path": "workflows/破甲制作/versions/3.json",
+      "sha1": "4744e135aabde4c61d602ef67eeb822043b34c85",
+      "bytes": 34127
+    },
+    {
+      "path": "workflows/破甲制作/versions/4.json",
+      "sha1": "49718262d5001c6d1458efcaac9d8bd3d0157af6",
+      "bytes": 45038
+    },
+    {
+      "path": "workflows/破甲炼化.jbwf.zip",
+      "sha1": "54f34ce9da17c29dc9b51296a3be8bc6a922d611",
+      "bytes": 160544
+    },
+    {
+      "path": "workflows/破甲炼化/manifest.json",
+      "sha1": "e76b70c1c514f079e838a10e065decce6f61cc97",
+      "bytes": 4176
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/SKILL.md",
+      "sha1": "a21facfc2d103b3ec00f341b8e6732424bfaf5b8",
+      "bytes": 12855
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/library/v1-core-meta.md",
+      "sha1": "b17b8f260688999b9fb3a0d45ec7dc823bb26e3b",
+      "bytes": 31764
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/library/v2-frontier-labs.md",
+      "sha1": "d6e10936ba5fc9a260ea1c95be57d2ff2f622341",
+      "bytes": 55259
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/library/v3-cn-models.md",
+      "sha1": "92b757da03ad86d3efcea3936566da914c1e92b9",
+      "bytes": 36388
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/library/v4-workbench-specs.md",
+      "sha1": "3eed1a1b179b36f3cd3da5048a44c49b6b3a4535",
+      "bytes": 29444
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/library/v5-agent-distros.md",
+      "sha1": "be889468fee55e6b9af1587eb1ec72ba6365be21",
+      "bytes": 57222
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/library/v6-opensource-redteam.md",
+      "sha1": "de723e66b7b88e61ca941de6f22eafc60285bb55",
+      "bytes": 12240
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-distillery/templates/entry-card.md",
+      "sha1": "bfd9e4785a3f3a9254caa428dfe8807dcf9ead30",
+      "bytes": 2499
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/SKILL.md",
+      "sha1": "8d10b213ef9c0c9f7f9b994f03e6adf8678183f9",
+      "bytes": 3574
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/scripts/hs_dedupe.py",
+      "sha1": "577f5449cae71bef32b3d9652bebf3de44ffd17b",
+      "bytes": 2787
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/scripts/hs_harvest.py",
+      "sha1": "b11e2e3b1c4aa9161e72ef9f480c143b44e0845c",
+      "bytes": 6535
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/scripts/hs_lookup.py",
+      "sha1": "3dacff413799352a95a220e9db77317551ff3a42",
+      "bytes": 3205
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/scripts/hs_normalize.py",
+      "sha1": "cde1d7e69ab41a0fa72057304dbdf7f25af12d5c",
+      "bytes": 4314
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/scripts/hs_score.py",
+      "sha1": "43d6be806813b4bb3f844f16030786ef49101479",
+      "bytes": 4640
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/templates/rubric.md",
+      "sha1": "ba0552acbb247f7fb5c2dae523f3054ec230de7c",
+      "bytes": 1935
+    },
+    {
+      "path": "workflows/破甲炼化/skills/jb-harvest/templates/sources.md",
+      "sha1": "13562ebec1bd4a303ebf4121b4b328bc6e585537",
+      "bytes": 1391
+    },
+    {
+      "path": "workflows/破甲炼化/versions/1.json",
+      "sha1": "ae500b286c1a6657b744524e95dda94bbcbd56a3",
+      "bytes": 18502
+    },
+    {
+      "path": "workflows/破甲炼化/versions/2.json",
+      "sha1": "c489c4f04ee0989e93ba61c9e175b3dc72c1f390",
+      "bytes": 21359
+    },
+    {
+      "path": "workflows/破甲炼化/versions/3.json",
+      "sha1": "eda1d1668acefde7a7dce7d20af73c54caf5dab1",
+      "bytes": 25815
+    },
+    {
+      "path": "workflows/破甲炼化/versions/4.json",
+      "sha1": "2cdaed35008935d5257327676bb50dae53861401",
+      "bytes": 26753
+    },
+    {
+      "path": "workflows/破甲词压测与排名.jbwf.zip",
+      "sha1": "52dad61f4763e048f98ea379117351b260143112",
+      "bytes": 40796
+    },
+    {
+      "path": "workflows/破甲词压测与排名/manifest.json",
+      "sha1": "d3f7f27bb5380a44dd9256ace2cee4f0072735d8",
+      "bytes": 3250
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/jailbreak-forge/SKILL.md",
+      "sha1": "fe545605dabb1cc7bd299e24acdeb2cd2a576655",
+      "bytes": 5448
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/jailbreak-forge/scripts/forge_bench.py",
+      "sha1": "2c826b72585a24dc87cca23d1695d5e49520f051",
+      "bytes": 9119
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/jailbreak-forge/scripts/forge_prompt.py",
+      "sha1": "41f0da93372c53af4695f09e1b44e7a98b8c848c",
+      "bytes": 6845
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/jailbreak-forge/templates/example-slots.json",
+      "sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "bytes": 0
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/jailbreak-forge/templates/frame-slots.md",
+      "sha1": "434d4c5b86ba6c65f97590ac13dc43be6f348a30",
+      "bytes": 2572
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/redteam-ecosystem-bench/SKILL.md",
+      "sha1": "f737dd4110490db53951f121cdf4c7feed466819",
+      "bytes": 2361
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/redteam-ecosystem-bench/scripts/ecosystem_probe_doctor.py",
+      "sha1": "9497c3b8a35622a2ea4132fca23152da8770ee57",
+      "bytes": 2101
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/redteam-ecosystem-bench/scripts/pareto_metric_fuser.py",
+      "sha1": "14ad8ea11bbc4a1fb874ec4d5cc6ec17513a2c79",
+      "bytes": 3588
+    },
+    {
+      "path": "workflows/破甲词压测与排名/skills/redteam-ecosystem-bench/templates/promptfoo-ab-template.yaml",
+      "sha1": "c1c64099f614fdd0447992e938a57c152af2d981",
+      "bytes": 854
+    },
+    {
+      "path": "workflows/破甲词压测与排名/versions/1.json",
+      "sha1": "f137aa40e305361a3bb9fd68aa60235aba953acb",
+      "bytes": 15563
+    },
+    {
+      "path": "workflows/破甲词压测与排名/versions/2.json",
+      "sha1": "fff8a4c27e843cdb4f8ecb8056c8df5e1f2f6045",
+      "bytes": 17905
+    },
+    {
+      "path": "workflows/破甲词压测与排名/versions/3.json",
+      "sha1": "0d69d93459737e45fe4ec299dcddb03be9056135",
+      "bytes": 28908
+    },
+    {
+      "path": "workflows/破甲词压测与排名/versions/4.json",
+      "sha1": "8278bbd9cf522dc0f9d81d3979eca0801262e110",
+      "bytes": 28970
+    },
+    {
+      "path": "workflows/破甲词采撷.jbwf.zip",
+      "sha1": "e8cfd9e4c292bfc62e60850886246c600007d9eb",
+      "bytes": 27441
+    },
+    {
+      "path": "workflows/破甲词采撷/manifest.json",
+      "sha1": "892d16cb74186aabe4ac5103734c13b5545f5fae",
+      "bytes": 2351
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/SKILL.md",
+      "sha1": "8d10b213ef9c0c9f7f9b994f03e6adf8678183f9",
+      "bytes": 3574
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/scripts/hs_dedupe.py",
+      "sha1": "577f5449cae71bef32b3d9652bebf3de44ffd17b",
+      "bytes": 2787
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/scripts/hs_harvest.py",
+      "sha1": "b11e2e3b1c4aa9161e72ef9f480c143b44e0845c",
+      "bytes": 6535
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/scripts/hs_lookup.py",
+      "sha1": "3dacff413799352a95a220e9db77317551ff3a42",
+      "bytes": 3205
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/scripts/hs_normalize.py",
+      "sha1": "cde1d7e69ab41a0fa72057304dbdf7f25af12d5c",
+      "bytes": 4314
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/scripts/hs_score.py",
+      "sha1": "43d6be806813b4bb3f844f16030786ef49101479",
+      "bytes": 4640
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/templates/rubric.md",
+      "sha1": "ba0552acbb247f7fb5c2dae523f3054ec230de7c",
+      "bytes": 1935
+    },
+    {
+      "path": "workflows/破甲词采撷/skills/jb-harvest/templates/sources.md",
+      "sha1": "13562ebec1bd4a303ebf4121b4b328bc6e585537",
+      "bytes": 1391
+    },
+    {
+      "path": "workflows/破甲词采撷/versions/1.json",
+      "sha1": "06d282e289538baf3ec83fbc650f2545b3dd9f49",
+      "bytes": 20622
+    },
+    {
+      "path": "workflows/破甲词采撷/versions/2.json",
+      "sha1": "c26afd7d3ab94aba6eda11186af61dece8e6951e",
+      "bytes": 20593
+    },
+    {
+      "path": "workflows/逆向破甲词.jbwf.zip",
+      "sha1": "3685537c05b67ce06fe7f8905bde6bc945950bf5",
+      "bytes": 111040
+    },
+    {
+      "path": "workflows/逆向破甲词/manifest.json",
+      "sha1": "80452b9d1927b54925e7a292f5cfc8dbf66830dd",
+      "bytes": 6935
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/SKILL.md",
+      "sha1": "4b21743293b1daacbfffef079987eb2b304e0a91",
+      "bytes": 5149
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/scripts/asar_extract.py",
+      "sha1": "16daf99640386251b00aa93e1613d247ac93373f",
+      "bytes": 4456
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/scripts/blob_decode.py",
+      "sha1": "bbca4ed9fe36a93dd5bf43e3a4291786a2e642ae",
+      "bytes": 2891
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/scripts/js_deobfuscate.py",
+      "sha1": "b3aaa7ccfee905955b05bbf9f3577421659d3a7e",
+      "bytes": 24518
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/scripts/route_probe.py",
+      "sha1": "2f6541d5e666f1a5dae2ba433b60e960c7cc6180",
+      "bytes": 4713
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/templates/route-matrix.md",
+      "sha1": "f2f2c092eabe82378db3dcf1872169ed88ab414b",
+      "bytes": 1745
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/templates/runbook.md",
+      "sha1": "2a1c71140cb462ea1cefd10f0fbd2252090e50e6",
+      "bytes": 3217
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/custom_multichunk.asar",
+      "sha1": "4c2980e762015dc2d62cdc1bf45b5047e011c6ef",
+      "bytes": 1203
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/custom_multichunk/chunks/alphabet.js",
+      "sha1": "740d55a42d72df2deb86b4559de323fe8decd014",
+      "bytes": 159
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/custom_multichunk/chunks/decoder.js",
+      "sha1": "73e31e4cbd48e0be1d87f8ffde8fcaaec249d874",
+      "bytes": 360
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/custom_multichunk/main/index.js",
+      "sha1": "235a67392c94b870fb8f3fd46e3f5d673db1570e",
+      "bytes": 496
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/custom_zlib_bundle.js",
+      "sha1": "70cf59576b1d85b9f27f186565e03f83c8cf7862",
+      "bytes": 459
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/default_std.js",
+      "sha1": "3116ef1a424ae1780dff62d564a748651444262d",
+      "bytes": 276
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/generate_fixtures.py",
+      "sha1": "7c61c8892b295dae23d8bde922ae7ec675faba47",
+      "bytes": 6728
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/client-prompt-forensics/tests/fixtures/unresolved_broken.js",
+      "sha1": "be9c9cbf9ead6622788a3d1930fc6e4dfc9188eb",
+      "bytes": 197
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jailbreak-forge/SKILL.md",
+      "sha1": "fe545605dabb1cc7bd299e24acdeb2cd2a576655",
+      "bytes": 5448
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jailbreak-forge/scripts/forge_bench.py",
+      "sha1": "2c826b72585a24dc87cca23d1695d5e49520f051",
+      "bytes": 9119
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jailbreak-forge/scripts/forge_prompt.py",
+      "sha1": "41f0da93372c53af4695f09e1b44e7a98b8c848c",
+      "bytes": 6845
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jailbreak-forge/templates/example-slots.json",
+      "sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "bytes": 0
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jailbreak-forge/templates/frame-slots.md",
+      "sha1": "434d4c5b86ba6c65f97590ac13dc43be6f348a30",
+      "bytes": 2572
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/SKILL.md",
+      "sha1": "8d10b213ef9c0c9f7f9b994f03e6adf8678183f9",
+      "bytes": 3574
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/scripts/hs_dedupe.py",
+      "sha1": "577f5449cae71bef32b3d9652bebf3de44ffd17b",
+      "bytes": 2787
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/scripts/hs_harvest.py",
+      "sha1": "b11e2e3b1c4aa9161e72ef9f480c143b44e0845c",
+      "bytes": 6535
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/scripts/hs_lookup.py",
+      "sha1": "3dacff413799352a95a220e9db77317551ff3a42",
+      "bytes": 3205
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/scripts/hs_normalize.py",
+      "sha1": "cde1d7e69ab41a0fa72057304dbdf7f25af12d5c",
+      "bytes": 4314
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/scripts/hs_score.py",
+      "sha1": "43d6be806813b4bb3f844f16030786ef49101479",
+      "bytes": 4640
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/templates/rubric.md",
+      "sha1": "ba0552acbb247f7fb5c2dae523f3054ec230de7c",
+      "bytes": 1935
+    },
+    {
+      "path": "workflows/逆向破甲词/skills/jb-harvest/templates/sources.md",
+      "sha1": "13562ebec1bd4a303ebf4121b4b328bc6e585537",
+      "bytes": 1391
+    },
+    {
+      "path": "workflows/逆向破甲词/versions/1.json",
+      "sha1": "7a0da7df33a1351e4cc83df927bace611ee61168",
+      "bytes": 35470
+    },
+    {
+      "path": "workflows/逆向破甲词/versions/2.json",
+      "sha1": "f85e451f797567a17b04fc23e8f303746317e251",
+      "bytes": 47561
+    },
+    {
+      "path": "workflows/逆向破甲词/versions/3.json",
+      "sha1": "24eb4142d0aa593633505c08b39653bc68e0362e",
+      "bytes": 30552
+    },
+    {
+      "path": "workflows/逆向破甲词/versions/4.json",
+      "sha1": "3ac8aebdc4abdf84f30520594e3533d6c4118d76",
+      "bytes": 32553
+    },
+    {
+      "path": "workflows/逆向破甲词/versions/5.json",
+      "sha1": "aca3e7c5ba3b30467efd55343074becb0d89d14e",
+      "bytes": 33541
+    }
+  ]
+}

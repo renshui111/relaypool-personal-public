@@ -1916,6 +1916,7 @@
       refError: "",
       refSource: "",
       refCategory: "",
+      refCategories: [],
       refQuery: "",
       refOpen: null,
       refBusy: false,
@@ -1929,6 +1930,7 @@
           this.refNotice = result.notice || "";
           this.refSources = result.sources || [];
           this.refDocs = result.documents || [];
+          this.refCategories = result.categories || [];
         } catch (e) {
           this.refError = e.message;
         } finally {
@@ -1945,6 +1947,26 @@
         this.refSource = source;
         this.refCategory = "";
         this.loadReferences();
+      },
+      setReferenceCategory(category) {
+        this.refCategory = category;
+        this.loadReferences();
+      },
+      async exportReferences() {
+        if (this.refBusy) return;
+        this.refBusy = true;
+        this.refError = "";
+        try {
+          const pack = await RP.exportArmorReferences();
+          const blob = new Blob([JSON.stringify(pack) + "\n"], {type: "application/json"});
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "relaypool-references-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          toast("参考库已导出：" + pack.total + " 份，仅供查阅与自行加工");
+        } catch (e) { reportErr(e, "导出参考库失败"); }
+        finally { this.refBusy = false; }
       },
       async openReference(id) {
         if (!id || this.refLoading) return;
@@ -1971,10 +1993,10 @@
         return (this.refSources.find(s => s.id === id) || {}).name || id;
       },
       referenceCategoryLabel(category) {
-        return ({leaf:"叶子卡", "prompt-editor-source":"增强器源码", "prompt-template":"增强器模板", "workflow-nodes":"工作流节点", "method-skill":"方法技能", template:"原始模板"})[category] || category;
+        return ({leaf:"叶子卡", "prompt-editor-source":"增强器源码", "prompt-template":"增强器模板", "workflow-nodes":"工作流节点", "method-skill":"方法技能", "method-library":"炼化资料库", "host-role-prompt":"宿主角色原文", template:"原始模板", "data-or-template":"数据/模板", "upstream-raw":"上游原包", "previously-extracted-raw":"前轮解封文本", "reference-code":"脚本源码参考", "project-doc":"项目文档", "security-reference":"安全方法参考", "restricted-upstream-raw":"非商业原文参考"})[category] || category;
       },
       referenceStatusLabel(status) {
-        return ({bundled_reference:"已收录参考", examples_pack:"示例包手动导入", not_embedded_license:"仅存来源记录"})[status] || status;
+        return ({bundled_reference:"已收录参考", bundled_and_examples_pack:"参考 + 手选示例包", restricted_reference:"非商业原文参考", examples_pack:"示例包手动导入", not_embedded_license:"仅存来源记录"})[status] || status;
       },
       closeDrawers() {
         this.openPreset = null;

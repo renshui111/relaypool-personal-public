@@ -213,6 +213,7 @@
       return request("GET", "/admin/armor/references" + (suffix ? "?" + suffix : ""));
     },
     getArmorReference: id => request("GET", "/admin/armor/references/" + encodeURIComponent(id)),
+    exportArmorReferences: () => request("GET", "/admin/armor/references-export"),
     importArmor: (name, body, hash) => request("PUT", "/admin/armor/" + encodeURIComponent(name), body, editHeaders(hash)),
     deleteArmor: (name, hash) => request("DELETE", "/admin/armor/" + encodeURIComponent(name), undefined, editHeaders(hash)),
     bindArmor: (model, preset, hash) => request("PUT", "/admin/armor/bindings", {model, preset}, editHeaders(hash)),

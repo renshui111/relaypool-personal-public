@@ -15,7 +15,7 @@ const official = catalog.documents.find(d => d.id === 'dsh-purge-pe-official');
 
 test('参考资料逐条正文摘要、许可和来源一致', () => {
   assert.equal(catalog.format, 'relaypool.reference-catalog');
-  assert.equal(catalog.documents.length, 96);
+  assert.equal(catalog.documents.length, 647);
   assert.equal(catalog.sources.length, 6);
   const ids = new Set();
   for (const d of catalog.documents) {
@@ -28,10 +28,10 @@ test('参考资料逐条正文摘要、许可和来源一致', () => {
     if (d.notice_file) assert.ok(read(d.notice_file).length > 0, d.id);
     assert.ok(catalog.sources.some(s => s.id === d.source_id), d.id);
   }
-  // Not redistributed: only attribution/license records, no document bodies.
-  for (const id of ['fujiang-dsh', 'antigravity', 'helm-d']) {
-    assert.ok(!catalog.documents.some(d => d.source_id === id), id);
-  }
+  // Explicitly licensed raw references stay clearly labelled and separate.
+  assert.equal(catalog.documents.filter(d => d.source_id === 'helm-d').length, 362);
+  assert.equal(catalog.documents.filter(d => d.category === 'restricted-upstream-raw').length, 7);
+  for (const d of catalog.documents) if (d.source_id === 'helm-d' || d.category === 'restricted-upstream-raw') assert.notEqual(d.license, 'MIT');
   assert.deepEqual(catalog.sources.find(s => s.id === 'coldbrew').revision, 'a01f86dfa1e34a95ffe60e6cf9ccb44d1d1aabca');
   assert.deepEqual(catalog.sources.find(s => s.id === 'dsh-purge-safe').revision, '669d6b79fe16ce1aed6b4151f5e8e20c80f8031a');
   assert.deepEqual(catalog.sources.find(s => s.id === 'dsh-workflows').revision, '93f13db3c9ba868b83078169249d0954e5ec2727');

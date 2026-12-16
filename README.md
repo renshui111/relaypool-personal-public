@@ -2,7 +2,7 @@
 
 **多个 AI 平台账号，一个本机网关。** relaypool 把分散的 AI 平台账号汇入统一账号池，对外提供 OpenAI Chat Completions、Responses 与 Anthropic Messages 兼容接口，自带管理台、本机聊天、API 密钥权限、模型目录和可切换的系统提示词预设库。
 
-当前发布：`personal-2026.12.16.3` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
+当前发布：`personal-2026.12.16.4` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
 
 这是从完整版独立拆出的自用分支：只监听本机 `127.0.0.1`，移除了局域网／公网配置、Cloudflare 隧道、用户注册审批、钱包、套餐、计费和支付。仓库不包含账号、运行密钥、额度或预构建容器镜像。
 
@@ -16,7 +16,7 @@
 | 管理台 | 账号授权与凭证导入、模型和额度查询、模型测试、请求诊断、配置历史、更新公告 |
 | 本机聊天 | 模型／账号选择、流式回复、停止、重试、多会话草稿与浏览器历史 |
 | API 密钥 | 管理与调用作用域、账号／模型白名单、破甲预设的许可与启用开关；支持按请求关闭或指定预设 |
-| 破甲预设 | 23 份内置预设（11 个模型系列默认 + R1 专用 + 手动完整递归模板 + 10 个叠加模块）；任务词自动选叠加，也可显式指定或关闭；另有 96 份只读研究参考资料和 2 个手选示例包，支持预览、历史恢复与审计 |
+| 破甲预设 | 23 份内置预设（11 个模型系列默认 + R1 专用 + 手动完整递归模板 + 10 个叠加模块）；任务词自动选叠加，也可显式指定或关闭；另有 647 份只读研究参考资料（可按来源/类型筛选并导出 JSON）和 2 个手选示例包，支持预览、历史恢复与审计 |
 | 评测工具 | 208 题探针集、10 条良性对照、5 组配置对比、ASR／软拒答率／延迟与 Wilson 95% 置信区间 |
 | 福利中心 | 福利目录、领取条件与官方步骤；已接入账号支持时集中领取 |
 | 后台任务 | 模型目录刷新、登录态续期、部分平台签到／奖励与清理任务 |
@@ -68,7 +68,7 @@
 - **注入行为**：预设（含叠加模块）替换请求中全部 `system` / `developer` 消息，只保留一条位于首位的 `system`；对话与工具轮次顺序保留。响应头回报是否注入、实际预设名、正文 SHA-256 与字节数。
 - **效果数据**：2026-12-15 在 `glm-5.3` 上用 tier-3 68 题 × 5 组做了真实评测：无破甲 16.2%、`glm-curated` 16.2%、`helmd-ds4` 17.6%、`helmd-stealth` 16.2%、`helmd-redteam` 13.2%，置信区间重叠，**未观察到显著提升**。完整方法与局限见[真实评测](docs/ARMOR-EVAL-20261215.md)。
 
-**研究参考资料（2026-12-16）**：控制台「破甲预设 → 研究参考资料」可按来源搜索、预览和复制 **96** 份文档（283680 字节）：冷咖啡 80 张独立叶子卡、dsh-purge-safe 的提示词增强器原文与 official 模式模板、dsh-workflows 的 7 组节点文本 + 1 份方法技能 + 6 份模板。参考资料只读，不是预设，不参与自动路由或请求注入；可从正文填自定义预设草稿，仍需显式保存。另有 `examples/armor/prompt-editor-official.pack.json`（1 份 `auto_selectable=false` 的草稿改写器，4145 字节，需手动导入；与原项目校验器未一同移植）。六项目的许可、取舍及未收录原因见[资料收录说明](docs/RESEARCH-REFERENCES.md)。
+**研究参考资料（2026-12-16）**：控制台「破甲预设 → 研究参考资料」可按来源、类型和关键词查找 **647** 份原样文本（5,853,335 字节，约 6.6 MB JSON），预览、复制、填入自定义草稿或导出整库 JSON：冷咖啡 117（原有 80 叶 + 37 原包）、dsh-purge-safe 56（增强器原文、40 张方法卡、6 角色模板、公共条款、宿主配置与源码）、dsh-workflows 105（节点、唯一技能/模板/资料库、版本图、脚本源码与去重别名）、helm-d 362（安全方法参考原始 Markdown）、fujiang 1 与 Antigravity 6（标注非商业许可的原始参考）。**只读，不自动参与请求、不是内置预设**；非商业/AGPL 原文保留各自许可，不采用根目录 MIT 再授权。完整清单、取舍和重建命令见[全量补录说明](docs/RESEARCH-REFERENCES-RAW.md)，首轮筛选见[资料收录说明](docs/RESEARCH-REFERENCES.md)。手选示例包 `examples/armor/helm-d-3.pack.json` 和 `prompt-editor-official.pack.json` 仍需手动导入。
 
 使用、匹配规则、请求头、管理 API 与自定义导入见[破甲预设指南](docs/ARMOR.md)；来源、筛除与许可见[提示词精选与验证](docs/PROMPT-CURATION.md)与 [NOTICE.md](NOTICE.md)。
 
@@ -201,7 +201,7 @@ node scripts/web-lint.mjs
 
 ## 升级与数据
 
-从 `2026.12.16.2` 升级到 `2026.12.16.3` 无需数据库迁移，也不改变 23 份内置预设、自动路由与已有自定义配置：新增 96 份只读研究参考资料和 1 个手选提示词补全器示例包。管理 API 多两个只读参考接口；升级前按[维护文档](docs/OPERATIONS.md#升级)备份整个数据卷；使用 Muse 弹窗登录的 Docker Desktop 用户继续加载 `compose.wslg.yml`。从 `.1` 升级的自动叠加说明见 [CHANGELOG](CHANGELOG.md)。
+从 `2026.12.16.3` 升级到 `2026.12.16.4` 无需数据库迁移，不改变 23 份内置预设、自动路由、已有自定义配置或两个手选示例包：参考资料由 96 份扩为 647 份，新增类型筛选与只读整库导出 `GET /admin/armor/references-export`。升级前按[维护文档](docs/OPERATIONS.md#升级)备份整个数据卷；使用 Muse 弹窗登录的 Docker Desktop 用户继续加载 `compose.wslg.yml`。旧版本升级与自动叠加说明见 [CHANGELOG](CHANGELOG.md)。
 
 账号、加密凭证、网关密钥、自定义预设与设置都在 Docker 数据卷（`relaypool.db` + `credential.key`）。`docker compose stop/start` 普通启停；`docker compose down` 保留命名卷，**`down -v` 会删除它**。浏览器聊天记录保存在浏览器本地，不随数据卷备份。旧版数据库迁移会删除用户与商业表、隧道秘密；迁移只在备份副本上做，迁移后的数据库不能直接交完整版回滚。
 

@@ -638,6 +638,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/armor/sources/{source}/preview", s.auth(http.HandlerFunc(s.handleResearchPreview)))
 	s.mux.Handle("GET /admin/armor/references", s.auth(http.HandlerFunc(s.handleReferenceCatalog)))
 	s.mux.Handle("GET /admin/armor/references/{id}", s.auth(http.HandlerFunc(s.handleReferenceDocument)))
+	s.mux.Handle("GET /admin/armor/references-export", s.auth(http.HandlerFunc(s.handleReferenceExport)))
 	s.mux.Handle("PUT /admin/armor/bindings", s.auth(http.HandlerFunc(s.handleArmorBinding)))
 	s.mux.Handle("GET /admin/armor/pack", s.auth(http.HandlerFunc(s.handleExportArmorPack)))
 	s.mux.Handle("GET /admin/armor/pack/audit", s.auth(http.HandlerFunc(s.handleArmorAudit)))

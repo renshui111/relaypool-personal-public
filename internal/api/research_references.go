@@ -20,10 +20,21 @@ func (s *Server) handleReferenceCatalog(w http.ResponseWriter, r *http.Request) 
 	}
 	documents := armor.ReferenceDocuments(r.URL.Query().Get("source"), r.URL.Query().Get("category"), query)
 	writeJSON(w, 200, map[string]any{
-		"notice":    armor.ReferenceNotice(),
-		"sources":   armor.ReferenceSources(),
-		"documents": documents,
-		"total":     len(documents),
+		"notice":     armor.ReferenceNotice(),
+		"sources":    armor.ReferenceSources(),
+		"documents":  documents,
+		"total":      len(documents),
+		"categories": armor.ReferenceCategories(),
+	})
+}
+
+func (s *Server) handleReferenceExport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	catalog := armor.ReferenceExport()
+	writeJSON(w, 200, map[string]any{
+		"format": "relaypool.reference-export", "version": 1,
+		"notice": armor.ReferenceNotice(), "sources": catalog.Sources, "documents": catalog.Documents,
+		"total": len(catalog.Documents),
 	})
 }
 

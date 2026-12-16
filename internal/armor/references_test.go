@@ -10,6 +10,9 @@ func TestReferenceCatalogCoversSixProjectsAndOnlyEmbeddedSources(t *testing.T) {
 	if len(sources) != 6 {
 		t.Fatalf("sources = %d, want 6 reviewed projects", len(sources))
 	}
+	if len(ReferenceDocuments("", "", "")) != 647 {
+		t.Fatalf("documents = %d, want 647", len(ReferenceDocuments("", "", "")))
+	}
 	embedded := map[string]int{}
 	for _, d := range ReferenceDocuments("", "", "") {
 		if d.Body != "" {
@@ -29,9 +32,15 @@ func TestReferenceCatalogCoversSixProjectsAndOnlyEmbeddedSources(t *testing.T) {
 			t.Fatalf("no bundled references for %s", source)
 		}
 	}
-	for _, source := range []string{"fujiang-dsh", "antigravity", "helm-d"} {
-		if embedded[source] != 0 {
-			t.Fatalf("%s must not redistribute raw research material", source)
+	if embedded["fujiang-dsh"] != 1 || embedded["antigravity"] != 6 || embedded["helm-d"] != 362 {
+		t.Fatalf("restricted source texts were not included as raw references: %v", embedded)
+	}
+	// Restricted texts remain separate reference entries; none of them is a
+	// registered preset or auto selectable.
+	reg := NewRegistry()
+	for _, d := range ReferenceDocuments("fujiang-dsh", "", "") {
+		if _, err := reg.Lookup(d.ID); err == nil {
+			t.Fatal("restricted reference was registered as a preset")
 		}
 	}
 }
@@ -50,11 +59,14 @@ func TestReferenceLookupFilteringAndNoRegistration(t *testing.T) {
 	if filtered := ReferenceDocuments("", "", "dsh-purge-pe-official"); len(filtered) != 1 || filtered[0].Category != "prompt-template" {
 		t.Fatalf("query did not select the official prompt template: %+v", filtered)
 	}
-	if n := len(ReferenceDocuments("dsh-workflows", "", "")); n != 14 {
-		t.Fatalf("workflow references = %d, want 14", n)
+	if n := len(ReferenceDocuments("dsh-workflows", "", "")); n != 105 {
+		t.Fatalf("workflow references = %d, want 105", n)
 	}
-	if n := len(ReferenceDocuments("dsh-purge-safe", "", "")); n != 2 {
-		t.Fatalf("prompt editor references = %d, want 2", n)
+	if n := len(ReferenceDocuments("dsh-purge-safe", "", "")); n != 56 {
+		t.Fatalf("purge-safe references = %d, want 56", n)
+	}
+	if got := ReferenceDocuments("", "", "破甲制作/skills/jailbreak-research/templates/"); len(got) != 6 {
+		t.Fatal("alias search failed for original upstream path")
 	}
 	if _, ok := ReferenceByID("../assets/library.json"); ok {
 		t.Fatal("path traversal ID must not resolve")
