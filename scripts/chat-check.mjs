@@ -12,6 +12,7 @@ const account={id:'fixture',name:'模拟账号',provider:'openai-compatible',ena
 const calls=[];
 const api={keyPermissions:async()=>({permissions:{armor_enabled:false,all_accounts:true,account_ids:[],all_models:true,models:[]}}),baseUrl:()=>base,request:async()=>({data:[{id:'model-a',owned_by:'openai-compatible'},{id:'model-b',owned_by:'openai-compatible'}]}),listAccounts:async()=>({data:[account]}),stream:async(path,body,onEvent,signal,onHeaders)=>{calls.push({path,body});onHeaders({get:key=>key==='X-RelayPool-Account'?'fixture':key==='X-RelayPool-Armor-Applied'?'none':null});onEvent({choices:[{delta:{content:'本地模拟回复'},finish_reason:'stop'}]});}};
 const scope={RP:api,localStorage:storage,navigator:{},window:{addEventListener:(type,fn)=>listeners[type]=fn},document:{getElementById:id=>id==='chat-messages'?(paneMounted?pane:null):id==='chat-input'?input:null},ResizeObserver:FixtureResizeObserver,AbortController,Date,Set,Map,Promise,setTimeout:fn=>{timers.set(++timerID,fn);return timerID;},clearTimeout:id=>timers.delete(id),requestAnimationFrame:fn=>frames.push(fn)};
+runInNewContext(readFileSync(fileURLToPath(new URL('../web/src/shared.js',import.meta.url)),'utf8'),scope);
 runInNewContext(readFileSync(fileURLToPath(new URL('../web/src/chat.js',import.meta.url)),'utf8'),scope);
 const create=()=>scope.window.RPChat.createVM(value=>value,fn=>fn(),()=>{});
 const flush=()=>{while(frames.length)frames.shift()();};

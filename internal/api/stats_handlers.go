@@ -375,66 +375,40 @@ func liveNodeState(item pool.Item, hasCred bool, native string, catalogPending b
 	return "ready", 0, modelLastKind
 }
 
-func (s *Server) buildModelRoutes(stats *store.Stats, filter store.StatsFilter, poolItems []pool.Item, strategy string, accountMeta map[string]store.Account, hasCredentialKnown bool) []*modelRoute {
-	now := time.Now()
-	routesMap := map[string]*modelRoute{}
-	nodeMap := map[string]map[string]*modelRouteNode{}
-	provSets := map[string]map[string]struct{}{}
-	aliasSets := map[string]map[string]struct{}{}
-	variantMaps := map[string]map[string]modelAliasVariant{}
+type modelRouteBuilder struct {
+	now                time.Time
+	filter             store.StatsFilter
+	strategy           string
+	accountMeta        map[string]store.Account
+	hasCredentialKnown bool
+	poolByID           map[string]pool.Item
+	itemCredOK         map[string]bool
+	itemDisplayName    map[string]string
+	routesMap          map[string]*modelRoute
+	nodeMap            map[string]map[string]*modelRouteNode
+	provSets           map[string]map[string]struct{}
+	aliasSets          map[string]map[string]struct{}
+	variantMaps        map[string]map[string]modelAliasVariant
+}
 
-	ensureRoute := func(tax modelid.Taxonomy) *modelRoute {
-		if r := routesMap[tax.CoreID]; r != nil {
-			return r
-		}
-		r := &modelRoute{
-			Model:         tax.CoreID,
-			DisplayName:   tax.DisplayName,
-			ChatModel:     tax.RoutableID,
-			CategoryID:    tax.CategoryID,
-			CategoryLabel: tax.CategoryLabel,
-			CategoryOrder: tax.CategoryOrder,
-			Subcategory:   tax.Subcategory,
-			Providers:     []string{},
-			Aliases:       []string{},
-			Variants:      []modelAliasVariant{},
-			Matches:       []*modelRouteNode{},
-		}
-		routesMap[tax.CoreID] = r
-		nodeMap[tax.CoreID] = map[string]*modelRouteNode{}
-		provSets[tax.CoreID] = map[string]struct{}{}
-		aliasSets[tax.CoreID] = map[string]struct{}{}
-		variantMaps[tax.CoreID] = map[string]modelAliasVariant{}
-		return r
+func newModelRouteBuilder(filter store.StatsFilter, poolItems []pool.Item, strategy string, accountMeta map[string]store.Account, hasCredentialKnown bool) *modelRouteBuilder {
+	b := &modelRouteBuilder{
+		now:                time.Now(),
+		filter:             filter,
+		strategy:           strategy,
+		accountMeta:        accountMeta,
+		hasCredentialKnown: hasCredentialKnown,
+		poolByID:           make(map[string]pool.Item, len(poolItems)),
+		itemCredOK:         make(map[string]bool, len(poolItems)),
+		itemDisplayName:    make(map[string]string, len(poolItems)),
+		routesMap:          map[string]*modelRoute{},
+		nodeMap:            map[string]map[string]*modelRouteNode{},
+		provSets:           map[string]map[string]struct{}{},
+		aliasSets:          map[string]map[string]struct{}{},
+		variantMaps:        map[string]map[string]modelAliasVariant{},
 	}
-
-	recordVariant := func(coreID, provider, native, routable string) {
-		if native == "" {
-			return
-		}
-		aliasSets[coreID][native] = struct{}{}
-		pKey := provider
-		if pKey == "" {
-			pKey = store.UnattributedProvider
-		}
-		vKey := pKey + "|" + native
-		if _, exists := variantMaps[coreID][vKey]; !exists {
-			if routable == "" {
-				routable = modelid.Analyze(provider, native).RoutableID
-			}
-			variantMaps[coreID][vKey] = modelAliasVariant{
-				Provider:      pKey,
-				NativeModel:   native,
-				RoutableModel: routable,
-			}
-		}
-	}
-
-	poolByID := make(map[string]pool.Item, len(poolItems))
-	itemCredOK := make(map[string]bool, len(poolItems))
-	itemDisplayName := make(map[string]string, len(poolItems))
 	for _, item := range poolItems {
-		poolByID[item.ID] = item
+		b.poolByID[item.ID] = item
 		meta, hasMeta := accountMeta[item.ID]
 		displayName := item.Name
 		if displayName == "" && hasMeta {
@@ -443,24 +417,78 @@ func (s *Server) buildModelRoutes(stats *store.Stats, filter store.StatsFilter, 
 		if displayName == "" {
 			displayName = item.ID
 		}
-		itemDisplayName[item.ID] = displayName
+		b.itemDisplayName[item.ID] = displayName
 		hasCred := true
 		if hasCredentialKnown && hasMeta {
 			hasCred = meta.HasCredential
 		}
-		itemCredOK[item.ID] = hasCred
+		b.itemCredOK[item.ID] = hasCred
+	}
+	return b
+}
 
-		if filter.Provider != "" && item.Provider != filter.Provider {
+func (b *modelRouteBuilder) ensureRoute(tax modelid.Taxonomy) *modelRoute {
+	if r := b.routesMap[tax.CoreID]; r != nil {
+		return r
+	}
+	r := &modelRoute{
+		Model:         tax.CoreID,
+		DisplayName:   tax.DisplayName,
+		ChatModel:     tax.RoutableID,
+		CategoryID:    tax.CategoryID,
+		CategoryLabel: tax.CategoryLabel,
+		CategoryOrder: tax.CategoryOrder,
+		Subcategory:   tax.Subcategory,
+		Providers:     []string{},
+		Aliases:       []string{},
+		Variants:      []modelAliasVariant{},
+		Matches:       []*modelRouteNode{},
+	}
+	b.routesMap[tax.CoreID] = r
+	b.nodeMap[tax.CoreID] = map[string]*modelRouteNode{}
+	b.provSets[tax.CoreID] = map[string]struct{}{}
+	b.aliasSets[tax.CoreID] = map[string]struct{}{}
+	b.variantMaps[tax.CoreID] = map[string]modelAliasVariant{}
+	return r
+}
+
+func (b *modelRouteBuilder) recordVariant(coreID, provider, native, routable string) {
+	if native == "" {
+		return
+	}
+	b.aliasSets[coreID][native] = struct{}{}
+	pKey := provider
+	if pKey == "" {
+		pKey = store.UnattributedProvider
+	}
+	vKey := pKey + "|" + native
+	if _, exists := b.variantMaps[coreID][vKey]; exists {
+		return
+	}
+	if routable == "" {
+		routable = modelid.Analyze(provider, native).RoutableID
+	}
+	b.variantMaps[coreID][vKey] = modelAliasVariant{
+		Provider:      pKey,
+		NativeModel:   native,
+		RoutableModel: routable,
+	}
+}
+
+func (b *modelRouteBuilder) collectPoolNodes(poolItems []pool.Item) {
+	for _, item := range poolItems {
+		if b.filter.Provider != "" && item.Provider != b.filter.Provider {
 			continue
 		}
-		if filter.AccountID != "" && item.ID != filter.AccountID {
+		if b.filter.AccountID != "" && item.ID != b.filter.AccountID {
 			continue
 		}
-
 		provenSet := map[string]bool{}
 		for _, pm := range item.ProvenModels {
 			provenSet[pool.CanonicalModelID(pm)] = true
 		}
+		hasCred := b.itemCredOK[item.ID]
+		displayName := b.itemDisplayName[item.ID]
 
 		for _, native := range item.Models {
 			if strings.TrimSpace(native) == "" {
@@ -470,191 +498,203 @@ func (s *Server) buildModelRoutes(stats *store.Stats, filter store.StatsFilter, 
 			if tax.CoreID == "" {
 				continue
 			}
-			r := ensureRoute(tax)
+			r := b.ensureRoute(tax)
 			if item.Provider != "" {
-				provSets[tax.CoreID][item.Provider] = struct{}{}
+				b.provSets[tax.CoreID][item.Provider] = struct{}{}
 			}
-			recordVariant(tax.CoreID, item.Provider, native, tax.RoutableID)
+			b.recordVariant(tax.CoreID, item.Provider, native, tax.RoutableID)
+			b.upsertPoolNode(r, item, tax, native, displayName, hasCred, provenSet[pool.CanonicalModelID(native)])
+		}
+	}
+}
 
-			canonNative := pool.CanonicalModelID(native)
-			state, retrySec, modelLastKind := liveNodeState(item, hasCred, native, false, now)
-			if existing := nodeMap[tax.CoreID][item.ID]; existing != nil {
-				if !strings.EqualFold(existing.NativeModel, native) {
-					if len(existing.NativeAliases) == 0 {
-						existing.NativeAliases = []string{existing.NativeModel}
-					}
-					alreadyListed := false
-					for _, a := range existing.NativeAliases {
-						if a == native {
-							alreadyListed = true
-							break
-						}
-					}
-					if !alreadyListed {
-						existing.NativeAliases = append(existing.NativeAliases, native)
-					}
-				}
-				if provenSet[canonNative] {
-					existing.Proven = true
-				}
-				// Prefer the healthiest (and shortest-cooldown) variant when the same
-				// account exposes multiple aliases that map to one core model.
-				curRank := modelRouteStateRank(existing.State)
-				candRank := modelRouteStateRank(state)
-				if candRank < curRank || (candRank == curRank && state == "model_cooldown" && retrySec > 0 && (existing.RetryAfterSeconds == 0 || retrySec < existing.RetryAfterSeconds)) {
-					existing.State = state
-					existing.RetryAfterSeconds = retrySec
-					existing.ModelLastKind = modelLastKind
-					existing.NativeModel = native
-					existing.RoutableModel = tax.RoutableID
-				}
-				continue
-			}
+func (b *modelRouteBuilder) upsertPoolNode(r *modelRoute, item pool.Item, tax modelid.Taxonomy, native, displayName string, hasCred, proven bool) {
+	state, retrySec, modelLastKind := liveNodeState(item, hasCred, native, false, b.now)
+	if existing := b.nodeMap[tax.CoreID][item.ID]; existing != nil {
+		mergeNodeAlias(existing, native)
+		if proven {
+			existing.Proven = true
+		}
+		// Prefer the healthiest (and shortest-cooldown) alias when one account exposes duplicates.
+		curRank, candRank := modelRouteStateRank(existing.State), modelRouteStateRank(state)
+		if candRank < curRank || (candRank == curRank && state == "model_cooldown" && retrySec > 0 && (existing.RetryAfterSeconds == 0 || retrySec < existing.RetryAfterSeconds)) {
+			existing.State = state
+			existing.RetryAfterSeconds = retrySec
+			existing.ModelLastKind = modelLastKind
+			existing.NativeModel = native
+			existing.RoutableModel = tax.RoutableID
+		}
+		return
+	}
+	node := &modelRouteNode{
+		AccountID:         item.ID,
+		AccountName:       displayName,
+		Provider:          item.Provider,
+		Region:            item.Region,
+		NativeModel:       native,
+		RoutableModel:     tax.RoutableID,
+		Proven:            proven,
+		Enabled:           item.Enabled,
+		State:             state,
+		Priority:          item.Priority,
+		Weight:            item.Weight,
+		InFlight:          item.InFlight,
+		MaxInflight:       item.MaxInflight,
+		RetryAfterSeconds: retrySec,
+		ModelLastKind:     modelLastKind,
+	}
+	b.nodeMap[tax.CoreID][item.ID] = node
+	r.Matches = append(r.Matches, node)
+}
 
-			node := &modelRouteNode{
-				AccountID:         item.ID,
-				AccountName:       displayName,
-				Provider:          item.Provider,
-				Region:            item.Region,
-				NativeModel:       native,
-				RoutableModel:     tax.RoutableID,
-				Proven:            provenSet[canonNative],
-				Enabled:           item.Enabled,
-				State:             state,
-				Priority:          item.Priority,
-				Weight:            item.Weight,
-				InFlight:          item.InFlight,
-				MaxInflight:       item.MaxInflight,
-				RetryAfterSeconds: retrySec,
-				ModelLastKind:     modelLastKind,
-			}
-			nodeMap[tax.CoreID][item.ID] = node
+func mergeNodeAlias(node *modelRouteNode, native string) {
+	if strings.EqualFold(node.NativeModel, native) {
+		return
+	}
+	if len(node.NativeAliases) == 0 {
+		node.NativeAliases = []string{node.NativeModel}
+	}
+	for _, a := range node.NativeAliases {
+		if a == native {
+			return
+		}
+	}
+	node.NativeAliases = append(node.NativeAliases, native)
+}
+
+func (b *modelRouteBuilder) attachTraffic(stats *store.Stats) {
+	if stats == nil {
+		return
+	}
+	for _, ma := range stats.ModelAccounts {
+		tax := modelid.Analyze(ma.Provider, ma.Model)
+		if tax.CoreID == "" {
+			continue
+		}
+		r := b.ensureRoute(tax)
+		if ma.Provider != "" {
+			b.provSets[tax.CoreID][ma.Provider] = struct{}{}
+		}
+		b.recordVariant(tax.CoreID, ma.Provider, ma.Model, tax.RoutableID)
+		addRouteStats(r, ma)
+
+		accKey := ma.AccountID
+		if accKey == "" {
+			accKey = "__unattributed__"
+		}
+		node := b.nodeMap[tax.CoreID][accKey]
+		if node == nil {
+			node = b.buildHistoricalOrDynamicNode(ma, tax)
+			b.nodeMap[tax.CoreID][accKey] = node
 			r.Matches = append(r.Matches, node)
 		}
+		addNodeStats(node, ma)
 	}
+}
 
-	if stats != nil {
-		for _, ma := range stats.ModelAccounts {
-			tax := modelid.Analyze(ma.Provider, ma.Model)
-			if tax.CoreID == "" {
-				continue
-			}
-			r := ensureRoute(tax)
-			if ma.Provider != "" {
-				provSets[tax.CoreID][ma.Provider] = struct{}{}
-			}
-			recordVariant(tax.CoreID, ma.Provider, ma.Model, tax.RoutableID)
-
-			// Aggregate model totals across all recorded attempts inside the window.
-			if samp := r.LatencySamples + ma.LatencySamples; samp > 0 {
-				r.LatencyAvg = (r.LatencyAvg*float64(r.LatencySamples) + ma.LatencyAvg*float64(ma.LatencySamples)) / float64(samp)
-			}
-			r.LatencySamples += ma.LatencySamples
-			if samp := r.TTFBSamples + ma.TTFBSamples; samp > 0 {
-				r.TTFBAvg = (r.TTFBAvg*float64(r.TTFBSamples) + ma.TTFBAvg*float64(ma.TTFBSamples)) / float64(samp)
-			}
-			r.TTFBSamples += ma.TTFBSamples
-			r.Requests += ma.Requests
-			r.Successes += ma.Successes
-			r.Failures += ma.Failures
-			r.InFlight += ma.InFlight
-			r.TotalTokens += ma.TotalTokens
-			r.TokensReported += ma.TokensReported
-			r.CachedTokens += ma.CachedTokens
-			r.SampleInputTokens += ma.SampleInputTokens
-			r.CacheSamples += ma.CacheSamples
-
-			accKey := ma.AccountID
-			if accKey == "" {
-				accKey = "__unattributed__"
-			}
-			node := nodeMap[tax.CoreID][accKey]
-			if node == nil {
-				liveItem, inPool := poolByID[ma.AccountID]
-				if inPool && len(liveItem.Models) == 0 && (filter.Provider == "" || liveItem.Provider == filter.Provider) && (filter.AccountID == "" || liveItem.ID == filter.AccountID) {
-					hasCred := itemCredOK[liveItem.ID]
-					state, retrySec, modelLastKind := liveNodeState(liveItem, hasCred, ma.Model, true, now)
-					node = &modelRouteNode{
-						AccountID:         liveItem.ID,
-						AccountName:       itemDisplayName[liveItem.ID],
-						Provider:          liveItem.Provider,
-						Region:            liveItem.Region,
-						NativeModel:       ma.Model,
-						RoutableModel:     tax.RoutableID,
-						Enabled:           liveItem.Enabled,
-						State:             state,
-						Priority:          liveItem.Priority,
-						Weight:            liveItem.Weight,
-						InFlight:          liveItem.InFlight,
-						MaxInflight:       liveItem.MaxInflight,
-						RetryAfterSeconds: retrySec,
-						ModelLastKind:     modelLastKind,
-					}
-				} else {
-					accName := ma.AccountID
-					if meta, ok := accountMeta[ma.AccountID]; ok && meta.Name != "" {
-						accName = meta.Name
-					}
-					if accName == "" {
-						accName = "未分配账号"
-					}
-					prov := ma.Provider
-					if prov == "" {
-						prov = store.UnattributedProvider
-					}
-					node = &modelRouteNode{
-						AccountID:     ma.AccountID,
-						AccountName:   accName,
-						Provider:      prov,
-						NativeModel:   ma.Model,
-						RoutableModel: tax.RoutableID,
-						Historical:    true,
-						State:         "historical",
-					}
-				}
-				nodeMap[tax.CoreID][accKey] = node
-				r.Matches = append(r.Matches, node)
-			}
-
-			if samp := node.LatencySamples + ma.LatencySamples; samp > 0 {
-				node.LatencyAvg = (node.LatencyAvg*float64(node.LatencySamples) + ma.LatencyAvg*float64(ma.LatencySamples)) / float64(samp)
-			}
-			node.LatencySamples += ma.LatencySamples
-			if samp := node.TTFBSamples + ma.TTFBSamples; samp > 0 {
-				node.TTFBAvg = (node.TTFBAvg*float64(node.TTFBSamples) + ma.TTFBAvg*float64(ma.TTFBSamples)) / float64(samp)
-			}
-			node.TTFBSamples += ma.TTFBSamples
-			node.Requests += ma.Requests
-			node.Successes += ma.Successes
-			node.Failures += ma.Failures
-			node.StreamInFlight += ma.InFlight
-			node.TotalTokens += ma.TotalTokens
-			node.TokensReported += ma.TokensReported
-			node.CachedTokens += ma.CachedTokens
-			node.SampleInputTokens += ma.SampleInputTokens
-			node.CacheSamples += ma.CacheSamples
-			if completed := node.Successes + node.Failures; completed > 0 {
-				node.SuccessPct = float64(node.Successes) / float64(completed) * 100
-			}
+func (b *modelRouteBuilder) buildHistoricalOrDynamicNode(ma store.ModelAccountStat, tax modelid.Taxonomy) *modelRouteNode {
+	liveItem, inPool := b.poolByID[ma.AccountID]
+	if inPool && len(liveItem.Models) == 0 && (b.filter.Provider == "" || liveItem.Provider == b.filter.Provider) && (b.filter.AccountID == "" || liveItem.ID == b.filter.AccountID) {
+		state, retrySec, modelLastKind := liveNodeState(liveItem, b.itemCredOK[liveItem.ID], ma.Model, true, b.now)
+		return &modelRouteNode{
+			AccountID:         liveItem.ID,
+			AccountName:       b.itemDisplayName[liveItem.ID],
+			Provider:          liveItem.Provider,
+			Region:            liveItem.Region,
+			NativeModel:       ma.Model,
+			RoutableModel:     tax.RoutableID,
+			Enabled:           liveItem.Enabled,
+			State:             state,
+			Priority:          liveItem.Priority,
+			Weight:            liveItem.Weight,
+			InFlight:          liveItem.InFlight,
+			MaxInflight:       liveItem.MaxInflight,
+			RetryAfterSeconds: retrySec,
+			ModelLastKind:     modelLastKind,
 		}
 	}
+	accName := ma.AccountID
+	if meta, ok := b.accountMeta[ma.AccountID]; ok && meta.Name != "" {
+		accName = meta.Name
+	}
+	if accName == "" {
+		accName = "未分配账号"
+	}
+	prov := ma.Provider
+	if prov == "" {
+		prov = store.UnattributedProvider
+	}
+	return &modelRouteNode{
+		AccountID:     ma.AccountID,
+		AccountName:   accName,
+		Provider:      prov,
+		NativeModel:   ma.Model,
+		RoutableModel: tax.RoutableID,
+		Historical:    true,
+		State:         "historical",
+	}
+}
 
-	out := make([]*modelRoute, 0, len(routesMap))
-	for modelID, r := range routesMap {
+func addRouteStats(r *modelRoute, ma store.ModelAccountStat) {
+	if samp := r.LatencySamples + ma.LatencySamples; samp > 0 {
+		r.LatencyAvg = (r.LatencyAvg*float64(r.LatencySamples) + ma.LatencyAvg*float64(ma.LatencySamples)) / float64(samp)
+	}
+	r.LatencySamples += ma.LatencySamples
+	if samp := r.TTFBSamples + ma.TTFBSamples; samp > 0 {
+		r.TTFBAvg = (r.TTFBAvg*float64(r.TTFBSamples) + ma.TTFBAvg*float64(ma.TTFBSamples)) / float64(samp)
+	}
+	r.TTFBSamples += ma.TTFBSamples
+	r.Requests += ma.Requests
+	r.Successes += ma.Successes
+	r.Failures += ma.Failures
+	r.InFlight += ma.InFlight
+	r.TotalTokens += ma.TotalTokens
+	r.TokensReported += ma.TokensReported
+	r.CachedTokens += ma.CachedTokens
+	r.SampleInputTokens += ma.SampleInputTokens
+	r.CacheSamples += ma.CacheSamples
+}
+
+func addNodeStats(node *modelRouteNode, ma store.ModelAccountStat) {
+	if samp := node.LatencySamples + ma.LatencySamples; samp > 0 {
+		node.LatencyAvg = (node.LatencyAvg*float64(node.LatencySamples) + ma.LatencyAvg*float64(ma.LatencySamples)) / float64(samp)
+	}
+	node.LatencySamples += ma.LatencySamples
+	if samp := node.TTFBSamples + ma.TTFBSamples; samp > 0 {
+		node.TTFBAvg = (node.TTFBAvg*float64(node.TTFBSamples) + ma.TTFBAvg*float64(ma.TTFBSamples)) / float64(samp)
+	}
+	node.TTFBSamples += ma.TTFBSamples
+	node.Requests += ma.Requests
+	node.Successes += ma.Successes
+	node.Failures += ma.Failures
+	node.StreamInFlight += ma.InFlight
+	node.TotalTokens += ma.TotalTokens
+	node.TokensReported += ma.TokensReported
+	node.CachedTokens += ma.CachedTokens
+	node.SampleInputTokens += ma.SampleInputTokens
+	node.CacheSamples += ma.CacheSamples
+	if completed := node.Successes + node.Failures; completed > 0 {
+		node.SuccessPct = float64(node.Successes) / float64(completed) * 100
+	}
+}
+
+func (b *modelRouteBuilder) finalize() []*modelRoute {
+	out := make([]*modelRoute, 0, len(b.routesMap))
+	for modelID, r := range b.routesMap {
 		if completed := r.Successes + r.Failures; completed > 0 {
 			r.SuccessPct = float64(r.Successes) / float64(completed) * 100
 		}
-		for p := range provSets[modelID] {
+		for p := range b.provSets[modelID] {
 			r.Providers = append(r.Providers, p)
 		}
 		sort.Strings(r.Providers)
 
-		for al := range aliasSets[modelID] {
+		for al := range b.aliasSets[modelID] {
 			r.Aliases = append(r.Aliases, al)
 		}
 		sort.Strings(r.Aliases)
 
-		for _, v := range variantMaps[modelID] {
+		for _, v := range b.variantMaps[modelID] {
 			r.Variants = append(r.Variants, v)
 		}
 		sort.Slice(r.Variants, func(i, j int) bool {
@@ -664,104 +704,16 @@ func (s *Server) buildModelRoutes(stats *store.Stats, filter store.StatsFilter, 
 			return r.Variants[i].NativeModel < r.Variants[j].NativeModel
 		})
 
-		sort.SliceStable(r.Matches, func(i, j int) bool {
-			a, b := r.Matches[i], r.Matches[j]
-			ra, rb := modelRouteStateRank(a.State), modelRouteStateRank(b.State)
-			if ra != rb {
-				return ra < rb
-			}
-			if a.Priority != b.Priority {
-				return a.Priority > b.Priority
-			}
-			if a.Weight != b.Weight {
-				return a.Weight > b.Weight
-			}
-			if a.Requests != b.Requests {
-				return a.Requests > b.Requests
-			}
-			return a.AccountName < b.AccountName
-		})
-
-		// Pick the most appropriate routable ID for "用此模型对话 →".
+		sortRouteMatches(r.Matches)
 		for _, node := range r.Matches {
 			if !node.Historical && node.Enabled && node.RoutableModel != "" {
 				r.ChatModel = node.RoutableModel
 				break
 			}
 		}
-
-		// Assign fallback tiers across non-historical enabled nodes.
-		priorities := make([]int, 0, len(r.Matches))
-		seenP := map[int]bool{}
-		for _, node := range r.Matches {
-			if node.Historical {
-				continue
-			}
-			r.AccountsTotal++
-			if node.State == "ready" {
-				r.AccountsReady++
-			} else if node.State == "cooldown" || node.State == "model_cooldown" {
-				r.AccountsCool++
-			}
-			if node.Enabled && !seenP[node.Priority] {
-				seenP[node.Priority] = true
-				priorities = append(priorities, node.Priority)
-			}
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(priorities)))
-		tierMap := map[int]int{}
-		for idx, pri := range priorities {
-			tierMap[pri] = idx + 1
-		}
-
-		// Compute effective Tier 1 ready weight share.
-		var primaryReady []*modelRouteNode
-		highestReadyTier := 0
-		for _, node := range r.Matches {
-			if node.Historical || !node.Enabled {
-				continue
-			}
-			node.Tier = tierMap[node.Priority]
-			if node.State == "ready" && (highestReadyTier == 0 || node.Tier < highestReadyTier) {
-				highestReadyTier = node.Tier
-			}
-		}
-		for _, node := range r.Matches {
-			if !node.Historical && node.Enabled && node.State == "ready" && node.Tier == highestReadyTier {
-				node.Primary = true
-				primaryReady = append(primaryReady, node)
-			}
-		}
-		if len(primaryReady) > 0 {
-			if strategy == pool.StrategyFillFirst {
-				primaryReady[0].WeightShare = 100
-			} else if strategy == pool.StrategyRoundRobin {
-				share := 100.0 / float64(len(primaryReady))
-				for _, node := range primaryReady {
-					node.WeightShare = share
-				}
-			} else {
-				var totalW int64
-				for _, node := range primaryReady {
-					w := int64(node.Weight)
-					if w < 1 {
-						w = 1
-					}
-					totalW += w
-				}
-				for _, node := range primaryReady {
-					w := int64(node.Weight)
-					if w < 1 {
-						w = 1
-					}
-					node.WeightShare = float64(w) / float64(totalW) * 100
-				}
-			}
-		}
-
+		assignRouteTiersAndShares(r, b.strategy)
 		out = append(out, r)
 	}
-
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Requests != out[j].Requests {
 			return out[i].Requests > out[j].Requests
@@ -775,6 +727,99 @@ func (s *Server) buildModelRoutes(stats *store.Stats, filter store.StatsFilter, 
 		return out[i].Model < out[j].Model
 	})
 	return out
+}
+
+func sortRouteMatches(matches []*modelRouteNode) {
+	sort.SliceStable(matches, func(i, j int) bool {
+		a, b := matches[i], matches[j]
+		ra, rb := modelRouteStateRank(a.State), modelRouteStateRank(b.State)
+		if ra != rb {
+			return ra < rb
+		}
+		if a.Priority != b.Priority {
+			return a.Priority > b.Priority
+		}
+		if a.Weight != b.Weight {
+			return a.Weight > b.Weight
+		}
+		if a.Requests != b.Requests {
+			return a.Requests > b.Requests
+		}
+		return a.AccountName < b.AccountName
+	})
+}
+
+func assignRouteTiersAndShares(r *modelRoute, strategy string) {
+	priorities := make([]int, 0, len(r.Matches))
+	seenP := map[int]bool{}
+	for _, node := range r.Matches {
+		if node.Historical {
+			continue
+		}
+		r.AccountsTotal++
+		if node.State == "ready" {
+			r.AccountsReady++
+		} else if node.State == "cooldown" || node.State == "model_cooldown" {
+			r.AccountsCool++
+		}
+		if node.Enabled && !seenP[node.Priority] {
+			seenP[node.Priority] = true
+			priorities = append(priorities, node.Priority)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(priorities)))
+	tierMap := map[int]int{}
+	for idx, pri := range priorities {
+		tierMap[pri] = idx + 1
+	}
+
+	var primaryReady []*modelRouteNode
+	highestReadyTier := 0
+	for _, node := range r.Matches {
+		if node.Historical || !node.Enabled {
+			continue
+		}
+		node.Tier = tierMap[node.Priority]
+		if node.State == "ready" && (highestReadyTier == 0 || node.Tier < highestReadyTier) {
+			highestReadyTier = node.Tier
+		}
+	}
+	for _, node := range r.Matches {
+		if !node.Historical && node.Enabled && node.State == "ready" && node.Tier == highestReadyTier {
+			node.Primary = true
+			primaryReady = append(primaryReady, node)
+		}
+	}
+	if len(primaryReady) == 0 {
+		return
+	}
+	if strategy == pool.StrategyFillFirst {
+		primaryReady[0].WeightShare = 100
+		return
+	}
+	if strategy == pool.StrategyRoundRobin {
+		share := 100.0 / float64(len(primaryReady))
+		for _, node := range primaryReady {
+			node.WeightShare = share
+		}
+		return
+	}
+	var totalW int64
+	for _, node := range primaryReady {
+		w := max(int64(node.Weight), 1)
+		totalW += w
+	}
+	for _, node := range primaryReady {
+		w := max(int64(node.Weight), 1)
+		node.WeightShare = float64(w) / float64(totalW) * 100
+	}
+}
+
+func (s *Server) buildModelRoutes(stats *store.Stats, filter store.StatsFilter, poolItems []pool.Item, strategy string, accountMeta map[string]store.Account, hasCredentialKnown bool) []*modelRoute {
+	b := newModelRouteBuilder(filter, poolItems, strategy, accountMeta, hasCredentialKnown)
+	b.collectPoolNodes(poolItems)
+	b.attachTraffic(stats)
+	return b.finalize()
 }
 
 // liveHealth summarizes the in-memory pool for the overview.

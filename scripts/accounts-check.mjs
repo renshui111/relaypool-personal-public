@@ -2,7 +2,7 @@
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
-const context={window:{},URL};runInNewContext(readFileSync(new URL('../web/src/accounts.js',import.meta.url),'utf8'),context);
+const context={window:{},URL};runInNewContext(readFileSync(new URL('../web/src/shared.js',import.meta.url),'utf8'),context);runInNewContext(readFileSync(new URL('../web/src/accounts.js',import.meta.url),'utf8'),context);
 const a=context.window.RPAccounts;let checks=0;const check=fn=>{fn();checks++;};
 const rows=[{id:'one',name:'国内主号',provider:'workbuddy',region:'cn',enabled:true,has_credential:true,status:'ready',ready:true,models:['glm-5.3']},{id:'two',name:'海外停用',provider:'workbuddy',region:'global',enabled:false,has_credential:true,status:'ready',models:['gpt-test']},{id:'three',name:'缺凭证',provider:'deepseek',region:'cn',enabled:true,has_credential:false,models:[]},{id:'four',name:'冷却',provider:'deepseek',region:'cn',enabled:true,has_credential:true,status:'cooldown',models:['deepseek-test']}];
 for(const [options,ids] of [[{query:' GLM-5.3 '},'one'],[{provider:'workbuddy',region:'global'},'two'],[{state:'ready'},'one'],[{state:'disabled'},'two'],[{state:'missing'},'three'],[{state:'cooldown'},'four'],[{query:'不存在'},''],[{},'one,two,three,four']])check(()=>assert.equal(a.filter(rows,options).map(r=>r.id).join(','),ids));

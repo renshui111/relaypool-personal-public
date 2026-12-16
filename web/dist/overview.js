@@ -53,14 +53,7 @@
     }
     return { state: "warn", text: resp.message || "暂不可读" };
   }
-  const providerNames = {
-    workbuddy: "WorkBuddy", qoder: "Qoder", openai: "OpenAI", claude: "Claude",
-    gemini: "Gemini", deepseek: "DeepSeek", codex: "Codex", codearts: "华为云码道",
-    officeace: "果办 OfficeAce", "trae-intl": "Trae 国际", trae: "Trae 国内",
-    "openai-compatible": "兼容 API", grok: "Grok", qwen: "通义千问", glm: "智谱 GLM",
-    kimi: "Kimi", doubao: "豆包", hunyuan: "腾讯混元", mimo: "小米 MiMo",
-    unattributed: "未分配渠道",
-  };
+  const providerName = id => (typeof window !== "undefined" && window.RPShared) ? window.RPShared.providerName(id) : (id || "未分配渠道");
   const routingNames = {
     "round-robin": "均匀轮询",
     "weighted-round-robin": "平滑加权轮询",
@@ -875,7 +868,7 @@
           }
           return [...groups.values()].sort((a, b) => (b.requests - a.requests) || (b.total - a.total) || a.label.localeCompare(b.label));
         },
-        providerLabel(id) { return providerNames[id] || id || "未分配渠道"; },
+        providerLabel(id) { return providerName(id); },
         share(count, total) { return total > 0 ? Math.min(100, number(count) / number(total) * 100) : 0; },
 
         get coolingItems() {

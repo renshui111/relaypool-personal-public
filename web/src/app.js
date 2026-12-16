@@ -15,52 +15,8 @@
 
   // ---------- 工具 ----------
 
-  const providerNames = {
-    workbuddy: "WorkBuddy",
-    qoder: "Qoder",
-    openai: "OpenAI",
-    claude: "Claude",
-    gemini: "Gemini",
-    deepseek: "DeepSeek",
-    codex: "Codex",
-    codearts: "华为云码道",
-    officeace: "果办 OfficeAce",
-    "trae-intl": "Trae 国际",
-    trae: "Trae 国内",
-    "openai-compatible": "兼容 API",
-    grok: "Grok",
-    qwen: "通义千问",
-    glm: "智谱 GLM",
-    kimi: "Kimi",
-    doubao: "豆包",
-    hunyuan: "腾讯混元",
-    mimo: "小米 MiMo",
-    unattributed: "未分配渠道",
-  };
-  function providerName(id) {
-    return providerNames[id] || id || "未分配渠道";
-  }
-  window.RPPROVIDER = providerName;
-
-  async function copyPlainText(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return;
-      } catch { /* 回退到临时选区复制 */ }
-    }
-    const input = document.createElement("textarea");
-    input.value = text;
-    input.style.position = "fixed";
-    input.style.opacity = "0";
-    try {
-      document.body.append(input);
-      input.select();
-      if (!document.execCommand("copy")) throw new Error("浏览器拒绝复制，请手动选择复制");
-    } finally {
-      input.remove();
-    }
-  }
+  const providerName = (id, fallback) => window.RPShared.providerName(id, fallback);
+  const copyPlainText = text => window.RPShared.copyPlainText(text);
 
   function buildClientSnippet(tab, baseUrl, apiKey, sampleModel) {
     const base = (baseUrl || "http://127.0.0.1:8787").replace(/\/+$/, "");

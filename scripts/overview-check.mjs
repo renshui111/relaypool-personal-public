@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const saved=new Map(),storage={getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value)};
 const callbacks=[],scope={window:{localStorage:storage,RPFMT:{dur:()=>"一分钟",latency:value=>value+" ms"}},document:{hidden:false},setInterval:fn=>callbacks.push(fn),Intl,Date,Set,Map,Number,Promise};
+runInNewContext(readFileSync(fileURLToPath(new URL('../web/src/shared.js',import.meta.url)),'utf8'),scope);
 runInNewContext(readFileSync(fileURLToPath(new URL('../web/src/overview.js',import.meta.url)),'utf8'),scope);
 const create=()=>scope.window.RPOverview.createVM(x=>x);
 let checked=0;

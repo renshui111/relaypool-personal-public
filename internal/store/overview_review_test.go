@@ -106,13 +106,17 @@ func TestOverviewNanosecondBoundaries(t *testing.T) {
 	}
 	defer tx.Rollback()
 	r := overviewReader{tx: tx, since: start, until: start.Add(2 * width)}
-	totals, err := r.summaryTotals(t.Context())
-	if err != nil || totals.Requests != 6 || totals.OldestRequestAt != formatTime(start) || totals.NewestRequestAt != formatTime(start.Add(2*width)) {
-		t.Fatalf("summary: %+v %v", totals, err)
+	stats := &Stats{}
+	if err := r.scanOverviewWindow(t.Context(), stats, start, 2, width); err != nil {
+		t.Fatal(err)
 	}
-	series, err := r.seriesBuckets(t.Context(), 2, width, totals.Requests)
-	if err != nil || series[0].Requests != 3 || series[1].Requests != 3 || series[0].AvgLatencyMs != 2 || series[1].AvgLatencyMs != 5 {
-		t.Fatalf("subsecond buckets: %+v, %v", series, err)
+	totals := stats.Summary
+	series := stats.Series
+	if totals.Requests != 6 || totals.OldestRequestAt != formatTime(start) || totals.NewestRequestAt != formatTime(start.Add(2*width)) {
+		t.Fatalf("summary: %+v", totals)
+	}
+	if series[0].Requests != 3 || series[1].Requests != 3 || series[0].AvgLatencyMs != 2 || series[1].AvgLatencyMs != 5 {
+		t.Fatalf("subsecond buckets: %+v", series)
 	}
 }
 
@@ -129,18 +133,24 @@ func TestOverviewKeepsSnapshotWhileRequestsFinish(t *testing.T) {
 	}
 	defer tx.Rollback()
 	r := overviewReader{tx: tx, until: time.Now().UTC()}
-	summary, err := r.summaryTotals(ctx)
-	if err != nil || summary.InFlight != 1 {
-		t.Fatalf("summary: %+v %v", summary, err)
+	snap := &Stats{}
+	if err := r.scanOverviewWindow(ctx, snap, time.Time{}, 24, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Summary.InFlight != 1 {
+		t.Fatalf("summary: %+v", snap.Summary)
 	}
 	row.Status = StatusOK
 	row.AccountID = "a"
 	if err := st.FinishRequest(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	groups, err := r.accountStats(ctx)
-	if err != nil || len(groups) != 1 || groups[0].Successes != 0 || groups[0].AccountID != "" {
-		t.Fatalf("account snapshot: %+v %v", groups, err)
+	after := &Stats{}
+	if err := r.scanOverviewWindow(ctx, after, time.Time{}, 24, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Accounts) != 1 || after.Accounts[0].Successes != 0 || after.Accounts[0].AccountID != "" {
+		t.Fatalf("account snapshot: %+v", after.Accounts)
 	}
 	next, err := st.OverviewStats(ctx, time.Time{}, 24, time.Hour)
 	if err != nil || next.Summary.Successes != 1 || next.Accounts[0].AccountID != "a" {

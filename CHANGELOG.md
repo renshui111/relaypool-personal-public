@@ -1,5 +1,22 @@
 # 更新记录
 
+## 2026-12-16 · 整体代码瘦身与去冗余重构（2026.12.16.6）
+
+无需数据库迁移。保持全部功能与接口兼容性不变，消除历史演进积累的废弃查询、死样式与重复实现，净减代码约 4,800 行。
+
+### 清理与重构项
+
+- **存储层去冗余与聚合拆分**：清理 `internal/store/stats.go` 中已由 `scanOverviewWindow` 取代的 8 个废弃旧统计方法（`accountStats`、`summaryTotals`、`latencyPercentiles`、`seriesBuckets`、`modelStats`、`modelAccountStats`、`providerStats`、`errorStats`），将 `scanOverviewWindow` 拆分为 `overviewAcc` 的单责辅助方法，并更新 `overview_review_test.go` 直接覆盖实时单遍扫描路径；移除 `internal/config/config.go` 中未使用的 `setStringSlice`。
+- **后端核心模块内聚化**：将 `internal/api/stats_handlers.go` 407 行的 `buildModelRoutes` 拆为 `modelRouteBuilder` 阶段方法；将 `internal/armor/armor.go` 拆分为 `armor.go`（注册、加载、元数据与绑定）和 `resolve.go`（解析决策、`Effective` 拼装与技能路由集成）。
+- **前端死样式精准裁剪**：安全裁剪 `theme.css`（`2,395 -> 1,179` 行）、`app.css`（`753 -> 636` 行）与 `workspace.css`（`290 -> 267` 行）中的已删除商业版及改版前遗留样式，保留全部动态类名与断点规则。
+- **前端共享层抽取**：新增 `web/src/shared.js`（`window.RPShared`），统一收敛 `PROVIDER_NAMES` / `providerName`、`stripModelWrappers` / `classifyModel` 与带局域网焦点恢复的 `copyPlainText`，替换 `app.js`、`overview.js`、`chat.js`、`accounts.js` 中的多份重复实现，并更新对应独立校验脚本与 `index.html` 引用。
+
+### 验证
+
+- **脚本与前端检查**：`build-web.mjs`（22 文件嵌入同步）、`announcements-check.mjs`（含 `2026.12.16.5` 归档校验）、`web-lint.mjs`、`check-preset-integrity.mjs`（23/22/46）、`references-check.mjs`（5/5）、`armor-release-check.mjs` 与 `overview`/`chat`/`accounts`/`benefits`/`quota`/`login` 检查全部通过。
+- **Go 全量测试**：`golang:1.26.9-bookworm` 中运行 `go vet ./... && go test ./... -count=1` 全包通过。
+- **实时容器验证**：`personal-smoke.mjs`（39/39）及无头 Edge CDP 全 8 路由巡检均保持 `0` 溢出错、`0` 报错。
+
 ## 2026-12-16 · 破甲零配置全自动匹配（2026.12.16.5）
 
 无需数据库迁移。将仓库中已有基础预设（13）、叠加模块（含 `ov-ida-mcp`、`ov-artifact-first`）与 `reference.json` 中的可执行方法卡串联为全自动零配置匹配链路；原始资源文件 SHA-256 签名与普通聊天 SHA-256 保持不变。

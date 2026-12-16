@@ -7,30 +7,12 @@
   const enterSendKey="relaypool.chat.enterSend";
   function readEnterSend(){try{return localStorage.getItem(enterSendKey)==="1";}catch{return false;}}
   function saveEnterSend(v){try{localStorage.setItem(enterSendKey,v?"1":"0");}catch{}}
-  const providerLabels={workbuddy:"WorkBuddy",officeace:"果办 OfficeAce",codearts:"华为云码道",qoder:"Qoder",trae:"Trae",claude:"Claude",gemini:"Gemini",codex:"Codex",openai:"OpenAI","openai-compatible":"兼容 API",deepseek:"DeepSeek",grok:"Grok",qwen:"通义千问",glm:"GLM 智谱",kimi:"Kimi",doubao:"豆包",hunyuan:"腾讯混元",mimo:"小米 MiMo"};
-  function chatProviderLabel(p){return providerLabels[p]||p||""; }
+  function chatProviderLabel(p){return (typeof window!=="undefined" && window.RPShared)?window.RPShared.providerName(p,""):(p||"");}
   function classifyChatModel(m){
     const id=typeof m==="string"?m:(m?.id||"");
-    const raw=id.toLowerCase();
-    const clean=raw.includes("/")?raw.slice(raw.indexOf("/")+1):raw;
-    const isRoute=/^(auto|default|fast|smart|balanced|reasoning|coding|code|agent|pro|mini|lite)$/.test(clean);
-    let catId="other",catLabel="其他模型",catOrder=70;
-    if(isRoute){catId="routing";catLabel="智能路由档位";catOrder=60;}
-    else if(/(kling|jimeng|sora|vidu|flux|dall-e|imagen|midjourney|seedance|seedream|video|image|cogview|wanx|veo|luma|runway|hailuo)/.test(clean)){catId="media";catLabel="图像与视频";catOrder=55;}
-    else if(clean.includes("deepseek")){catId="deepseek";catLabel="DeepSeek";catOrder=10;}
-    else if(/(^|[-_/])(chatglm|glm|zhipu)/.test(clean)||clean.includes("glm")){catId="glm";catLabel="GLM · 智谱";catOrder=15;}
-    else if(clean.includes("kimi")||clean.includes("moonshot")){catId="kimi";catLabel="Kimi";catOrder=20;}
-    else if(clean.includes("hunyuan")||/^hy\d/.test(clean)){catId="hunyuan";catLabel="腾讯混元";catOrder=25;}
-    else if(clean.includes("minimax")||clean.includes("abab")){catId="minimax";catLabel="MiniMax";catOrder=30;}
-    else if(clean.includes("qwen")||clean.includes("qwq")){catId="qwen";catLabel="通义千问";catOrder=32;}
-    else if(clean.includes("claude")){catId="claude";catLabel="Claude";catOrder=35;}
-    else if(/^(gpt|o1|o3|o4|chatgpt)/.test(clean)||clean.includes("codex")){catId="openai";catLabel="OpenAI / GPT";catOrder=40;}
-    else if(clean.includes("gemini")){catId="gemini";catLabel="Gemini";catOrder=45;}
-    else if(clean.includes("mimo")){catId="mimo";catLabel="小米 MiMo";catOrder=48;}
-    else if(clean.startsWith("step-")||clean.includes("stepfun")){catId="step";catLabel="阶跃星辰";catOrder=50;}
-    else if(clean.includes("doubao")||clean.includes("skylark")){catId="doubao";catLabel="豆包 · 字节";catOrder=52;}
+    const cat=(typeof window!=="undefined" && window.RPShared)?window.RPShared.classifyModel(id):{id:"other",label:"其他模型",order:90};
     const providers=Array.isArray(m?.providers)?m.providers:(m?.owned_by?[m.owned_by]:[]);
-    return {id,catId,catLabel,catOrder,providers};
+    return {id,catId:cat.id,catLabel:cat.label,catOrder:cat.order,providers};
   }
   const tokenLimits=[1024,2048,4096,8192,16384,32768];
   const chatStarters=[
@@ -219,13 +201,8 @@
     const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
     const link=document.createElement("a");link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  async function copy(text){
-    if(navigator.clipboard && window.isSecureContext){try{await navigator.clipboard.writeText(text);return;}catch{/* 浏览器拒绝剪贴板权限时使用文本复制。 */}}
-    const active=document.activeElement,start=active?.selectionStart,end=active?.selectionEnd,direction=active?.selectionDirection;
-    const input=document.createElement("textarea");input.value=text;input.style.position="fixed";input.style.opacity="0";
-    // 局域网 HTTP 的复制不能抢走草稿焦点，失败时也必须移除临时文本框。
-    try{document.body.append(input);input.select();if(!document.execCommand("copy"))throw new Error("浏览器不能复制，请手动选中消息复制");}
-    finally{input.remove();if(active?.isConnected){active.focus({preventScroll:true});if(typeof start==="number" && typeof end==="number" && active.setSelectionRange)active.setSelectionRange(start,end,direction);}}
+  function copy(text){
+    return window.RPShared.copyPlainText(text);
   }
   window.RPChat={createVM(reactive,nextTick,toast){
     let controller=null,saveTimer=null,scrollPending=false,forceScroll=false,resizeObserver=null,observedPane=null,paneHeight=0,layoutPending=false;

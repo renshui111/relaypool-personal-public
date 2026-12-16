@@ -634,12 +634,6 @@ func setIntSlice(target *[]int, value *[]int) {
 	}
 }
 
-func setStringSlice(target *[]string, value *[]string) {
-	if value != nil {
-		*target = append([]string(nil), (*value)...)
-	}
-}
-
 // ValidRoutingStrategies lists the accepted Routing values.
 var ValidRoutingStrategies = []string{"round-robin", "weighted-round-robin", "fill-first", "adaptive"}
 
