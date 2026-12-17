@@ -1141,17 +1141,17 @@
   .chat-jump {
     right:12px
   }
-  .chat-armor-status[open], .history-expanded, .chat-compose .note) {
+  .main-chat:has(.chat-armor-status[open], .history-expanded, .chat-compose .note) {
     height:auto
   }
-  .chat-armor-status[open], .history-expanded {
+  .main-chat:has(.chat-armor-status[open], .history-expanded) {
     min-height:900px
   }
-  .chat-armor-status[open], .history-expanded, .chat-compose .note) .chat-scroll-wrap {
+  .main-chat:has(.chat-armor-status[open], .history-expanded, .chat-compose .note) .chat-scroll-wrap {
     flex:1 0 180px;
     max-height:320px
   }
-  .chat-armor-status[open], .history-expanded, .chat-compose .note) .chat-messages {
+  .main-chat:has(.chat-armor-status[open], .history-expanded, .chat-compose .note) .chat-messages {
     max-height:320px
   }
 }

@@ -38,6 +38,18 @@
   --chat-user-bg:rgba(37,99,235,.08);
   --chat-user-border:rgba(37,99,235,.22);
   --chat-assistant-bg:#f8fafc;
+  --sans:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --modal-bg:rgba(255,255,255,0.94);
+  --line:var(--border);
+  --dim:var(--text-dim);
+  --err:var(--danger);
+  --aurora-1:#3b82f6;
+  --aurora-2:#06b6d4;
+  --aurora-3:#8b5cf6;
+  --aurora-4:#ec4899;
+  --aurora-gold:#f59e0b;
+  --glass-border:rgba(37,99,235,0.16);
+  --glass-highlight:rgba(255,255,255,0.85);
 }
 
 :root[data-theme="dark"] {
@@ -79,6 +91,14 @@
   --chat-user-bg:rgba(37,99,235,.16);
   --chat-user-border:rgba(59,130,246,.34);
   --chat-assistant-bg:#0e1729;
+  --modal-bg:rgba(9,15,30,0.92);
+  --aurora-1:#3b82f6;
+  --aurora-2:#22d3ee;
+  --aurora-3:#a855f7;
+  --aurora-4:#f43f5e;
+  --aurora-gold:#fbbf24;
+  --glass-border:rgba(125,211,252,0.22);
+  --glass-highlight:rgba(255,255,255,0.12);
 }
 
 html, body { background:var(--bg); color:var(--text); }

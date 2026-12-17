@@ -6,7 +6,7 @@ services:
       dockerfile: deploy/Dockerfile
       target: ${RELAYPOOL_BUILD_TARGET:-google-login}
       args:
-        APP_VERSION: ${RELAYPOOL_VERSION:-personal-2026.12.16.6}
+        APP_VERSION: ${RELAYPOOL_VERSION:-personal-2026.12.17.1}
         APP_COMMIT: ${RELAYPOOL_COMMIT:-unknown}
     image: relaypool:personal
     container_name: relaypool

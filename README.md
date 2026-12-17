@@ -2,7 +2,7 @@
 
 **多个 AI 平台账号，一个本机网关。** relaypool 把分散的 AI 平台账号汇入统一账号池，对外提供 OpenAI Chat Completions、Responses 与 Anthropic Messages 兼容接口，自带管理台、本机聊天、API 密钥权限、模型目录和可切换的系统提示词预设库。
 
-当前发布：`personal-2026.12.16.4` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
+当前发布：`personal-2026.12.17.1` · 公开分支：[`personal`](https://github.com/renshui111/relaypool-personal-public/tree/personal) · Go 1.26.9 · MIT（自有代码）
 
 这是从完整版独立拆出的自用分支：只监听本机 `127.0.0.1`，移除了局域网／公网配置、Cloudflare 隧道、用户注册审批、钱包、套餐、计费和支付。仓库不包含账号、运行密钥、额度或预构建容器镜像。
 
@@ -96,7 +96,7 @@ docker exec relaypool /app/relaypool -show-api-key
 | 就绪检查 | `http://127.0.0.1:8787/readyz` |
 | 容器／镜像 | `relaypool` ／ `relaypool:personal` |
 | 持久数据卷 | `relaypool-personal-data` |
-| 默认版本 | `personal-2026.12.15.2` |
+| 默认版本 | `personal-2026.12.17.1` |
 
 `healthy` 表示服务存活，`/readyz` 检查数据库；两者都不代表上游账号已可聊天。浏览器授权支持直接点选 14 个平台；Gemini 与 Antigravity 可用 Google Cloud CLI 授权，详见[登录步骤](docs/GOOGLE-LOGIN.md)。Windows 桌面版或启用 WSLg 的 Docker Desktop 可直接弹窗登录 Muse App，启动时加 `-f compose.yml -f compose.wslg.yml`，说明见 [Muse 容器配置](docs/MUSE.md)。默认轻量镜像不含浏览器。
 
